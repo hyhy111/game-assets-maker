@@ -31,6 +31,7 @@ function settings() {
     useSeedanceStore: () => store, useSeedreamStore: () => seedreamStore,
     useConfigStore: () => configStore, useProjectStore: () => projectStore,
     ALLOWED_COUNTS: [1, 2, 3, 4], ALLOWED_RATIOS: ['16:9'], DEFAULT_COUNT: 1, api,
+    SEEDREAM_55_ENABLED: false,
     document: { activeElement: { focus() {} } },
     validationIssueForApiError: () => ({ code: 'SAVE_FAILED', key: 'seedance.validation.generic' }),
   };

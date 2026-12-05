@@ -1,7 +1,13 @@
 from dataclasses import asdict, dataclass, fields
 from typing import Any
 
+SEEDREAM_55 = "seedream-5.5"
+
 MODEL_CAPABILITIES = {
+    SEEDREAM_55: {
+        "id": "doubao-seedream-5-5-261028",
+        "resolutions": ("1K", "1.5K", "2K"),
+    },
     "pro": {
         "id": "doubao-seedream-5-0-pro-260628",
         "resolutions": ("1K", "1.5K", "2K"),
@@ -34,9 +40,13 @@ class SeedreamRequest:
     reference_image: str | None = None
     # 'api-key' = direct Ark with the user's own key; 'forfuner-ai' = platform.
     source: str = "api-key"
+    transparent_background: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        values = asdict(self)
+        if not self.transparent_background:
+            values.pop("transparent_background")
+        return values
 
     @classmethod
     def from_dict(cls, values: dict[str, Any]) -> "SeedreamRequest":

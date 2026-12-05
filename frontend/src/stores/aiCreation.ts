@@ -146,6 +146,8 @@ export const useAICreationStore = defineStore('ai-creation', () => {
     const capabilitySnapshot = capabilities.value;
     const normalized = { ...patch };
     if (kind === 'image' && normalized.reference_image === null) normalized.reference_image = '';
+    if (kind === 'image' && 'model' in normalized && normalized.model !== imageDraft.model
+      && !('transparent_background' in normalized)) normalized.transparent_background = false;
     if (kind === 'video' && normalized.last_frame === '') normalized.last_frame = null;
     const candidate = { ...draft, ...normalized };
     if (kind === 'image' && source === 'forfuner-ai') {
@@ -233,6 +235,7 @@ export const useAICreationStore = defineStore('ai-creation', () => {
     if (generationSource.value === source) return;
     generationSource.value = source;
     imageDraft.model = source === 'forfuner-ai' ? defaultModelIds.image : imageDefaults.model;
+    imageDraft.transparent_background = false;
     videoDraft.model = source === 'forfuner-ai' ? defaultModelIds.video : videoDefaults.model;
     if (source === 'api-key') {
       imageDraft.resolution = correctImageResolution(imageDraft.model, imageDraft.resolution);

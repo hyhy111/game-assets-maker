@@ -171,6 +171,10 @@
               <span>{{ form.resolution }}</span>
               <span class="text-gray-600">·</span>
               <span>× {{ form.count }}</span>
+              <span
+                v-if="showTransparentBackground && form.transparent_background"
+                class="text-primary-200"
+              >RGBA</span>
               <ChevronDown
                 :size="14"
                 class="text-gray-500 transition-transform"
@@ -251,6 +255,18 @@
                   </button>
                 </div>
               </fieldset>
+              <label
+                v-if="showTransparentBackground"
+                class="mt-4 flex cursor-pointer items-center gap-2 text-sm text-gray-200"
+              >
+                <input
+                  v-model="form.transparent_background"
+                  type="checkbox"
+                  class="accent-primary"
+                  data-test="seedream-transparent-background"
+                >
+                {{ t('seedream.create.transparentBackground') }}
+              </label>
             </div>
           </div>
 
@@ -459,6 +475,8 @@ import {
   ALLOWED_COUNTS,
   ALLOWED_RATIOS,
   DEFAULT_COUNT,
+  SEEDREAM_55,
+  SEEDREAM_55_ENABLED,
   correctResolution,
   correctPlatformImageParameters,
   localModelResolutions,
@@ -511,6 +529,7 @@ const allowedCounts = ALLOWED_COUNTS;
 // 未定价的模型如 Flash 根本不会出现）；直连源仍用客户端预设表。
 const platformImageModels = computed(() => workspace.capabilities?.image.models ?? []);
 const localImageModelOptions = (): ModelOption[] => [
+  ...(SEEDREAM_55_ENABLED ? [{ value: SEEDREAM_55, label: t('seedream.models.seedream55') }] : []),
   { value: 'pro', label: t('seedream.models.pro') },
   { value: 'flash', label: t('seedream.models.flash') },
 ];
@@ -532,6 +551,9 @@ const generationSourceOptions = computed(() => [
   { value: 'forfuner-ai', label: t('aiCreation.forfunerAI') },
 ]);
 const platformGenerationSelected = computed(() => workspace.generationSource === 'forfuner-ai');
+const showTransparentBackground = computed(() => (
+  SEEDREAM_55_ENABLED && !platformGenerationSelected.value && form.model === SEEDREAM_55
+));
 // 降级（design D3）：平台源下拉取失败/未就绪时**阻断提交**并提示重试，
 // 绝不回退到客户端预设模型表——那会把"选中后必然失败"的组合重新放出来。
 const capabilitiesBlocked = computed(() => (
@@ -706,6 +728,7 @@ onMounted(async () => {
       form.ratio = (request.ratio as SeedreamRatio) ?? form.ratio;
       form.count = request.count ?? form.count;
       form.reference_image = request.reference_image ?? '';
+      form.transparent_background = request.transparent_background ?? false;
       workspace.imagePreviewUrls.reference = draft.reference_image_url ?? '';
     }
     return;
@@ -753,6 +776,7 @@ watch(() => [modelDefaultsReady.value, platformGenerationSelected.value, modelOp
 
 function selectModel(model: string) {
   if (platformGenerationSelected.value && !creditUsage.canSelectModel('image', model)) return;
+  if (model !== form.model) form.transparent_background = false;
   form.model = model as SeedreamModel;
   if (platformGenerationSelected.value) clampToPlatformModel();
   else fixResolution();

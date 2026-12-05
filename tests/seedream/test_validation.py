@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from backend.seedream.models import SeedreamRequest
+from backend.seedream.models import SEEDREAM_55, SeedreamRequest
 from backend.seedream.validation import ValidationError, build_api_payload, validate_request
 
 
@@ -87,6 +87,20 @@ def test_build_api_payload_flash_model_id():
     payload = build_api_payload(SeedreamRequest(prompt="hero", model="flash", resolution="1.5K", ratio="1:1"))
     assert payload["model"] == "doubao-seedream-5-0-flash-260915"
     assert payload["size"] == "1.5K"
+
+
+def test_seedream_55_defaults_to_opaque_png():
+    request = SeedreamRequest.from_dict({"prompt": "hero", "model": SEEDREAM_55})
+    payload = build_api_payload(request)
+    assert payload["background"] == "opaque"
+    assert payload["output_format"] == "png"
+
+
+@pytest.mark.parametrize(("model", "source"), [("pro", "api-key"), (SEEDREAM_55, "forfuner-ai")])
+def test_transparency_requires_direct_seedream_55(model, source):
+    with pytest.raises(ValidationError) as exc:
+        validate_request(SeedreamRequest(prompt="hero", model=model, source=source, transparent_background=True))
+    assert exc.value.code == "UNSUPPORTED_BACKGROUND"
 
 
 def test_build_api_payload_strips_prompt():

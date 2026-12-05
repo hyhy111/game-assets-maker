@@ -2,7 +2,7 @@ import type { SeedanceModel, SeedanceResolution, SeedreamModel, SeedreamResoluti
 
 // 首版按产品提供的价格表固定计价：1 元 = 100 积分。
 // 这里只计算平台预估，不参与 API Key 请求或实际扣费。
-const IMAGE_CREDITS: Record<SeedreamModel, Partial<Record<SeedreamResolution, number>>> = {
+const IMAGE_CREDITS: Partial<Record<SeedreamModel, Partial<Record<SeedreamResolution, number>>>> = {
   pro: { '1K': 30, '1.5K': 30, '2K': 60 },
   flash: {},
 };

@@ -145,6 +145,19 @@ test('image: restoring a custom-key draft keeps its local model and makes no pla
   assert.equal(page.httpCalls.some(call => call.path === '/app/credit/v2/quote/image'), false);
 });
 
+test('image: developer mode exposes Seedream 5.5 transparency on the custom-key composer', async t => {
+  const page = await mountPage(t, 'image', { generationSource: 'api-key', initialModel: 'pro' });
+  const state = page.app._instance.setupState;
+  assert.equal(state.showTransparentBackground, false);
+  assert.ok(state.modelOptions.some(option => option.value === 'seedream-5.5'));
+  state.selectModel('seedream-5.5');
+  assert.equal(state.showTransparentBackground, true);
+  page.workspace.imageDraft.transparent_background = true;
+  state.selectModel('pro');
+  assert.equal(state.showTransparentBackground, false);
+  assert.equal(page.workspace.imageDraft.transparent_background, false);
+});
+
 for (const kind of ['image', 'video']) {
   for (const requestFailed of [false, true]) {
     test(`${kind}: ${requestFailed ? 'a failed quote request keeps its failure explanation' : 'insufficient credits do not claim the quote request failed'}`, async t => {

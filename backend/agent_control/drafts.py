@@ -32,7 +32,7 @@ def validate_draft(kind: str, values: dict[str, Any]) -> dict[str, Any]:
     for key, value in values.items():
         if key in {"duration", "count"}:
             valid = type(value) is int
-        elif key in {"generate_audio", "return_last_frame"}:
+        elif key in {"generate_audio", "return_last_frame", "transparent_background"}:
             valid = type(value) is bool
         elif key in {"last_frame", "reference_image"}:
             valid = value is None or isinstance(value, str)

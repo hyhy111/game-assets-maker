@@ -112,6 +112,7 @@ class SeedreamBatchManager:
                 "count": request.get("count", 1),
                 "reference_image": reference_path,
                 "source": request.get("source", "api-key"),
+                **({"transparent_background": True} if request.get("transparent_background") is True else {}),
             },
             "reference_image_url": reference_url,
         }
@@ -310,8 +311,8 @@ class SeedreamBatchManager:
     def _assign_sequences(public_batches: list[dict[str, Any]]) -> None:
         """Assign stable circle sequence numbers to batches with identical parameters.
 
-        Only batches whose prompt+model+resolution+ratio+count all match are
-        sequenced together. Within a group, batches are ordered by creation time
+        Only batches with matching generation parameters are sequenced together.
+        Within a group, batches are ordered by creation time
         then local_id, and assigned ①②③ etc. Batches with no duplicates keep "".
         """
         groups: dict[str, list[dict[str, Any]]] = {}
@@ -339,6 +340,7 @@ class SeedreamBatchManager:
                 "ratio": request.get("ratio", ""),
                 "count": request.get("count", 0),
                 "reference_image": bool(request.get("reference_image")),
+                "transparent_background": request.get("transparent_background", False),
             },
             sort_keys=True,
             ensure_ascii=False,

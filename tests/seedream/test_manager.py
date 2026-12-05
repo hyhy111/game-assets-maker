@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from PIL import Image
 from backend.seedream.client import HttpResponse
 from backend.seedream.downloader import ImageDownloader
 from backend.seedream.manager import SeedreamBatchManager
-from backend.seedream.models import SeedreamRequest
+from backend.seedream.models import SEEDREAM_55, SeedreamRequest
 from backend.seedream.repository import BatchRepository
 
 
@@ -203,6 +204,28 @@ def test_manager_success_persists_response_then_downloads_then_succeeds(tmp_path
     assert sent["size"] == "1K"
     assert sent["prompt"] == "图片比例 16:9，hero"
     assert headers["X-Ark-Max-Wait-Timeout-Ms"] == "300000"
+
+
+def test_seedream_55_requests_transparency_and_saves_rgba_as_png(tmp_path):
+    image_data = BytesIO()
+    Image.new("RGBA", (64, 64), (17, 100, 56, 128)).save(image_data, format="PNG")
+    transport = FakeTransport(_ok_response())
+    manager = _make_manager(tmp_path, transport, image_data.getvalue())
+
+    request = SeedreamRequest(prompt="Inventory UI", model=SEEDREAM_55, ratio="1:1", transparent_background=True)
+    batch_id = manager.create_batch(request)["local_id"]
+    result = _wait_for_terminal(manager, batch_id)
+
+    payload = json.loads(transport.calls[0][3])
+    assert payload["model"] == "doubao-seedream-5-5-261028"
+    assert payload["background"] == "transparent"
+    assert payload["output_format"] == "png"
+    attempt = result["attempts"][0]
+    assert attempt["status"] == "succeeded"
+    assert attempt["local_path"] == "images/0.png"
+    with Image.open(manager._repository.resolve_asset(batch_id, attempt["local_path"])) as saved:
+        assert saved.getpixel((0, 0)) == (17, 100, 56, 128)
+    assert manager.get_regeneration_draft(batch_id)["request"] == request.to_dict()
 
 
 def test_manager_persists_response_before_download(tmp_path):

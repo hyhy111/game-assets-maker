@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, test } from 'node:test';
 import { closeSfcRenderer, renderSfc } from './vue-render-helper.mjs';
-import { MODEL_LABELS, MODEL_RESOLUTIONS } from '../src/seedream-ui.ts';
+import { createRequest, defaultForm, MODEL_LABELS, MODEL_RESOLUTIONS, SEEDREAM_55 } from '../src/seedream-ui.ts';
 
 after(closeSfcRenderer);
 
@@ -329,6 +329,15 @@ test('switching creation mode keeps the reference image in the image draft', asy
 
 
 test('retired Lite remains named in history but is unavailable for new generation', () => {
-  assert.deepEqual(Object.keys(MODEL_RESOLUTIONS), ['pro', 'flash']);
+  assert.deepEqual(Object.keys(MODEL_RESOLUTIONS), [SEEDREAM_55, 'pro', 'flash']);
   assert.equal(MODEL_LABELS.lite, 'Seedream 5.0 Lite');
+});
+
+test('Seedream sends the transparency selection only for the direct 5.5 model', () => {
+  const form = { ...defaultForm(), prompt: 'Inventory UI', model: SEEDREAM_55 };
+  assert.equal(createRequest(form).transparent_background, undefined);
+  form.transparent_background = true;
+  assert.equal(createRequest(form).transparent_background, true);
+  form.model = 'pro';
+  assert.equal(createRequest(form).transparent_background, undefined);
 });

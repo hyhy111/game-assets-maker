@@ -950,6 +950,7 @@ export default {
       resolution: '分辨率',
       ratio: '宽高比',
       count: '生成数量',
+      transparentBackground: '透明背景（PNG）',
       createBatch: '创建任务',
       referenceImage: '参考图',
       referenceImageShort: '参考图',
@@ -962,6 +963,7 @@ export default {
       referenceSelected: '已选择参考图',
     },
     models: {
+      seedream55: 'Seedream 5.5',
       pro: 'Seedream 5.0 Pro',
       flash: 'Seedream 5.0 Flash',
       lite: 'Seedream 5.0 Lite',

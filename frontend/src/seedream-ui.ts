@@ -8,7 +8,11 @@ import type {
   SeedreamResolution,
   PlatformModelCapability,
 } from '@/types';
+export const SEEDREAM_55 = 'seedream-5.5';
+export const SEEDREAM_55_ENABLED = import.meta.env?.DEV === true;
+
 export const MODEL_RESOLUTIONS: Record<SeedreamModel, SeedreamResolution[]> = {
+  [SEEDREAM_55]: ['1K', '1.5K', '2K'],
   pro: ['1K', '1.5K', '2K'],
   flash: ['1K', '1.5K', '2K'],
 };
@@ -17,6 +21,7 @@ export const ALLOWED_RATIOS: SeedreamRatio[] = ['1:1', '16:9', '9:16', '4:3', '3
 
 // Retain retired model names for historical batches only.
 export const MODEL_LABELS: Record<string, string> = {
+  [SEEDREAM_55]: 'Seedream 5.5',
   pro: 'Seedream 5.0 Pro',
   flash: 'Seedream 5.0 Flash',
   lite: 'Seedream 5.0 Lite',
@@ -33,10 +38,14 @@ export interface CreateForm {
   ratio: SeedreamRatio;
   count: number;
   reference_image: string;
+  transparent_background: boolean;
 }
 
 export function defaultForm(defaultCount: number = DEFAULT_COUNT): CreateForm {
-  return { prompt: '', model: 'pro', resolution: '2K', ratio: '16:9', count: defaultCount, reference_image: '' };
+  return {
+    prompt: '', model: 'pro', resolution: '2K', ratio: '16:9', count: defaultCount,
+    reference_image: '', transparent_background: false,
+  };
 }
 
 /** 本地预设表只覆盖直连短键；平台源下返回空数组表示"本地不管"。 */
@@ -80,6 +89,7 @@ export function createRequest(form: CreateForm): SeedreamCreateRequest {
     ratio: form.ratio,
     count: form.count,
     reference_image: form.reference_image || null,
+    ...(form.model === SEEDREAM_55 && form.transparent_background ? { transparent_background: true } : {}),
   };
 }
 
@@ -138,14 +148,14 @@ const CIRCLED_NUMBERS = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱�
 
 /**
  * Compute a stable circle sequence number for batches with identical submit
- * parameters (prompt+model+resolution+ratio+count). Batches with different
+ * generation parameters. Batches with different
  * parameters do not participate in the same sequence. The backend also
  * provides this in `list_batches`; this helper is a frontend fallback for
  * real-time event updates that don't carry the sequence field.
  */
 export function batchSignature(batch: SeedreamBatch): string {
   const r = batch.request;
-  return JSON.stringify([r.prompt, r.model, r.resolution, r.ratio, r.count]);
+  return JSON.stringify([r.prompt, r.model, r.resolution, r.ratio, r.count, r.transparent_background ?? false]);
 }
 
 export function duplicateBatchSequence(batch: SeedreamBatch, batches: SeedreamBatch[]): string {

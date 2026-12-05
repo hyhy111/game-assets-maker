@@ -666,7 +666,7 @@ export interface BatchTrimParams {
 /**
  * Seedream image-generation public PyWebView contracts.
  */
-export type SeedreamModel = 'pro' | 'flash';
+export type SeedreamModel = 'seedream-5.5' | 'pro' | 'flash';
 /** 见 SeedanceModelRef：平台源的 model 是上游 ID。 */
 export type SeedreamModelRef = SeedreamModel | (string & {});
 export type SeedreamResolution = '1K' | '1.5K' | '2K';
@@ -694,6 +694,7 @@ export interface SeedreamCreateRequest {
   ratio?: SeedreamRatio;
   count?: number;
   reference_image?: string | null;
+  transparent_background?: boolean;
 }
 
 export interface SeedreamAttemptRequest {
@@ -703,6 +704,7 @@ export interface SeedreamAttemptRequest {
   ratio: SeedreamRatio;
   count: number;
   reference_image?: string | null;
+  transparent_background?: boolean;
   /** 生成来源：api-key=直连 Ark；forfuner-ai=平台代生成 */
   source?: string;
 }

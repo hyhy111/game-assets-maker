@@ -953,6 +953,7 @@ export default {
       resolution: 'Resolution',
       ratio: 'Aspect Ratio',
       count: 'Image Count',
+      transparentBackground: 'Transparent background (PNG)',
       createBatch: 'Create Task',
       referenceImage: 'Reference Image',
       referenceImageShort: 'Reference',
@@ -965,6 +966,7 @@ export default {
       referenceSelected: 'Reference image selected',
     },
     models: {
+      seedream55: 'Seedream 5.5',
       pro: 'Seedream 5.0 Pro',
       flash: 'Seedream 5.0 Flash',
       lite: 'Seedream 5.0 Lite',

@@ -664,6 +664,8 @@ import {
   ALLOWED_RATIOS,
   correctResolution as correctSeedreamResolution,
   DEFAULT_COUNT,
+  SEEDREAM_55,
+  SEEDREAM_55_ENABLED,
   MODEL_RESOLUTIONS as SEEDREAM_MODEL_RESOLUTIONS,
 } from '@/seedream-ui';
 import { useConfigStore } from '@/stores/config';
@@ -769,6 +771,7 @@ const seedanceDurationOptions = computed(() => DURATION_OPTIONS.map(value => ({ 
 const seedreamAllowedRatios = ALLOWED_RATIOS;
 const seedreamSupportedResolutions = computed(() => SEEDREAM_MODEL_RESOLUTIONS[seedreamDraft.default_model]);
 const seedreamModelOptions = computed(() => [
+  ...(SEEDREAM_55_ENABLED ? [{ value: SEEDREAM_55, label: t('seedream.models.seedream55') }] : []),
   { value: 'pro', label: t('seedream.models.pro') },
   { value: 'flash', label: t('seedream.models.flash') },
 ]);
