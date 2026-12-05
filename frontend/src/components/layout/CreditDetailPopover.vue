@@ -1,35 +1,64 @@
 /**
- * 积分明细弹层 - 顶栏积分按钮的点击展开
+ * Unified account capsule and popover for the shared header.
  *
- * headlessui Popover：外击/再次点击关闭；打开时刷新 billing store。
- * 空态引导去订阅（emit subscribe，由 Header 打开落地页）。
+ * The collapsed control shows only the avatar and available credit balance.
+ * Account, subscription, credit details, and logout live inside the popover.
+ * Opening the panel refreshes the billing store so returned payments and recent
+ * consumption are reflected without adding another visible header control.
  */
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Popover, PopoverButton, PopoverPanel } from '@headlessui/vue';
 import { useI18n } from 'vue-i18n';
-import { Coins } from 'lucide-vue-next';
+import { ChevronDown, Coins, LogOut } from 'lucide-vue-next';
 import { useBillingStore } from '@/stores/billing';
 import CreditBucketRow from './CreditBucketRow.vue';
 import { useCreditUsageStore } from '@/stores/creditUsage';
 
+const props = withDefaults(defineProps<{
+  email?: string;
+  userInitial?: string;
+  subscribeLabel?: string;
+  subscribeTitle?: string;
+  expiryText?: string;
+  subscribeError?: string;
+}>(), {
+  email: '',
+  userInitial: '?',
+  subscribeLabel: '',
+  subscribeTitle: '',
+  expiryText: '',
+  subscribeError: '',
+});
+
 const emit = defineEmits<{
   (e: 'subscribe'): void;
+  (e: 'logout'): void;
 }>();
 
-const { t } = useI18n();
+const { locale, t } = useI18n();
 const billingStore = useBillingStore();
 const creditUsage = useCreditUsageStore();
 
 const buckets = computed(() => billingStore.buckets);
 const isEmpty = computed(() => buckets.value.length === 0);
 const hasBonus = computed(() => creditUsage.ready && (creditUsage.data?.account.bonusAvailable ?? 0) > 0);
+const availableLabel = computed(() => billingStore.totalAvailable === null
+  ? '-'
+  : billingStore.totalAvailable.toLocaleString(locale.value));
+const subscriptionActionLabel = computed(() => props.subscribeLabel || t('header.subscribe'));
+const subscriptionActionTitle = computed(() => props.subscribeTitle || subscriptionActionLabel.value);
+const accountAriaLabel = computed(() => [
+  props.email || t('auth.loggedInAs'),
+  `${t('header.creditBalance')} ${availableLabel.value}`,
+  subscriptionActionTitle.value,
+].filter(Boolean).join(' · '));
+
 function bonusDetail(bucketId: string) {
   return creditUsage.ready ? creditUsage.data?.account.buckets.find(row => row.bucket.bucketId === bucketId && row.bucket.creditClass === 'BONUS' && row.bucket.remainAmount > 0) : undefined;
 }
 
 function onOpen() {
-  // 打开即拉最新（支付回来/消耗后同步）
   billingStore.refreshAccount();
   void creditUsage.refresh();
 }
@@ -37,18 +66,48 @@ function onOpen() {
 function onSubscribe() {
   emit('subscribe');
 }
+
+function onLogout() {
+  emit('logout');
+}
 </script>
 
 <template>
   <Popover class="relative">
     <PopoverButton
+      v-slot="{ open }"
       type="button"
-      class="control-tooltip control-tooltip--below flex items-center gap-1 px-2 py-1 rounded-lg text-sm text-gray-300 hover:bg-dark-border transition-colors"
-      :aria-label="t('header.creditBalance')"
-      data-test="credit-balance-button"
+      class="group flex h-10 items-center gap-2 rounded-xl border border-dark-border bg-dark-surface p-1 pr-2 text-sm text-gray-300 shadow-sm transition-colors hover:border-primary/40 hover:bg-dark-border/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+      :aria-label="accountAriaLabel"
+      data-test="account-capsule"
     >
-      <Coins class="w-4 h-4 text-primary" />
-      <span class="tabular-nums">{{ billingStore.totalAvailable === null ? '-' : billingStore.totalAvailable }}</span>
+      <span
+        class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-dark-bg"
+        data-test="user-avatar"
+        aria-hidden="true"
+      >
+        {{ userInitial }}
+      </span>
+      <span
+        class="h-4 w-px shrink-0 bg-dark-border"
+        aria-hidden="true"
+      />
+      <Coins
+        class="h-4 w-4 shrink-0 text-primary"
+        aria-hidden="true"
+      />
+      <span
+        class="min-w-0 text-sm font-semibold tabular-nums text-gray-200"
+        data-test="credit-balance-value"
+      >
+        {{ availableLabel }}
+      </span>
+      <span class="text-[11px] text-gray-500">{{ t('header.creditUnit') }}</span>
+      <ChevronDown
+        class="h-3.5 w-3.5 shrink-0 text-gray-500 transition-transform group-hover:text-primary"
+        :class="open ? 'rotate-180 text-primary' : ''"
+        aria-hidden="true"
+      />
     </PopoverButton>
 
     <transition
@@ -60,19 +119,74 @@ function onSubscribe() {
       leave-to-class="opacity-0 translate-y-1"
     >
       <PopoverPanel
-        v-slot="{ close }"
-        class="absolute right-0 mt-2 w-80 origin-top-right rounded-xl border border-dark-border bg-dark-surface shadow-lg shadow-black/50 focus:outline-none z-50"
+        class="absolute right-0 z-50 mt-2 max-h-[calc(100vh-5rem)] w-[350px] max-w-[calc(100vw-1rem)] origin-top-right overflow-y-auto rounded-xl border border-dark-border bg-dark-surface shadow-lg shadow-black/50 focus:outline-none"
         @vue:mounted="onOpen"
       >
-        <div class="px-4 py-3 border-b border-dark-border">
-          <p class="text-sm font-semibold text-white">
-            {{ t('billing.title') }}
-          </p>
+        <div class="flex items-center gap-3 border-b border-dark-border px-4 py-3">
+          <span
+            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-dark-bg"
+            aria-hidden="true"
+          >
+            {{ userInitial }}
+          </span>
+          <div class="min-w-0">
+            <p class="text-xs text-gray-500">
+              {{ t('auth.loggedInAs') }}
+            </p>
+            <p class="truncate text-sm text-gray-200">
+              {{ email || '-' }}
+            </p>
+          </div>
+        </div>
+
+        <div class="border-b border-dark-border px-4 py-3">
+          <div class="flex items-baseline justify-between gap-4">
+            <p class="text-sm font-semibold text-white">
+              {{ t('billing.title') }}
+            </p>
+            <p class="shrink-0 text-primary tabular-nums">
+              <strong class="text-xl font-semibold">{{ availableLabel }}</strong>
+              <span class="ml-1 text-[11px] font-normal text-primary/70">{{ t('header.creditUnit') }}</span>
+            </p>
+          </div>
           <p
             v-if="hasBonus"
             class="mt-1 text-xs text-gray-300"
           >
             {{ t('creditUsage.balance', { general: creditUsage.data?.account.generalAvailable, bonus: creditUsage.data?.account.bonusAvailable }) }}
+          </p>
+        </div>
+
+        <div class="mx-3 mt-3 rounded-lg border border-primary/20 bg-primary/5 p-3">
+          <div class="flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <p class="text-xs font-medium text-gray-200">
+                {{ t('header.subscription') }}
+              </p>
+              <p
+                v-if="expiryText"
+                class="mt-1 text-[11px] text-primary/80 tabular-nums"
+                data-test="subscribe-expiry"
+              >
+                {{ expiryText }}
+              </p>
+            </div>
+            <button
+              type="button"
+              class="shrink-0 rounded-lg border border-primary/40 px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
+              :aria-label="subscriptionActionTitle"
+              data-test="subscribe-button"
+              @click="onSubscribe"
+            >
+              {{ subscriptionActionLabel }}
+            </button>
+          </div>
+          <p
+            v-if="subscribeError"
+            class="mt-2 text-xs leading-5 text-red-400"
+            data-test="subscribe-error"
+          >
+            {{ subscribeError }}
           </p>
         </div>
 
@@ -87,10 +201,7 @@ function onSubscribe() {
             type="button"
             class="mt-3 rounded-lg border border-primary/40 px-4 py-1.5 text-xs text-primary transition-colors hover:bg-primary/10"
             data-test="credit-empty-subscribe"
-            @click="
-              close();
-              onSubscribe();
-            "
+            @click="onSubscribe"
           >
             {{ t('billing.emptyAction') }}
           </button>
@@ -98,7 +209,7 @@ function onSubscribe() {
 
         <div
           v-else
-          class="max-h-72 overflow-y-auto px-3 py-3 flex flex-col gap-2.5"
+          class="mt-3 flex max-h-72 flex-col gap-2.5 overflow-y-auto px-3 pb-3"
         >
           <div
             v-for="b in buckets"
@@ -110,6 +221,18 @@ function onSubscribe() {
               :scope-message="bonusDetail(b.bucketId)?.message"
             />
           </div>
+        </div>
+
+        <div class="flex justify-end border-t border-dark-border px-3 py-2">
+          <button
+            type="button"
+            class="flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-gray-400 transition-colors hover:bg-dark-border hover:text-white"
+            data-test="logout-button"
+            @click="onLogout"
+          >
+            <LogOut class="h-4 w-4" />
+            {{ t('auth.logout') }}
+          </button>
         </div>
       </PopoverPanel>
     </transition>

@@ -194,29 +194,6 @@
           class="library-workbench"
           data-test="project-manager-library-workbench"
         >
-          <div
-            v-if="trimResults.length"
-            class="col-span-full flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dark-border bg-dark-surface px-4 py-3"
-            data-test="trim-feedback-summary"
-            role="status"
-          >
-            <p class="text-sm text-gray-300">
-              {{ t('projectManager.trimSummary', trimSummary) }}
-            </p>
-            <Button
-              size="sm"
-              variant="secondary"
-              icon-only
-              :aria-label="t('projectManager.viewTrimResults')"
-              :tooltip="t('projectManager.viewTrimResults')"
-              @click="showTrimResultsModal = true"
-            >
-              <Files
-                class="h-5 w-5"
-                aria-hidden="true"
-              />
-            </Button>
-          </div>
           <aside
             class="role-dock"
             data-test="project-manager-role-dock"
@@ -716,6 +693,23 @@
                       {{ t('projectManager.trimSummary', trimSummary) }}
                     </p>
                   </div>
+                  <button
+                    v-if="trimResults.length"
+                    type="button"
+                    class="mt-1 grid h-8 w-8 flex-none place-items-center rounded-md text-gray-400 transition-colors hover:bg-dark-border hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary icon-button control-tooltip"
+                    :aria-label="t(trimResultsExpanded ? 'projectManager.collapseTrimResults' : 'projectManager.expandTrimResults')"
+                    :aria-expanded="trimResultsExpanded"
+                    aria-controls="trim-animation-results"
+                    :data-tooltip="t(trimResultsExpanded ? 'projectManager.collapseTrimResults' : 'projectManager.expandTrimResults')"
+                    data-test="toggle-trim-results"
+                    @click="trimResultsExpanded = !trimResultsExpanded"
+                  >
+                    <ChevronDown
+                      class="h-5 w-5 transition-transform"
+                      :class="{ 'rotate-180': trimResultsExpanded }"
+                      aria-hidden="true"
+                    />
+                  </button>
                 </div>
 
                 <p
@@ -726,6 +720,8 @@
                   {{ trimExecutionError }}
                 </p>
                 <div
+                  v-if="trimResultsExpanded"
+                  id="trim-animation-results"
                   class="mt-5 max-h-[40vh] space-y-3 overflow-y-auto"
                   data-test="trim-animation-results"
                 >
@@ -733,6 +729,7 @@
                     v-for="result in trimResults"
                     :key="result.projectId"
                     class="rounded-lg border border-dark-border bg-dark-bg p-3"
+                    data-test="trim-animation-result"
                   >
                     <div class="flex flex-wrap items-center justify-between gap-2">
                       <h3 class="min-w-0 break-all text-sm font-medium text-white">
@@ -784,7 +781,7 @@
                   </div>
                 </div>
                 <p
-                  v-if="failedTrimIds.length"
+                  v-if="trimResultsExpanded && failedTrimIds.length"
                   class="mt-3 text-xs leading-5 text-gray-400"
                 >
                   {{ t('projectManager.trimRetryHint') }}
@@ -795,20 +792,20 @@
                   class="mt-5 space-y-2"
                 >
                   <p class="text-sm text-gray-300">
-                    {{ t('projectManager.outputDirectory') }}
+                    {{ t('projectManager.agentExportCommand') }}
                   </p>
                   <div
                     v-for="path in trimOutputDirectories"
                     :key="path"
                     class="relative rounded-lg border border-dark-border bg-dark-bg"
                   >
-                    <code class="block break-all px-3 py-2.5 pr-24 text-xs text-gray-300">{{ path }}</code>
+                    <code class="block whitespace-pre-wrap break-words px-3 py-2.5 pr-12 text-xs leading-5 text-gray-300">{{ buildGamExportPrompt(path) }}</code>
                     <button
                       type="button"
                       class="absolute right-2 top-2 flex items-center gap-1 rounded-md px-2 py-1 text-xs text-gray-400 transition-colors hover:bg-dark-border hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary icon-button control-tooltip"
-                      :aria-label="copiedOutputPath === path ? t('common.copied') : t('buttonHints.copyOutputPath')"
-                      :data-tooltip="copiedOutputPath === path ? t('common.copied') : t('buttonHints.copyOutputPath')"
-                      @click="copyOutputPath(path)"
+                      :aria-label="copiedOutputPath === path ? t('common.copied') : t('buttonHints.copyGamExportPrompt')"
+                      :data-tooltip="copiedOutputPath === path ? t('common.copied') : t('buttonHints.copyGamExportPrompt')"
+                      @click="copyGamExportPrompt(path)"
                     >
                       <Check
                         v-if="copiedOutputPath === path"
@@ -1006,7 +1003,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import { AlertTriangle, Check, CheckCircle, ChevronLeft, ChevronRight, Copy, FolderOpen, ImageOff, ImagePlus, Loader2, MoreVertical, Play, Plus, RefreshCw, Scissors, Search, Trash2, X, Files, CheckSquare, MinusSquare, Square } from 'lucide-vue-next';
+import { AlertTriangle, Check, CheckCircle, ChevronDown, ChevronLeft, ChevronRight, Copy, FolderOpen, ImageOff, ImagePlus, Loader2, MoreVertical, Play, Plus, RefreshCw, Scissors, Search, Trash2, X, CheckSquare, MinusSquare, Square } from 'lucide-vue-next';
 import { Dialog, DialogPanel, DialogTitle, Menu, MenuButton, MenuItem, MenuItems, TransitionChild, TransitionRoot } from '@headlessui/vue';
 import { useProjectStore } from '@/stores/project';
 import { usePlayerStore } from '@/stores/player';
@@ -1059,6 +1056,7 @@ const selectedProjectIds = ref<Set<string>>(new Set());
 const trimMode = ref<'global' | 'individual'>('global');
 const trimmingRole = ref<string | null>(null);
 const showTrimResultsModal = ref(false);
+const trimResultsExpanded = ref(false);
 const trimResults = ref<BatchTrimResult[]>([]);
 const trimRequest = ref<{ role: string; projectIds: string[]; mode: 'global' | 'individual' } | null>(null);
 const trimGlobalCropBox = ref<BatchTrimResult['globalCropBox']>();
@@ -1334,6 +1332,7 @@ async function executeSelectedTrim(group: { role: string; projects: Project[] })
 
   trimRequest.value = { role: group.role, projectIds, mode: trimMode.value };
   trimResults.value = [];
+  trimResultsExpanded.value = false;
   trimOutputDirectories.value = [];
   trimGlobalCropBox.value = undefined;
   copiedOutputPath.value = '';
@@ -1398,11 +1397,16 @@ async function openTrimOutputDirectories() {
   }
 }
 
-async function copyOutputPath(path: string) {
+function buildGamExportPrompt(path: string) {
+  return t('projectManager.gamExportPrompt', { path });
+}
+
+async function copyGamExportPrompt(path: string) {
+  const prompt = buildGamExportPrompt(path);
   let copied = false;
   try {
     if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(path);
+      await navigator.clipboard.writeText(prompt);
       copied = true;
     }
   } catch {
@@ -1411,7 +1415,7 @@ async function copyOutputPath(path: string) {
 
   if (!copied) {
     const textarea = document.createElement('textarea');
-    textarea.value = path;
+    textarea.value = prompt;
     textarea.style.position = 'fixed';
     textarea.style.opacity = '0';
     document.body.append(textarea);

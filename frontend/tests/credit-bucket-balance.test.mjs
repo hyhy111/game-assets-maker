@@ -12,8 +12,10 @@ test('remaining balance fills the bar and exhausted credit has an empty bar', as
     });
     assert.match(html, new RegExp(`width:${percent}%`));
     assert.match(html, new RegExp(`剩余 ${remain} / 共 100`));
-    if (remain > 0) assert.match(html, /bg-gradient-to-r/);
-    else assert.match(html, /opacity-50/);
+    if (remain > 0) {
+      assert.match(html, /bg-primary/);
+      assert.doesNotMatch(html, /bg-gradient/);
+    } else assert.match(html, /opacity-50/);
   }
 });
 

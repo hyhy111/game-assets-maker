@@ -40,39 +40,6 @@
       <div v-else />
 
       <div class="ml-auto flex items-center gap-2">
-        <!-- 账户簇（仅登录后显示）：积分明细弹层 + 订阅入口 + 用户菜单 -->
-        <div
-          v-if="isLoggedIn"
-          class="flex items-center gap-1 mr-1"
-        >
-          <CreditDetailPopover @subscribe="goSubscribe" />
-
-          <button
-            type="button"
-            class="control-tooltip control-tooltip--below flex items-center gap-1.5 px-2 py-1 rounded-lg text-sm bg-primary/20 text-primary hover:bg-primary/30 transition-colors"
-            :aria-label="subscribeTitle"
-            data-test="subscribe-button"
-            @click="goSubscribe"
-          >
-            <span>{{ subscribeLabel }}</span>
-            <span
-              v-if="expiryText"
-              class="text-[11px] font-normal text-primary/80 tabular-nums"
-              data-test="subscribe-expiry"
-            >
-              {{ expiryText }}
-            </span>
-          </button>
-
-          <span
-            v-if="subscribeError"
-            class="control-tooltip control-tooltip--below text-xs text-red-400 max-w-40"
-            :data-tooltip="subscribeError"
-          >
-            <span class="block truncate">{{ subscribeError }}</span>
-          </span>
-        </div>
-
         <!-- 会话失效被打回游客态（非主动登出/未登录）：给一句提示，否则用户会莫名。
              恢复进行中不亮这句——静默重登马上会把它翻回登录态，先亮就是误导 -->
         <span
@@ -110,42 +77,17 @@
           <CircleUserRound class="h-5 w-5" />
         </button>
 
-        <Menu
+        <CreditDetailPopover
           v-else
-          as="div"
-          class="relative"
-        >
-          <MenuButton
-            type="button"
-            class="control-tooltip control-tooltip--below w-8 h-8 rounded-full bg-primary/20 text-primary flex items-center justify-center text-sm font-medium hover:bg-primary/30 transition-colors"
-            :aria-label="userInfo?.email"
-          >
-            {{ userInitial }}
-          </MenuButton>
-          <MenuItems class="absolute right-0 mt-2 w-56 origin-top-right bg-dark-surface border border-dark-border rounded-lg shadow-lg focus:outline-none z-50">
-            <div class="px-4 py-3 border-b border-dark-border">
-              <p class="text-xs text-gray-500">
-                {{ t('auth.loggedInAs') }}
-              </p>
-              <p class="text-sm text-gray-200 truncate">
-                {{ userInfo?.email }}
-              </p>
-            </div>
-            <MenuItem v-slot="{ active }">
-              <button
-                type="button"
-                :class="[
-                  'w-full flex items-center gap-2 px-4 py-2 text-sm transition-colors',
-                  active ? 'bg-dark-border text-white' : 'text-gray-300'
-                ]"
-                @click="handleLogout"
-              >
-                <LogOut class="w-4 h-4" />
-                {{ t('auth.logout') }}
-              </button>
-            </MenuItem>
-          </MenuItems>
-        </Menu>
+          :email="userInfo?.email || ''"
+          :user-initial="userInitial"
+          :subscribe-label="subscribeLabel"
+          :subscribe-title="subscribeTitle"
+          :expiry-text="expiryText"
+          :subscribe-error="subscribeError"
+          @subscribe="goSubscribe"
+          @logout="handleLogout"
+        />
 
         <button
           type="button"
@@ -216,8 +158,7 @@ import { useRouter } from 'vue-router';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { Menu, MenuButton, MenuItems, MenuItem } from '@headlessui/vue';
-import { CircleUserRound, FolderOpen, Settings, Home, Languages, LogOut } from 'lucide-vue-next';
+import { CircleUserRound, FolderOpen, Settings, Home, Languages } from 'lucide-vue-next';
 import { useProjectStore } from '@/stores/project';
 import { useProcessStore } from '@/stores/process';
 import { useAuthStore } from '@/stores/auth';
@@ -275,7 +216,7 @@ const expiryText = computed(() => {
 });
 
 const subscribeTitle = computed(() =>
-  expiryText.value ? `${t('header.subscribe')} · ${expiryText.value}` : t('header.subscribe')
+  expiryText.value ? `${subscribeLabel.value} · ${expiryText.value}` : subscribeLabel.value
 );
 
 // ---------- 账户数据（billing store：登录拉取 / 登出清零） ----------

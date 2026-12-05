@@ -21,8 +21,11 @@ uv sync
 # 前端依赖
 cd frontend && npm install && cd ..
 
-# 开发模式（Vite 热更新 + PyWebView）
+# 开发模式（Vite 热更新 + PyWebView，默认连接本机平台服务）
 uv run python dev_start.py
+
+# 开发模式（连接远端平台服务）
+uv run python dev_start.py --remote
 
 # 生产模式（先构建前端）
 cd frontend && npm run build && cd ..
@@ -147,8 +150,11 @@ uv sync
 # Frontend dependencies
 cd frontend && npm install && cd ..
 
-# Development mode (Vite HMR + PyWebView)
+# Development mode (Vite HMR + PyWebView, using the local platform service)
 uv run python dev_start.py
+
+# Development mode (using the remote platform service)
+uv run python dev_start.py --remote
 
 # Production mode (build the frontend first)
 cd frontend && npm run build && cd ..

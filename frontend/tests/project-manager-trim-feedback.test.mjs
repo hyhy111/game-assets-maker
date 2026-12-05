@@ -25,8 +25,10 @@ async function library(responses) {
 
 test('partial failures remain visible with both usable output and failed animation information', async () => {
   const { bindings, group } = await library([{ resolve: [success, partial] }]);
+  bindings.trimResultsExpanded.value = true;
   await bindings.executeSelectedTrim(group);
   assert.equal(bindings.showTrimResultsModal.value, true);
+  assert.equal(bindings.trimResultsExpanded.value, false, 'new exports start with all animation details collapsed');
   assert.deepEqual(bindings.trimResults.value.map(result => result.status), ['success', 'partial']);
   assert.deepEqual(bindings.failedTrimIds.value, ['hero/walk']);
   assert.deepEqual(bindings.trimOutputDirectories.value, ['/exports/batch-trim']);
@@ -113,12 +115,26 @@ test('failure to open output directories is visible and leaves their paths avail
   assert.deepEqual(bindings.trimOutputDirectories.value, ['/exports/batch-trim']);
 });
 
-test('closing the results modal keeps a visible way back to the same results', async () => {
+test('trim results do not add a persistent summary to the homepage', async () => {
   const html = await renderSfc('views/ProjectManager.vue', {
     piniaState: { project: { projects, loading: false } },
     configureSetup(value) { value.trimResults.value = [success, partial]; value.showTrimResultsModal.value = false; },
   });
-  assert.match(html, /data-test="trim-feedback-summary"/);
-  assert.match(html, /查看裁剪结果/);
-  assert.match(html, /成功 1 个 · 部分成功 1 个 · 失败 0 个动画/);
+  assert.doesNotMatch(html, /data-test="trim-feedback-summary"/);
+  assert.doesNotMatch(html, /查看裁剪结果/);
+});
+
+test('copying builds a ready-to-use gam-export prompt with the complete output path', async () => {
+  let bindings;
+  const outputRoot = '/exports/batch trim';
+  await renderSfc('views/ProjectManager.vue', {
+    piniaState: { project: { projects, loading: false } },
+    configureSetup(value) { bindings = value; },
+  });
+
+  const prompt = bindings.buildGamExportPrompt(outputRoot);
+  assert.match(prompt, /gam-export/);
+  assert.ok(prompt.includes(outputRoot), 'prompt preserves the complete output path');
+  assert.match(prompt, /Godot 4/);
+  assert.match(prompt, /可播放预览场景/);
 });

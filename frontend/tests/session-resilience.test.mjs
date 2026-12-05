@@ -132,11 +132,33 @@ test('跨年到期：同样展示完整年月日', async () => {
   assert.doesNotMatch(html, /到期 01-05/);
 });
 
-test('订阅入口在有未结束期段时文案为"续费"', async () => {
+test('订阅状态收纳在一体式胶囊中，有未结束期段时提示"续费"', async () => {
   const html = await renderHeaderWithExpiry(`${YEAR}-11-17 13:18:38`);
 
-  assert.match(html, /data-test="subscribe-button"/);
-  assert.match(html, /续费/);
+  assert.match(html, /data-test="account-capsule"/);
+  assert.match(html, /aria-label="[^"]*续费/);
+  assert.doesNotMatch(html, /data-test="subscribe-button"/);
+});
+
+test('登录态胶囊仅展开头像和积分，头像使用纯色背景', async () => {
+  globalThis.fetch = neverSettles;
+  const html = await renderSfc('components/layout/Header.vue', {
+    piniaState: {
+      auth: { ...SUBSCRIBED_AUTH },
+      billing: {
+        account: { totalAvailable: 1280, buckets: [] },
+        subscriptionStatus: null,
+      },
+    },
+  });
+
+  const capsule = html.match(/<button[^>]*data-test="account-capsule"[\s\S]*?<\/button>/)?.[0];
+  assert.ok(capsule);
+  assert.match(capsule, /bg-primary[^>]*data-test="user-avatar"/);
+  assert.doesNotMatch(capsule, /gradient/);
+  assert.match(capsule, /data-test="credit-balance-value">1,280</);
+  assert.doesNotMatch(html, /data-test="subscribe-button"/);
+  assert.doesNotMatch(html, /data-test="logout-button"/);
 });
 
 test('会话失效落到游客态时顶栏给出"登录已过期"提示', async () => {

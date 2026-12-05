@@ -4,6 +4,7 @@ Game Assets Maker development launcher.
 Starts the frontend dev server and PyWebView together.
 """
 
+import argparse
 import os
 import subprocess
 import sys
@@ -71,7 +72,15 @@ def kill_process_tree(pid: int):
     subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, check=False)
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--remote",
+        action="store_true",
+        help="connect the frontend to the remote platform service",
+    )
+    args = parser.parse_args(argv)
+
     script_dir = get_script_dir()
     os.chdir(script_dir)
 
@@ -90,8 +99,9 @@ def main():
         run_npm(["install"], cwd=script_dir / "frontend", check=True)
 
     # Start frontend dev server
-    print("🌐 启动前端开发服务器...")
-    frontend_cmd = get_npm_cmd() + ["run", "dev"]
+    frontend_script = "dev:remote" if args.remote else "dev"
+    print(f"🌐 启动前端开发服务器 ({frontend_script})...")
+    frontend_cmd = get_npm_cmd() + ["run", frontend_script]
     frontend_proc = subprocess.Popen(
         frontend_cmd,
         cwd=script_dir / "frontend",

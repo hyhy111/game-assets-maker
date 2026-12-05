@@ -47,6 +47,10 @@ test('Step 2 uses segmented model controls and shows only U2Net alpha-matting se
   assert.match(birefnet, /aria-pressed="false"/);
   assert.doesNotMatch(modelGroup, /aria-haspopup="listbox"/);
   assert.match(html, /aria-label="Alpha Matting"/);
+  const resetButtonIndex = html.indexOf('data-test="reset-alpha-matting"');
+  const alphaSwitchIndex = html.indexOf('aria-label="Alpha Matting"');
+  assert.ok(resetButtonIndex >= 0, 'reset button is visible for enabled Alpha Matting');
+  assert.ok(resetButtonIndex < alphaSwitchIndex, 'reset button sits to the left of the Alpha Matting switch');
   for (const label of ['抠图微调', 'Alpha 对比度', 'Alpha 阈值', '最小前景面积', '填充内部孔洞', '边缘去色']) {
     assert.doesNotMatch(html, new RegExp(label));
   }
