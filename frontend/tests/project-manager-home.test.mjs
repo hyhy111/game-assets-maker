@@ -151,8 +151,15 @@ test('project manager selects and directly trims animation cards', async () => {
   assert.match(manager, /api\.system\.openProjectFolder\(path\)/);
   assert.match(manager, /@click="toggleRoleSelection\(selectedGroup\)"/);
   assert.match(manager, /isRoleFullySelected\(selectedGroup\)/);
-  assert.match(manager, /@click="copyOutputPath\(path\)"/);
+  assert.match(manager, /@click="copyGamExportPrompt\(path\)"/);
+  assert.match(manager, /data-test="toggle-trim-results"/);
+  assert.match(manager, /@click="trimResultsExpanded = !trimResultsExpanded"/);
+  assert.match(manager, /v-if="trimResultsExpanded"\s+id="trim-animation-results"/);
+  assert.match(manager, /aria-controls="trim-animation-results"/);
+  assert.match(manager, /t\('projectManager\.agentExportCommand'\)/);
+  assert.match(manager, /\{\{ buildGamExportPrompt\(path\) \}\}/);
   assert.match(manager, /navigator\.clipboard\?\.writeText/);
+  assert.match(manager, /navigator\.clipboard\.writeText\(prompt\)/);
   assert.match(manager, /document\.execCommand\('copy'\)/);
   assert.match(zhLocale, /trimExport: '裁剪导出'/);
   assert.match(zhLocale, /trimSuccessTitle: '裁剪导出完成'/);

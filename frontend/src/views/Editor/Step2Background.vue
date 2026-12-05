@@ -76,23 +76,14 @@
       class="flex items-center justify-between"
     >
       <label class="text-sm font-medium text-gray-300">{{ t('step2.alphaMatting') }}</label>
-      <Switch
-        v-model="s2Params.alpha_matting"
-        :aria-label="t('step2.alphaMatting')"
-      />
-    </div>
-
-    <!-- Alpha Matting settings (conditional) -->
-    <div
-      v-if="selectedModel === 'u2net' && s2Params.alpha_matting"
-      class="space-y-4 pl-4 border-l-2 border-dark-border"
-    >
-      <!-- Reset button -->
-      <div class="flex justify-end">
+      <div class="flex items-center gap-2">
         <button
+          v-if="s2Params.alpha_matting"
+          type="button"
           class="text-xs text-gray-400 hover:text-primary transition-colors flex items-center gap-1 icon-button control-tooltip"
           :aria-label="t('buttonHints.resetMatting')"
           :data-tooltip="t('buttonHints.resetMatting')"
+          data-test="reset-alpha-matting"
           @click="resetAlphaMattingParams"
         >
           <RotateCcw
@@ -100,7 +91,18 @@
             aria-hidden="true"
           />
         </button>
+        <Switch
+          v-model="s2Params.alpha_matting"
+          :aria-label="t('step2.alphaMatting')"
+        />
       </div>
+    </div>
+
+    <!-- Alpha Matting settings (conditional) -->
+    <div
+      v-if="selectedModel === 'u2net' && s2Params.alpha_matting"
+      class="space-y-4 pl-4 border-l-2 border-dark-border"
+    >
       <!-- Alpha matting erode size -->
       <div class="space-y-2">
         <div class="flex justify-between items-center">

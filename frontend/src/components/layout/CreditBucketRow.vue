@@ -137,7 +137,7 @@ const remainLabel = computed(() => {
     <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-dark-border/60">
       <div
         class="h-full rounded-full transition-[width] duration-700"
-        :class="isUsedUp || isPending ? 'bg-dark-border' : 'bg-gradient-to-r from-amber-600 to-primary'"
+        :class="isUsedUp || isPending ? 'bg-dark-border' : 'bg-primary'"
         :style="{ width: remainingPercent + '%' }"
       />
     </div>
