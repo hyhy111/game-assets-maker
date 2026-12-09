@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { createRenderer, h, nextTick, shallowRef, ssrContextKey } from 'vue';
+import { createI18n } from 'vue-i18n';
+import { closeFrontendHarness, loadFrontendModule } from './scripted-pywebview-bridge.mjs';
 import { closeSfcRenderer, renderSfc } from './vue-render-helper.mjs';
 
+after(closeFrontendHarness);
 after(closeSfcRenderer);
 
 const status = (phase, overrides = {}) => ({
@@ -72,6 +76,42 @@ test('model card keeps the selected source for download and retry', async () => 
   assert.deepEqual(selected, ['github']);
 });
 
+
+test('BiRefNet retries the chosen mirror after download status updates', async t => {
+  const { default: component } = await loadFrontendModule('/src/components/editor/ModelStatusCard.vue');
+  const card = { ...component, render: () => null };
+  const model = 'birefnet-comfy';
+  const modelStatus = shallowRef(status('needs_download', { model }));
+  const selected = [];
+  const renderer = createRenderer({
+    createComment: () => ({}),
+    insert() {},
+    remove() {},
+    parentNode: () => null,
+    nextSibling: () => null,
+  });
+  const app = renderer.createApp({
+    render: () => h(card, { status: modelStatus.value, onRetry: source => selected.push(source) }),
+  });
+  app.use(createI18n({ legacy: false }));
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.mount({});
+  t.after(() => app.unmount());
+  const bindings = app._instance.subTree.component.setupState;
+
+  bindings.source = 'huggingface';
+  bindings.requestDownload();
+  modelStatus.value = status('downloading', { model, downloaded_bytes: 50, total_bytes: 100 });
+  await nextTick();
+  modelStatus.value = status('failed', { model, error: { code: 'MODEL_DOWNLOAD_FAILED' } });
+  await nextTick();
+  bindings.requestDownload();
+  assert.deepEqual(selected, ['huggingface', 'huggingface']);
+
+  bindings.source = 'modelscope';
+  bindings.requestDownload();
+  assert.deepEqual(selected, ['huggingface', 'huggingface', 'modelscope']);
+});
 
 test('model card offers cancellation while downloading', async () => {
   const downloading = await renderSfc('components/editor/ModelStatusCard.vue', {

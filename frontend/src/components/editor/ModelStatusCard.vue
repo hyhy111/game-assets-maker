@@ -87,8 +87,8 @@ import Select from '@/components/common/Select.vue';
 const props = defineProps<{ status: ModelStatus }>();
 const emit = defineEmits<{ retry: [source: ModelDownloadSource]; cancel: [] }>();
 const source = ref<ModelDownloadSource>('modelscope');
-watch(() => [props.status.model, props.status.source] as const, () => {
-  source.value = props.status.source ?? 'modelscope';
+watch([() => props.status.model, () => props.status.source], ([, preferredSource]) => {
+  source.value = preferredSource ?? 'modelscope';
 }, { immediate: true });
 
 const { t } = useI18n();
