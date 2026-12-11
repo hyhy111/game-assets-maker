@@ -203,7 +203,7 @@
                 :class="['w-4 h-4 flex-shrink-0', resultStatusClass(result.status)]"
               />
               <span class="text-white font-medium truncate">{{ result.projectName }}</span>
-              <span :class="['truncate', resultStatusClass(result.status)]">{{ result.message }}</span>
+              <span :class="['truncate', resultStatusClass(result.status)]">{{ formatTrimResultMessage(result, t, trimMode) }}</span>
             </div>
 
             <!-- Failed frame details -->
@@ -264,6 +264,7 @@ import { ArrowLeft, Check, Folder, FolderOpen, Scissors, Search, CheckCircle, Al
 import { useAgentBatchTrimStore } from '@/stores/agentBatchTrim';
 import { useProjectStore } from '@/stores/project';
 import { api } from '@/api';
+import { formatTrimResultMessage } from '@/utils/trim-result';
 import type { Project, BatchTrimResult } from '@/types';
 import Card from '@/components/common/Card.vue';
 import Button from '@/components/common/Button.vue';

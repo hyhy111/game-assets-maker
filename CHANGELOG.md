@@ -1,5 +1,43 @@
 # 更新日志 / Changelog
 
+## v1.0.5
+
+### 新增
+
+- **本地 BiRefNet 抠图**：Windows 可选择 BiRefNet Lite FP16（默认）或 U²-Net；macOS 可选择 BiRefNet（Comfy-Org）或 U²-Net。兼容的 Windows 设备可下载并启用 NVIDIA CUDA 加速，验证通过后优先使用 GPU。
+- **模型下载管理**：BiRefNet 权重从 Hugging Face 固定版本下载，步骤 02 的模型下载可以取消；默认抠图模型可在设置中配置。
+- **Alpha 优化与边缘去色**：步骤 02 提供可调参数，并按所选模型显示对应控件。
+- **动画帧管理**：可查看并恢复隐藏帧；抽帧刻度支持点击编辑并预览相邻源帧；步骤 03 可从当前帧继续，并可撤销最近一次批处理。
+- **AI 创作本地素材**：支持导入本地图片和视频作为原始素材，图片可拖到视频的首帧或尾帧。
+- **GAM Skills 更新提示**：检测到更新时首页 Skills 入口显示角标，安装操作与所选 Agent 对齐。
+
+### 修复与改进
+
+- 统一三个步骤的预览快捷键；修整工具与挖孔的默认值按所选模型区分。
+- 修复边缘去色后残留的不透明光晕像素。
+- 修复已登录却提示“Platform generation is not configured”；登出后可恢复自定义 Key 模型；离线时正确显示已知历史模型名称。
+- 取消回复延迟时不再误删已完成的模型下载。
+- 启动登录恢复期间，头像位置显示“登录中”动画。
+- 修复打包应用启动时多进程 helper 的分发问题。
+
+### What's new
+
+- **Local BiRefNet background removal**: choose BiRefNet Lite FP16 (default) or U²-Net on Windows, and BiRefNet (Comfy-Org) or U²-Net on macOS. Supported Windows devices can download and enable NVIDIA CUDA acceleration; the GPU is preferred once verified.
+- **Model download management**: BiRefNet weights download from pinned Hugging Face revisions, Step 02 downloads can be cancelled, and the default removal model is configurable.
+- **Alpha refinement and edge defringe**: tunable Step 02 parameters with model-specific controls.
+- **Frame management**: inspect and restore hidden frames, click extraction ticks to preview neighboring source frames, continue Step 3 from the current frames, and undo the last batch.
+- **Local source media in AI Creation**: import local images and videos as source media, and drag images onto the first or last video frame.
+- **GAM Skills update badge**: the home-page Skills link shows a badge when updates are available, and install actions follow the selected agent.
+
+### Fixes and improvements
+
+- Unified preview shortcuts across all three steps; retouch and hole-punch defaults adapt to the selected model.
+- Fixed opaque halo pixels left behind by edge defringe.
+- Fixed "Platform generation is not configured" appearing while signed in; custom-key models are restored after logout; known historical model names display correctly offline.
+- A late cancel reply no longer deletes a finished model download.
+- The avatar area shows a signing-in animation while the session is being restored.
+- Fixed multiprocessing helper dispatch in packaged builds.
+
 ## v1.0.4
 
 ### 新增

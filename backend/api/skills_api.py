@@ -17,12 +17,20 @@ from urllib.parse import quote
 from src.utils.diagnostics import logged_urlopen
 
 REPOSITORY = "hyhy111/gam-skills"
-SKILLS = ("gam-cli", "gam-export", "gam-guide", "gam-pic-prompt", "gam-video-prompt", "gam-workflow")
+SKILLS = (
+    "gam-cli",
+    "gam-color-calibration",
+    "gam-export",
+    "gam-guide",
+    "gam-pic-prompt",
+    "gam-video-prompt",
+    "gam-workflow",
+)
 AGENTS = ("codex", "claude-code", "cursor", "opencode", "gemini-cli", "github-copilot", "windsurf")
 SHARED_AGENTS = ("codex", "cursor", "opencode", "gemini-cli", "github-copilot")
 _EXCLUDED = {".git", "__pycache__", "__pypackages__", "metadata.json"}
 _SHA = re.compile(r"[0-9a-f]{40}")
-_GAM_TEXT_SUFFIXES = {".gd", ".md", ".py", ".uid"}
+_GAM_TEXT_SUFFIXES = {".gd", ".html", ".js", ".md", ".py", ".uid"}
 
 
 def _git_blob_hash(data: bytes) -> str:

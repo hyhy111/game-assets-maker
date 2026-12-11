@@ -102,7 +102,6 @@ function onLogout() {
       >
         {{ availableLabel }}
       </span>
-      <span class="text-[11px] text-gray-500">{{ t('header.creditUnit') }}</span>
       <ChevronDown
         class="h-3.5 w-3.5 shrink-0 text-gray-500 transition-transform group-hover:text-primary"
         :class="open ? 'rotate-180 text-primary' : ''"

@@ -228,9 +228,10 @@ def test_latest_shared_lock_cannot_hide_stale_actual_files(service, monkeypatch,
     ("filename", "stale", "upstream", "current"),
     [
         ("tool.py", b"print('old')\n", b"print('new')\n", b"print('new')\r\n"),
+        ("preview.html", b"<p>old</p>\n", b"<p>new</p>\n", b"<p>new</p>\r\n"),
         ("asset.bin", b"asset\r\n", b"asset\n", b"asset\n"),
     ],
-    ids=["text", "binary"],
+    ids=["text", "html", "binary"],
 )
 def test_content_check_covers_nested_files_but_ignores_installer_exclusions(
     service, monkeypatch, filename, stale, upstream, current
@@ -319,7 +320,7 @@ def test_install_uses_fixed_arguments_and_verifies_files_and_records(service, mo
     monkeypatch.setattr(skills_api.subprocess, "run", runner)
     result = service.install("claude-code")
     assert result["success"]
-    assert result["state"]["installed_count"] == 6
+    assert result["state"]["installed_count"] == 7
     runner.assert_called_once()
 
 

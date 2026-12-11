@@ -621,6 +621,14 @@ def test_agent_cli_rejects_video_duration_without_contacting_app(tmp_path, durat
     assert payload["error"]["details"]["field"] == "duration"
 
 
+def test_step_params_accept_a_json_frame_override_map():
+    from src.cli.agent import _parse_params
+
+    params = _parse_params(['frame_overrides={"0": 12, "16": 40}', "frame_interval=16"])
+    assert params["frame_interval"] == 16
+    assert params["frame_overrides"] == {"0": 12, "16": 40}
+
+
 def test_seedance_create_parser_limits_duration_to_gui_choices():
     from src.cli.agent import _build_parser
 

@@ -153,6 +153,20 @@ class PlatformClient:
         """
         return self._request("GET", "/app/gen/capabilities")
 
+    def get_credit_account(self) -> dict[str, Any]:
+        """Header credit balance (read-only). Same account the desktop shows at the top."""
+        return self._request("GET", "/app/credit/v2/account")
+
+    def get_concurrency(self) -> dict[str, Any]:
+        """How many generation tasks this account may run at once."""
+        return self._request("GET", "/app/credit/concurrency")
+
+    def quote_credit(self, media: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Quote shown under the prompt box. ``media`` is ``image`` or ``video``."""
+        if media not in {"image", "video"}:
+            raise ValueError("media")
+        return self._request("POST", f"/app/credit/v2/quote/{media}", body=self._json_body(body))
+
     def create_video_job(self, request_json: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/app/gen/jobs", body=self._json_body(request_json))
 

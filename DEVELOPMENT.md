@@ -116,7 +116,7 @@ GitHub Actions 工作流 [Build installers](.github/workflows/build-installers.y
 
 ### 维护 GAM Skills 子模块
 
-六个 GAM Skills 在独立仓库 [hyhy111/gam-skills](https://github.com/hyhy111/gam-skills) 维护，以 Git 子模块放在 `.agents/skills/`。这里的修改直接属于 Skills 仓库；客户端记录使用的 Skills 提交版本。
+七个 GAM Skills 在独立仓库 [hyhy111/gam-skills](https://github.com/hyhy111/gam-skills) 维护，以 Git 子模块放在 `.agents/skills/`。这里的修改直接属于 Skills 仓库；客户端记录使用的 Skills 提交版本。
 
 ```bash
 # 新克隆时一起获取 Skills
@@ -245,7 +245,7 @@ Draft updates accept individual options, for example `draft patch --kind video -
 
 ### Maintain the GAM Skills submodule
 
-The six GAM Skills live in the independent [hyhy111/gam-skills](https://github.com/hyhy111/gam-skills) repository, checked out at `.agents/skills/` as a Git submodule. Changes there belong to the Skills repository; the client records the Skills commit it uses.
+The seven GAM Skills live in the independent [hyhy111/gam-skills](https://github.com/hyhy111/gam-skills) repository, checked out at `.agents/skills/` as a Git submodule. Changes there belong to the Skills repository; the client records the Skills commit it uses.
 
 ```bash
 # Clone the client with Skills

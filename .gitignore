@@ -43,6 +43,7 @@ config.dev.json
 .keystore
 .env
 .env.local
+.env.remote
 *.local
 
 # Test artifacts

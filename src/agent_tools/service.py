@@ -422,6 +422,24 @@ class AgentWorkflowService:
             {"request_id": str(uuid4()), "operation": "generation.permission", "payload": {}}
         )
 
+    def credit_account(self) -> dict[str, Any]:
+        from uuid import uuid4
+
+        client = AgentUIClient(host=self.ui_client.host, port=self.ui_client.port, timeout=30)
+        return client.operation({"request_id": str(uuid4()), "operation": "credit.account", "payload": {}})
+
+    def credit_concurrency(self) -> dict[str, Any]:
+        from uuid import uuid4
+
+        client = AgentUIClient(host=self.ui_client.host, port=self.ui_client.port, timeout=30)
+        return client.operation({"request_id": str(uuid4()), "operation": "credit.concurrency", "payload": {}})
+
+    def credit_quote(self, spec: dict[str, Any]) -> dict[str, Any]:
+        from uuid import uuid4
+
+        client = AgentUIClient(host=self.ui_client.host, port=self.ui_client.port, timeout=30)
+        return client.operation({"request_id": str(uuid4()), "operation": "credit.quote", "payload": spec})
+
     def seedance_list(self, status: str | None = None) -> dict[str, Any]:
         try:
             tasks = self.seedance_manager.list_tasks()

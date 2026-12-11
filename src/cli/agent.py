@@ -45,10 +45,17 @@ def _parse_params(raw_params: list[str] | None) -> dict[str, Any]:
         elif raw_value.lower() == "false":
             value = False
         else:
-            try:
-                value = int(raw_value)
-            except ValueError:
-                value = raw_value
+            stripped = raw_value.strip()
+            if stripped[:1] in "[{":
+                try:
+                    value = json.loads(stripped)
+                except ValueError:
+                    value = raw_value
+            else:
+                try:
+                    value = int(raw_value)
+                except ValueError:
+                    value = raw_value
         params[key] = value
     return params
 
@@ -231,6 +238,24 @@ def _build_parser() -> argparse.ArgumentParser:
     reuse.add_argument("--path", required=True)
     reuse.add_argument("--field", choices=["reference_image", "first_frame", "last_frame"], required=True)
 
+    credit = subparsers.add_parser("credit", description="读取运行中应用已登录的 ForFuner AI 积分")
+    credit_subparsers = credit.add_subparsers(dest="credit_command", required=True)
+    credit_subparsers.add_parser("account", help="读取顶部积分余额")
+    credit_subparsers.add_parser("concurrency", help="读取账号允许同时进行的生成任务数")
+    credit_quote = credit_subparsers.add_parser("quote", help="读取输入框下方的预计消耗")
+    credit_quote.add_argument("--kind", choices=["image", "video"], required=True)
+    credit_quote.add_argument("--model", required=True, help="当前平台清单中的模型")
+    credit_quote.add_argument("--resolution", help="图片尺寸或视频分辨率，例如 2K、720p")
+    credit_quote.add_argument("--count", type=int, default=1, help="图片生成数量，1 到 4")
+    credit_quote.add_argument("--duration", type=int, help="视频时长（秒）")
+    credit_quote.add_argument("--ratio", help="视频画面比例，例如 16:9")
+    credit_quote.add_argument(
+        "--generate-audio",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+        help="视频是否生成音频",
+    )
+
     generation = subparsers.add_parser(
         "generation", description="使用运行中客户端选定的 ForFuner AI 或自定义 API Key 提交生成任务"
     )
@@ -281,6 +306,29 @@ def _build_parser() -> argparse.ArgumentParser:
     seedance_cache_clean.add_argument("--older-than-days", type=int)
 
     return parser
+
+
+def _credit_quote_spec(args: argparse.Namespace) -> dict[str, Any]:
+    spec: dict[str, Any] = {"kind": args.kind, "model": args.model}
+    if args.kind == "image":
+        if not args.resolution:
+            raise ValueError("图片报价需要分辨率")
+        spec["size"] = args.resolution
+        spec["count"] = args.count
+        return spec
+    if not args.resolution:
+        raise ValueError("视频报价需要分辨率")
+    if args.duration is None:
+        raise ValueError("视频报价需要时长")
+    if not args.ratio:
+        raise ValueError("视频报价需要画面比例")
+    if not hasattr(args, "generate_audio"):
+        raise ValueError("视频报价需要生成音频开关")
+    spec["resolution"] = args.resolution
+    spec["duration"] = args.duration
+    spec["ratio"] = args.ratio
+    spec["generate_audio"] = args.generate_audio
+    return spec
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
@@ -378,6 +426,17 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 except ValueError as error:
                     return error_response("draft.patch", "INPUT_INVALID", str(error))
             return service.draft_operation(args.kind, patch, args.request_id)
+
+        if args.command == "credit" and args.credit_command == "account":
+            return service.credit_account()
+        if args.command == "credit" and args.credit_command == "concurrency":
+            return service.credit_concurrency()
+        if args.command == "credit" and args.credit_command == "quote":
+            try:
+                spec = _credit_quote_spec(args)
+            except ValueError as error:
+                return error_response("credit.quote", "INPUT_INVALID", str(error))
+            return service.credit_quote(spec)
 
         if args.command == "generation" and args.generation_command == "permission":
             return service.generation_permission()

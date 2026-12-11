@@ -124,6 +124,38 @@ test('trim results do not add a persistent summary to the homepage', async () =>
   assert.doesNotMatch(html, /查看裁剪结果/);
 });
 
+test('trim result details localize frame, crop mode, and audio counts', async () => {
+  const localizedSuccess = { ...success, audioClipCount: 2 };
+  const localizedPartial = { ...partial, audioErrors: ['read failed'] };
+  const { bindings, group } = await library([{ resolve: [localizedSuccess, localizedPartial] }]);
+  await bindings.executeSelectedTrim(group);
+  const [completed, incomplete] = bindings.trimResults.value;
+
+  bindings.locale.value = 'en';
+  assert.equal(
+    bindings.formatTrimResultMessage(completed, bindings.t, 'global'),
+    'Processed 5 frames · 2 audio clip(s) exported',
+  );
+  assert.equal(
+    bindings.formatTrimResultMessage(incomplete, bindings.t, 'global'),
+    'Processed 4/5 frames · 1 failed · 1 audio clip(s) failed to export',
+  );
+  assert.match(
+    bindings.formatTrimResultMessage({ ...completed, globalCropBox: undefined }, bindings.t, 'individual'),
+    /Processed 5 frames \(individual crop\)/,
+  );
+  assert.doesNotMatch(
+    bindings.formatTrimResultMessage(incomplete, bindings.t, 'global'),
+    /[\u4e00-\u9fff]/,
+  );
+
+  bindings.locale.value = 'zh-CN';
+  assert.equal(
+    bindings.formatTrimResultMessage({ ...completed, globalCropBox: undefined }, bindings.t, 'individual'),
+    '已处理 5 帧（独立裁剪） · 已导出 2 个音效',
+  );
+});
+
 test('copying builds a ready-to-use gam-export prompt with the complete output path', async () => {
   let bindings;
   const outputRoot = '/exports/batch trim';
@@ -135,6 +167,6 @@ test('copying builds a ready-to-use gam-export prompt with the complete output p
   const prompt = bindings.buildGamExportPrompt(outputRoot);
   assert.match(prompt, /gam-export/);
   assert.ok(prompt.includes(outputRoot), 'prompt preserves the complete output path');
-  assert.match(prompt, /Godot 4/);
+  assert.match(prompt, /导出到 Godot 4/);
   assert.match(prompt, /可播放预览场景/);
 });

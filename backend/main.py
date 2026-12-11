@@ -1306,6 +1306,18 @@ class API:
         """平台可售能力清单（视频/图片共用一份）。"""
         return self._platform_facade.capabilities()
 
+    def get_credit_account(self) -> dict[str, Any]:
+        """顶部积分余额。与界面顶栏读取同一个已登录账户。"""
+        return self._platform_facade.credit_account()
+
+    def get_credit_concurrency(self) -> dict[str, Any]:
+        """账号允许同时进行的生成任务数。"""
+        return self._platform_facade.credit_concurrency()
+
+    def get_credit_quote(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """输入框下方的预计消耗。"""
+        return self._platform_facade.credit_quote(spec)
+
     def seedream_quote_image(self, request: dict[str, Any]) -> dict[str, Any]:
         return self._seedream_api.quote_image(request)
 

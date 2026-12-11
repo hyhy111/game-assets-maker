@@ -86,6 +86,9 @@ class AgentOperations:
             "roles.list",
             "animations.list",
             "batch.trim",
+            "credit.account",
+            "credit.concurrency",
+            "credit.quote",
         }:
             return error_response(operation, "INPUT_INVALID", "Unsupported operation")
         with self._lock:
@@ -99,6 +102,44 @@ class AgentOperations:
             from src.utils.app_config import cli_generation_enabled
 
             return success_response(operation, {"enabled": cli_generation_enabled()})
+        if operation == "credit.account":
+            if self.api is None or not hasattr(self.api, "get_credit_account"):
+                return error_response(operation, "UI_NOT_RUNNING", "Desktop application is not ready")
+            result = self.api.get_credit_account()
+            if result.get("success") is True and isinstance(result.get("data"), dict):
+                return success_response(operation, result["data"])
+            error = result.get("error") if isinstance(result.get("error"), dict) else {}
+            return error_response(
+                operation,
+                str(error.get("code") or "CREDIT_ACCOUNT_UNAVAILABLE"),
+                str(error.get("message") or "Cannot read the credit balance"),
+            )
+        if operation == "credit.concurrency":
+            if self.api is None or not hasattr(self.api, "get_credit_concurrency"):
+                return error_response(operation, "UI_NOT_RUNNING", "Desktop application is not ready")
+            result = self.api.get_credit_concurrency()
+            if result.get("success") is True and isinstance(result.get("data"), dict):
+                return success_response(operation, result["data"])
+            error = result.get("error") if isinstance(result.get("error"), dict) else {}
+            return error_response(
+                operation,
+                str(error.get("code") or "CREDIT_CONCURRENCY_UNAVAILABLE"),
+                str(error.get("message") or "Cannot read the parallel task limit"),
+            )
+        if operation == "credit.quote":
+            if self.api is None or not hasattr(self.api, "get_credit_quote"):
+                return error_response(operation, "UI_NOT_RUNNING", "Desktop application is not ready")
+            if not isinstance(payload, dict):
+                return error_response(operation, "INPUT_INVALID", "Quote requires a parameter object")
+            result = self.api.get_credit_quote(payload)
+            if result.get("success") is True and isinstance(result.get("data"), dict):
+                return success_response(operation, result["data"])
+            error = result.get("error") if isinstance(result.get("error"), dict) else {}
+            return error_response(
+                operation,
+                str(error.get("code") or "CREDIT_QUOTE_UNAVAILABLE"),
+                str(error.get("message") or "Cannot read the quote"),
+            )
         if operation == "generation.submit":
             from src.utils.app_config import cli_generation_enabled
 

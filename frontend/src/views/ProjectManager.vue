@@ -750,7 +750,7 @@
                       class="mt-2 break-words text-sm"
                       :class="result.status === 'success' ? 'text-gray-300' : 'text-amber-200'"
                     >
-                      {{ result.message }}
+                      {{ formatTrimResultMessage(result, t, trimMode) }}
                     </p>
                     <code
                       v-if="result.outputPath && result.status !== 'error'"
@@ -1008,6 +1008,7 @@ import { Dialog, DialogPanel, DialogTitle, Menu, MenuButton, MenuItem, MenuItems
 import { useProjectStore } from '@/stores/project';
 import { usePlayerStore } from '@/stores/player';
 import { api } from '@/api';
+import { formatTrimResultMessage } from '@/utils/trim-result';
 import type { BatchTrimResult, Frame, Project, ProjectRenameResult } from '@/types';
 import Button from '@/components/common/Button.vue';
 import Select from '@/components/common/Select.vue';

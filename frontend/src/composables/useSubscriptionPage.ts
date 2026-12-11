@@ -17,6 +17,7 @@
 import { fetchSubscriptionPageUrl } from '@/api/billing';
 import { getToken } from '@/api/http';
 import { isApiAvailable } from '@/api';
+import { getLocale } from '@/locales';
 
 /** pywebview 桥动态调用（隔离窗开窗函数） */
 async function callOpenWindow(url: string): Promise<void> {
@@ -48,7 +49,16 @@ export async function openSubscriptionPage(): Promise<void> {
     throw new Error('请先登录');
   }
 
-  // fragment 传 token：不发送到服务器；落地页 location.hash 解析
-  const target = url + (url.includes('#') ? '&' : '#') + 'token=' + encodeURIComponent(token);
-  await callOpenWindow(target);
+  const target = new URL(url);
+  const language = getLocale() === 'en' ? 'en' : 'zh';
+  // The official website proxies checkout and serves its English dictionary.
+  if (language === 'en'
+    && target.origin === 'https://ffnapp.forfunerai.com'
+    && ['/subscription/', '/subscription/index.html'].includes(target.pathname)) {
+    target.hostname = 'www.forfunerai.com';
+  }
+  target.searchParams.set('lang', language);
+  // Keep the token in the fragment so it is absent from the HTTP request.
+  target.hash = (target.hash ? target.hash + '&' : '') + 'token=' + encodeURIComponent(token);
+  await callOpenWindow(target.href);
 }
