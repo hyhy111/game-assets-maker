@@ -321,14 +321,123 @@
         {{ t('common.cancelProcessing') }}
       </Button>
     </div>
+
+    <!-- AI Layer Split (Seedream 5.5) -->
+    <div class="space-y-3 pt-4 border-t border-dark-border">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <h3 class="text-sm font-medium text-gray-300">
+            {{ t('step2.aiSplit.title') }}
+          </h3>
+          <p class="text-xs text-gray-500 mt-0.5">
+            {{ t('step2.aiSplit.description') }}
+          </p>
+        </div>
+        <Button
+          variant="secondary"
+          :disabled="aiSplitDisabled || aiSplitState.running || !step1Completed || isProcessing"
+          :tooltip="aiSplitDisabledHint"
+          data-test="ai-split-open"
+          @click="openAiSplit"
+        >
+          <Layers class="w-4 h-4 mr-2" />
+          {{ t('step2.aiSplit.open') }}
+        </Button>
+      </div>
+
+      <div
+        v-if="aiSplitOpen"
+        class="space-y-3 p-3 bg-dark-bg rounded-lg"
+        data-test="ai-split-panel"
+      >
+        <div class="text-xs text-gray-400 space-y-1">
+          <p>{{ t('step2.aiSplit.estimate', { count: aiSplitFrames.length, credits: aiSplitFrames.length * prechargeCredits }) }}</p>
+          <p v-if="aiSplitResolution">
+            {{ t('step2.aiSplit.resolution', { resolution: aiSplitResolution }) }}
+          </p>
+          <p>{{ t('step2.aiSplit.settleNote') }}</p>
+          <p
+            v-if="!isPlatformSource"
+            class="text-warning-400"
+          >
+            {{ t('step2.aiSplit.customKeyNote') }}
+          </p>
+        </div>
+        <textarea
+          v-model="aiSplitPrompt"
+          rows="3"
+          class="w-full px-3 py-2 bg-dark-surface border border-dark-border rounded-lg text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+          :disabled="aiSplitState.running"
+          data-test="ai-split-prompt"
+        />
+        <div
+          v-if="aiSplitState.running"
+          class="space-y-2"
+        >
+          <div class="w-full h-2 bg-dark-border rounded-full overflow-hidden">
+            <div
+              class="h-full bg-primary transition-all duration-300 ease-out"
+              :style="{ width: `${aiSplitState.total ? (aiSplitState.current / aiSplitState.total) * 100 : 0}%` }"
+            />
+          </div>
+          <p class="text-xs text-gray-500">
+            {{ t('step2.aiSplit.progress', { current: aiSplitState.current, total: aiSplitState.total }) }}
+          </p>
+        </div>
+        <div
+          v-if="aiSplitState.error"
+          class="p-2 text-xs text-danger-500 bg-danger-500/10 border border-danger-500/30 rounded-lg break-all"
+        >
+          {{ aiSplitState.error }}
+        </div>
+        <div
+          v-else-if="aiSplitState.completed"
+          class="p-2 text-xs text-success-500 bg-success-500/10 border border-success-500/30 rounded-lg"
+        >
+          {{ t(isPlatformSource ? 'step2.aiSplit.completed' : 'step2.aiSplit.customKeyCompleted', { credits: aiSplitState.settledCredits }) }}
+          {{ t('step2.aiSplit.outputNote') }}
+        </div>
+        <div
+          v-else-if="aiSplitState.cancelled"
+          class="p-2 text-xs text-warning-400 bg-warning-400/10 border border-warning-400/30 rounded-lg"
+        >
+          {{ t('step2.aiSplit.cancelled', { current: aiSplitState.current, total: aiSplitState.total }) }}
+        </div>
+        <div class="flex gap-2">
+          <Button
+            :loading="aiSplitState.running"
+            :disabled="!aiSplitPrompt.trim() || aiSplitFrames.length === 0"
+            data-test="ai-split-confirm"
+            @click="startAiSplit"
+          >
+            {{ t('step2.aiSplit.confirm') }}
+          </Button>
+          <Button
+            v-if="aiSplitState.running"
+            variant="danger"
+            @click="cancelAiSplit"
+          >
+            {{ t('common.cancelProcessing') }}
+          </Button>
+          <Button
+            v-else
+            variant="secondary"
+            @click="aiSplitOpen = false"
+          >
+            {{ t('step2.aiSplit.close') }}
+          </Button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import { Wand2, CheckCircle, X, RotateCcw, Square } from 'lucide-vue-next';
+import { Wand2, CheckCircle, X, RotateCcw, Square, Layers } from 'lucide-vue-next';
+import { api } from '@/api';
 import { useProjectStore } from '@/stores/project';
 import { useProcessStore, step2Defaults } from '@/stores/process';
 import { usePlayerStore } from '@/stores/player';
@@ -338,6 +447,9 @@ import Input from '@/components/common/Input.vue';
 import ModelStatusCard from '@/components/editor/ModelStatusCard.vue';
 import GpuRuntimeCard from '@/components/editor/GpuRuntimeCard.vue';
 import { useConfigStore } from '@/stores/config';
+import { useAICreationStore } from '@/stores/aiCreation';
+import { LAYER_SPLIT_PRECHARGE_CREDITS, useLayerSplit } from '@/composables/useLayerSplit';
+import type { Frame } from '@/types';
 import { backgroundModelName, canStartStep2, isBiRefNet } from '@/model-status';
 
 const projectStore = useProjectStore();
@@ -450,5 +562,64 @@ function resetAlphaMattingParams() {
   s2Params.value.alpha_matting_erode_size = 5;
   s2Params.value.alpha_matting_background_threshold = 120;
   s2Params.value.alpha_matting_foreground_threshold = 240;
+}
+
+// AI layer split (Seedream 5.5): per-frame base + foreground layers.
+const aiCreation = useAICreationStore();
+const { state: aiSplitState, run: runAiSplit, cancel: cancelAiSplit } = useLayerSplit({
+  splitFrame: (request) => api.seedream.splitLayers(request),
+});
+const aiSplitOpen = ref(false);
+const aiSplitFrames = ref<Frame[]>([]);
+const aiSplitResolution = ref('');
+const aiSplitPrompt = ref(t('step2.aiSplit.defaultPrompt'));
+const prechargeCredits = LAYER_SPLIT_PRECHARGE_CREDITS;
+
+const isPlatformSource = computed(() => aiCreation.generationSource === 'forfuner-ai');
+const customKeyConfigured = computed(() => configStore.config?.seedance?.api_key_configured === true);
+const aiSplitDisabled = computed(() => isPlatformSource.value || !customKeyConfigured.value);
+const aiSplitDisabledHint = computed(() => {
+  if (isPlatformSource.value) return t('step2.aiSplit.platformUnavailable');
+  if (!customKeyConfigured.value) return t('step2.aiSplit.keyRequired');
+  return '';
+});
+
+async function openAiSplit() {
+  aiSplitOpen.value = true;
+  const project = projectStore.currentProject;
+  if (!project) return;
+  const frames: Frame[] = [];
+  let page = 1;
+  let totalPages = 1;
+  while (page <= totalPages) {
+    // Split must read the real step-1 output, not the possibly stale preview cache.
+    const result = await api.frame.getFrames(project.id, 1, page, 200, false);
+    if (!result.success) break;
+    frames.push(...result.frames);
+    totalPages = result.total_pages;
+    page += 1;
+  }
+  aiSplitFrames.value = frames;
+  aiSplitResolution.value = '';
+  const firstUrl = frames.find((frame) => frame.url)?.url;
+  if (firstUrl) {
+    const probe = new Image();
+    probe.onload = () => {
+      aiSplitResolution.value = `${probe.naturalWidth}x${probe.naturalHeight}`;
+    };
+    probe.src = firstUrl;
+  }
+}
+
+async function startAiSplit() {
+  const project = projectStore.currentProject;
+  if (!project || aiSplitFrames.value.length === 0) return;
+  playerStore.pause();
+  const prompt = aiSplitPrompt.value.trim();
+  await runAiSplit(
+    aiSplitFrames.value,
+    (frame) => `${project.path}/output/02_layers/${frame.filename.replace(/\.png$/i, '')}`,
+    prompt,
+  );
 }
 </script>

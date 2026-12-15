@@ -2,63 +2,6 @@
   <div class="min-h-screen bg-dark-bg">
     <Header page-aligned />
 
-    <TransitionRoot
-      as="template"
-      :show="showResolutionWarningModal"
-    >
-      <Dialog
-        as="div"
-        class="relative z-50"
-        @close="showResolutionWarningModal = false"
-      >
-        <TransitionChild
-          as="template"
-          enter="ease-out duration-200"
-          enter-from="opacity-0"
-          enter-to="opacity-100"
-          leave="ease-in duration-150"
-          leave-from="opacity-100"
-          leave-to="opacity-0"
-        >
-          <div class="fixed inset-0 bg-black/60" />
-        </TransitionChild>
-
-        <div class="fixed inset-0 z-50 overflow-y-auto">
-          <div class="flex min-h-full items-center justify-center p-4">
-            <TransitionChild
-              as="template"
-              enter="ease-out duration-200"
-              enter-from="opacity-0 translate-y-2 scale-95"
-              enter-to="opacity-100 translate-y-0 scale-100"
-              leave="ease-in duration-150"
-              leave-from="opacity-100 translate-y-0 scale-100"
-              leave-to="opacity-0 translate-y-2 scale-95"
-            >
-              <DialogPanel class="w-full max-w-md bg-dark-surface border border-dark-border rounded-xl p-6">
-                <div class="flex items-start gap-3">
-                  <AlertTriangle class="w-5 h-5 text-warning mt-0.5 flex-shrink-0" />
-                  <div>
-                    <DialogTitle class="text-lg font-semibold text-white mb-2">
-                      {{ t('projectCreate.resolutionWarning') }}
-                    </DialogTitle>
-                    <p class="text-sm text-gray-300">
-                      {{ t('projectCreate.resolutionWarningDesc') }}
-                    </p>
-                  </div>
-                </div>
-
-                <div class="mt-6 flex justify-end">
-                  <Button @click="showResolutionWarningModal = false">
-                    {{ t('projectCreate.gotIt') }}
-                  </Button>
-                </div>
-              </DialogPanel>
-            </TransitionChild>
-          </div>
-        </div>
-      </Dialog>
-    </TransitionRoot>
-
     <main class="container mx-auto px-4 py-8 max-w-2xl">
       <!-- Page title -->
       <div class="mb-8">
@@ -248,7 +191,6 @@
 import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { Dialog, DialogPanel, DialogTitle, TransitionChild, TransitionRoot } from '@headlessui/vue';
 import { ArrowLeft, FolderOpen, AlertCircle, AlertTriangle, ChevronDown } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useProjectStore } from '@/stores/project';
@@ -275,7 +217,6 @@ const validation = ref<VideoValidation>({ success: false });
 const creating = ref(false);
 const roleMenuOpen = ref(false);
 const roleMenuContainer = ref<HTMLElement | null>(null);
-const showResolutionWarningModal = ref(false);
 
 onMounted(async () => {
   document.addEventListener('pointerdown', closeRoleMenuOnOutsidePointerDown);
@@ -316,7 +257,6 @@ async function loadVideoInfo() {
 
   videoInfo.value = await api.video.getVideoInfo(form.videoPath);
   validation.value = await api.video.validateVideo(form.videoPath);
-  showResolutionWarningModal.value = Boolean(validation.value.warnings?.length);
 
   // Auto-fill project name from filename
   if (!form.action && videoInfo.value.success) {

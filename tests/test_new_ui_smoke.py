@@ -425,7 +425,7 @@ def test_video_validation_allows_vertical_1080p_with_no_resolution_warning(monke
     assert result["warnings"] == []
 
 
-def test_video_validation_warns_when_width_or_height_exceeds_2160(monkeypatch):
+def test_video_validation_rejects_when_short_or_long_side_exceeds_1080p(monkeypatch):
     video_api = VideoAPI()
 
     monkeypatch.setattr(
@@ -444,9 +444,70 @@ def test_video_validation_warns_when_width_or_height_exceeds_2160(monkeypatch):
 
     result = video_api.validate_video("large-vertical.mp4")
 
+    assert result["valid"] is False
+    assert result["errors"] == ["分辨率过高: 1200x2200 (最大支持 1080p，短边 ≤1080、长边 ≤1920，请先降采样再导入)"]
+    assert result["warnings"] == []
+
+
+def test_video_validation_rejects_4k_landscape(monkeypatch):
+    video_api = VideoAPI()
+
+    monkeypatch.setattr(
+        video_api,
+        "get_video_info",
+        lambda _path: {
+            "success": True,
+            "fps": 30,
+            "frame_count": 900,
+            "width": 3840,
+            "height": 2160,
+            "duration": 30,
+            "duration_formatted": "00:30",
+        },
+    )
+
+    result = video_api.validate_video("4k.mp4")
+
+    assert result["valid"] is False
+    assert result["errors"] == ["分辨率过高: 3840x2160 (最大支持 1080p，短边 ≤1080、长边 ≤1920，请先降采样再导入)"]
+
+
+def test_video_utils_validation_enforces_1080p_limit(monkeypatch):
+    import cv2
+
+    from backend.core import video_utils
+
+    class _FakeCap:
+        def __init__(self, width, height):
+            self._props = {
+                cv2.CAP_PROP_FPS: 30,
+                cv2.CAP_PROP_FRAME_COUNT: 900,
+                cv2.CAP_PROP_FRAME_WIDTH: width,
+                cv2.CAP_PROP_FRAME_HEIGHT: height,
+            }
+
+        def isOpened(self):  # noqa: N802 - mirrors the cv2.VideoCapture interface
+            return True
+
+        def get(self, prop):
+            return self._props[prop]
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(cv2, "VideoCapture", lambda _path: _FakeCap(1920, 1080))
+    result = video_utils.validate_video("ok.mp4")
     assert result["valid"] is True
     assert result["errors"] == []
-    assert result["warnings"] == ["分辨率过高，抠像处理可能会偏慢"]
+
+    monkeypatch.setattr(cv2, "VideoCapture", lambda _path: _FakeCap(3840, 2160))
+    result = video_utils.validate_video("4k.mp4")
+    assert result["valid"] is False
+    assert result["errors"] == ["Resolution too high: 3840x2160 (max 1080p, short side <= 1080 and long side <= 1920)"]
+
+    monkeypatch.setattr(cv2, "VideoCapture", lambda _path: _FakeCap(1440, 2560))
+    result = video_utils.validate_video("tall.mp4")
+    assert result["valid"] is False
 
 
 def test_video_validation_allows_up_to_60_seconds_and_rejects_longer(monkeypatch):

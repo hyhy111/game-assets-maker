@@ -1392,6 +1392,9 @@ class API:
     def seedream_create_batch(self, request: dict[str, Any], source: str = "api-key") -> dict[str, Any]:
         return self._seedream_api.create_batch(request, source)
 
+    def seedream_split_layers(self, request: dict[str, Any]) -> dict[str, Any]:
+        return self._seedream_api.split_layers(request)
+
     # ==================== Platform (ForFuner AI) ====================
 
     def report_network_error(self, details: dict[str, Any]) -> None:

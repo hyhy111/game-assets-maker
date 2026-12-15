@@ -58,6 +58,8 @@ import type {
   SeedreamHandoffImage,
   SeedreamCharacterResizeResult,
   SeedreamCharacterRestoreResult,
+  LayerSplitRequest,
+  LayerSplitResult,
   SeedreamEraserResult,
   SeedreamRegenerationDraft,
   SeedreamActiveCountResult,
@@ -621,6 +623,11 @@ export const seedreamApi = {
 
   async createBatch(request: SeedreamCreateRequest, source: string = 'api-key'): Promise<SeedreamBatchResult> {
     return callApi<SeedreamBatchResult>('seedream_create_batch', 'seedreamCreateBatch', request, source);
+  },
+
+  /** 步骤 2 AI 拆层抠图：单帧拆为底图 + 前景层，max_images/size 由服务端强制。 */
+  async splitLayers(request: LayerSplitRequest): Promise<LayerSplitResult> {
+    return callApi<LayerSplitResult>('seedream_split_layers', 'seedreamSplitLayers', request);
   },
 
   /** 平台源单价报价（只依赖 model + resolution）；总数 = 单价 × count。 */

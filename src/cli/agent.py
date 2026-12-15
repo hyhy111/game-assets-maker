@@ -271,6 +271,16 @@ def _build_parser() -> argparse.ArgumentParser:
     seedream_create.add_argument("--request-json", required=True)
     seedream_create.add_argument("--request-id")
 
+    layer = subparsers.add_parser("layer", description="AI 图层拆分（步骤 2 抠图）")
+    layer_subparsers = layer.add_subparsers(dest="layer_command", required=True)
+    layer_split = layer_subparsers.add_parser(
+        "split", help="提交单帧拆层（底图 + 1 前景层）；须设置开启并取得当前对话首次确认"
+    )
+    layer_split.add_argument("--image", required=True, help="输入帧图片路径")
+    layer_split.add_argument("--out", required=True, help="图层输出目录")
+    layer_split.add_argument("--prompt", required=True, help="拆层提示词")
+    layer_split.add_argument("--request-id")
+
     seedance = subparsers.add_parser("seedance")
     seedance_subparsers = seedance.add_subparsers(dest="seedance_command", required=True)
 
@@ -440,6 +450,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
         if args.command == "generation" and args.generation_command == "permission":
             return service.generation_permission()
+        if args.command == "layer" and args.layer_command == "split":
+            return service.layer_split(args.image, args.out, args.prompt, args.request_id)
         if args.command in {"generation", "seedream"}:
             try:
                 request = json.loads(Path(args.request_json).read_text(encoding="utf-8"))

@@ -222,9 +222,11 @@ def validate_video(video_path: str) -> dict:
     errors = []
     warnings = []
 
-    # Warn for very large videos, but do not block processing.
-    if width > 2160 or height > 2160:
-        warnings.append("Resolution is high; background removal may be slow")
+    # Reject videos above 1080p so per-pixel-priced AI processing stays predictable.
+    short_side = min(width, height)
+    long_side = max(width, height)
+    if short_side > 1080 or long_side > 1920:
+        errors.append(f"Resolution too high: {width}x{height} (max 1080p, short side <= 1080 and long side <= 1920)")
 
     # Check duration (max 60 seconds)
     if duration > 60:

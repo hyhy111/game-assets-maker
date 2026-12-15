@@ -825,6 +825,40 @@ export type SeedreamExitConfirmResult =
   | { success: false; error: SeedreamApiError };
 
 /**
+ * 步骤 2 AI 拆层（Seedream 5.5 图层拆分）结果类型。
+ * 单帧拆为底图 + 前景层；计费按官方公式逐张像素分档。
+ */
+export interface LayerSplitRequest {
+  image_path: string;
+  out_dir: string;
+  prompt: string;
+}
+
+export interface LayerSplitLayerRecord {
+  file: string;
+  size: string;
+  pixels: number;
+  z_index: number;
+}
+
+export interface LayerSplitSummary {
+  usage: { input_images: number; generated_images: number };
+  layers: LayerSplitLayerRecord[];
+}
+
+export interface LayerSplitBilling {
+  source: string;
+  /** 按公式实结的积分（平台为实际扣费口径；自定义 Key 为计费参考）。 */
+  settled_credits: number;
+  /** 平台实际扣除的积分；自定义 Key 恒为 0。 */
+  charged_credits: number;
+}
+
+export type LayerSplitResult =
+  | { success: true; summary: LayerSplitSummary; billing: LayerSplitBilling }
+  | { success: false; error: SeedreamApiError };
+
+/**
  * 平台可售能力清单（ForFuner AI 源）。
  *
  * 平台源下的模型与参数选项以此为唯一来源，取代客户端预设模型表——

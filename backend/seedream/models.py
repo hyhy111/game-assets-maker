@@ -57,6 +57,55 @@ class SeedreamRequest:
         return cls(**data)
 
 
+LAYER_SPLIT_MAX_IMAGES = 2
+LAYER_SPLIT_MODEL = SEEDREAM_55
+
+
+def layer_split_size(width: int, height: int) -> str:
+    """Map an input frame to a Seedream size tier for layer splitting.
+
+    1K and 1.5K outputs stay in the same <=2.61MP billing tier, so 1080p
+    sources use 1.5K to keep detail without jumping a price tier. Frames
+    above the 1080p import cap are rejected here as a second line of defense.
+    """
+    short_side = min(width, height)
+    if short_side > 1080:
+        raise ValueError(f"Frame exceeds the 1080p limit for layer splitting: {width}x{height}")
+    return "1K" if short_side <= 720 else "1.5K"
+
+
+@dataclass(slots=True)
+class LayerSplitRequest:
+    """Layer-split request with server-enforced limits.
+
+    Callers cannot set max_images or size: max_images is fixed at 2
+    (base + foreground) and size is derived from the input frame.
+    """
+
+    prompt: str = ""
+    model: str = LAYER_SPLIT_MODEL
+
+    @classmethod
+    def from_dict(cls, values: dict[str, Any]) -> "LayerSplitRequest":
+        if not isinstance(values, dict):
+            raise ValueError("Layer split request must be an object")
+        allowed = {field.name for field in fields(cls)}
+        data = {key: value for key, value in values.items() if key in allowed}
+        return cls(**data)
+
+    def to_ark_payload(self, *, width: int, height: int) -> dict[str, Any]:
+        return {
+            "model": platform_model_id(self.model),
+            "prompt": self.prompt,
+            "size": layer_split_size(width, height),
+            "output_format": "png",
+            "response_format": "b64_json",
+            "watermark": False,
+            "layer_decomposition": True,
+            "layer_decomposition_options": {"max_images": LAYER_SPLIT_MAX_IMAGES},
+        }
+
+
 @dataclass(slots=True)
 class ImageAttempt:
     local_id: str

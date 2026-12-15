@@ -46,9 +46,12 @@ class VideoAPI:
         errors = []
         warnings = []
 
-        # Warn for very large videos, but do not block processing.
-        if info["width"] > 2160 or info["height"] > 2160:
-            warnings.append("分辨率过高，抠像处理可能会偏慢")
+        # Reject videos above 1080p so per-pixel-priced AI processing stays predictable.
+        short_side = min(info["width"], info["height"])
+        long_side = max(info["width"], info["height"])
+        if short_side > 1080 or long_side > 1920:
+            resolution = f"{info['width']}x{info['height']}"
+            errors.append(f"分辨率过高: {resolution} (最大支持 1080p，短边 ≤1080、长边 ≤1920，请先降采样再导入)")
 
         # Check duration (max 60 seconds)
         if info["duration"] > 60:

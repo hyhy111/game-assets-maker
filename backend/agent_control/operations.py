@@ -89,6 +89,7 @@ class AgentOperations:
             "credit.account",
             "credit.concurrency",
             "credit.quote",
+            "layer.split",
         }:
             return error_response(operation, "INPUT_INVALID", "Unsupported operation")
         with self._lock:
@@ -160,6 +161,21 @@ class AgentOperations:
                     validate_video_duration(payload["request"].get("duration", 5))
                 except ValidationError as error:
                     return error_response(operation, error.code, str(error), {"field": error.field})
+        elif operation == "layer.split":
+            from src.utils.app_config import cli_generation_enabled
+
+            if not cli_generation_enabled():
+                return error_response(
+                    operation,
+                    "CLI_GENERATION_DISABLED",
+                    "Enable CLI generation in application settings after reviewing its confirmation",
+                )
+            if (
+                not isinstance(payload, dict)
+                or not isinstance(payload.get("image_path"), str)
+                or not isinstance(payload.get("out_dir"), str)
+            ):
+                return error_response(operation, "INPUT_INVALID", "Layer split requires image_path and out_dir")
         elif operation.startswith(("step.", "artifacts.")) or operation in {
             "roles.list",
             "animations.list",
@@ -231,6 +247,24 @@ class AgentOperations:
                 return success_response(operation, data)
             except (ValueError, TypeError, OSError) as error:
                 return error_response(operation, str(error), "Cannot read local artifact")
+        if operation == "layer.split":
+            if self.api is None or not hasattr(self.api, "seedream_split_layers"):
+                return error_response(operation, "UI_NOT_RUNNING", "Desktop application is not ready")
+            result = self.api.seedream_split_layers(payload)
+            if result.get("success") is True:
+                return success_response(
+                    operation,
+                    {
+                        "summary": result["summary"],
+                        "billing": result["billing"],
+                    },
+                )
+            error = result.get("error") if isinstance(result.get("error"), dict) else {}
+            return error_response(
+                operation,
+                str(error.get("code") or "LAYER_SPLIT_FAILED"),
+                str(error.get("message") or "Layer split failed"),
+            )
         if operation in {"step.get", "step.status"}:
             try:
                 return success_response(operation, self._step_control().apply(operation, payload))

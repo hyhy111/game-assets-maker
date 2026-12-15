@@ -422,6 +422,20 @@ class AgentWorkflowService:
             {"request_id": str(uuid4()), "operation": "generation.permission", "payload": {}}
         )
 
+    def layer_split(self, image_path: str, out_dir: str, prompt: str, request_id: str | None = None) -> dict[str, Any]:
+        from uuid import uuid4
+
+        # Splitting can take tens of seconds; use a longer receipt window.
+        client = AgentUIClient(host=self.ui_client.host, port=self.ui_client.port, timeout=180)
+        return client.operation(
+            {
+                "request_id": request_id or str(uuid4()),
+                "operation": "layer.split",
+                "projects_root": str(self._storage_locations.projects_root),
+                "payload": {"image_path": image_path, "out_dir": out_dir, "prompt": prompt},
+            }
+        )
+
     def credit_account(self) -> dict[str, Any]:
         from uuid import uuid4
 

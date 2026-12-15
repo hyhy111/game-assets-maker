@@ -33,9 +33,10 @@ from backend.platform.downloads import PlatformArtifactTransport
 from backend.platform.images import PlatformImageClient
 from backend.seedream.client import ArkAPIError, ArkClient, SubmissionUnknownError
 from backend.seedream.downloader import ImageDownloader
+from backend.seedream.layers import layer_split_credits, save_split_result, submit_layer_split
 from backend.seedream.manager import PLATFORM_SOURCE, SeedreamBatchManager
 from backend.seedream.media import SeedreamMediaResolver
-from backend.seedream.models import MODEL_CAPABILITIES, SeedreamRequest, platform_model_id
+from backend.seedream.models import MODEL_CAPABILITIES, LayerSplitRequest, SeedreamRequest, platform_model_id
 from backend.seedream.repository import BatchRepository
 from backend.seedream.validation import _ALLOWED_RATIOS, ValidationError, validate_request
 from src.utils.ai_cache_paths import ai_pic_cache_root
@@ -167,6 +168,44 @@ class SeedreamAPI:
                 self._require_api_key()
             batch = self._ensure_manager().create_batch(request)
             return {"success": True, "batch": self._decorate_batch(batch)}
+        except Exception as error:
+            return self._error_response(error)
+
+    def split_layers(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        """Split one frame into base + foreground layers (step-2 AI matting).
+
+        max_images and size are server-enforced inside LayerSplitRequest; the
+        caller only provides prompt, image_path and out_dir. Platform billing
+        is pending the platform-side job type, so the platform source is
+        rejected with a stable error until then.
+        """
+        try:
+            source = str(request_data.get("source") or "api-key")
+            if source == PLATFORM_SOURCE:
+                self._require_platform()
+                raise ValidationError("source", "PLATFORM_SPLIT_UNAVAILABLE", "平台拆层暂未开放，请改用自定义 Key 提交")
+            api_key = self._require_api_key()
+            request = LayerSplitRequest.from_dict(request_data)
+            image_path = Path(str(request_data.get("image_path") or ""))
+            if not image_path.is_file():
+                raise ValidationError("image_path", "IMAGE_NOT_FOUND", "Frame image is required")
+            out_dir = str(request_data.get("out_dir") or "")
+            if not out_dir:
+                raise ValidationError("out_dir", "OUTPUT_REQUIRED", "Output directory is required")
+            _, width, height = read_image_metadata(image_path)
+            client = self._new_client(api_key)
+            result = submit_layer_split(client, request, image_path.read_bytes(), width=width, height=height)
+            summary = save_split_result(result, out_dir)
+            settled = layer_split_credits(result.usage["input_images"], result.pixel_counts)
+            return {
+                "success": True,
+                "summary": summary,
+                "billing": {
+                    "source": "api-key",
+                    "settled_credits": settled,
+                    "charged_credits": 0,
+                },
+            }
         except Exception as error:
             return self._error_response(error)
 
