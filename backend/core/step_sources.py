@@ -86,13 +86,6 @@ def source_identity(source: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def record_step3_source(project: Path) -> None:
-    config = _config(project)
-    config.setdefault("step3", {})["source"] = source_identity(step2_source(project))
-    config["step3"]["processed"] = True
-    _write_config(project / "cache" / "steps_config.json", config)
-
-
 def activate_layer_result(project: Path, result: dict[str, Any]) -> None:
     config = _config(project)
     step2 = config.setdefault("step2", {})

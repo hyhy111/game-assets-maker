@@ -174,15 +174,22 @@ def test_first_manual_step3_edit_uses_ai_source_without_modifying_result(ai_proj
     edited.save(buffer, "PNG")
     data_url = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
 
-    saved = api.save_frame_edit(PROJECT_ID, "frame_000000.png", data_url, opened["revision"], step=3)
-
-    assert saved["success"] is True
-    assert result_frame.read_bytes() == before
-    assert (ai_project / "output" / "03_hole_punched" / "frame_000000.png").is_file()
-    with Image.open(ai_project / "output" / "03_hole_punched" / "frame_000000.png") as output:
-        assert output.getbbox() is None
     process = ProcessAPI(projects_root=tmp_path)
     try:
+        saved = api.save_frame_edit(
+            PROJECT_ID,
+            "frame_000000.png",
+            data_url,
+            opened["revision"],
+            step=3,
+            on_step3_published=lambda: process.record_step3_source(PROJECT_ID),
+        )
+
+        assert saved["success"] is True
+        assert result_frame.read_bytes() == before
+        assert (ai_project / "output" / "03_hole_punched" / "frame_000000.png").is_file()
+        with Image.open(ai_project / "output" / "03_hole_punched" / "frame_000000.png") as output:
+            assert output.getbbox() is None
         assert process.get_step_params(PROJECT_ID, 3)["source"] == {
             "kind": "ai",
             "result_id": result["result_id"],
@@ -228,3 +235,33 @@ def test_new_ai_source_marks_old_step3_stale_until_successful_replacement(ai_pro
         ai_project / "output" / "02_layers" / second["result_id"]
     )
     assert first["result_id"] != second["result_id"]
+
+
+def test_manual_step3_rolls_back_output_when_source_save_fails(ai_project, tmp_path):
+    _publish_one_frame(SeedreamAPI(client_factory=FakeClient), ai_project)
+    old_output = ai_project / "output" / "03_hole_punched" / "frame_000000.png"
+    old_output.parent.mkdir(parents=True)
+    Image.new("RGBA", (40, 40), (0, 0, 255, 255)).save(old_output)
+    config_path = ai_project / "cache" / "steps_config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["step3"]["source"] = {
+        "kind": "ai",
+        "result_id": "result-old",
+        "source_fingerprint": "old",
+    }
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    before = old_output.read_bytes()
+    api = FrameAPI(projects_root=tmp_path)
+    opened = api.get_editable_frame(PROJECT_ID, "frame_000000.png", step=3)
+
+    with pytest.raises(OSError, match="controlled source failure"):
+        api.save_frame_edit(
+            PROJECT_ID,
+            "frame_000000.png",
+            opened["image_data_url"],
+            opened["revision"],
+            step=3,
+            on_step3_published=lambda: (_ for _ in ()).throw(OSError("controlled source failure")),
+        )
+
+    assert old_output.read_bytes() == before

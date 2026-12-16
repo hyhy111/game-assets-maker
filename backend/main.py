@@ -861,7 +861,14 @@ class API:
         with self._process_api._control_lock:
             if self._process_api.has_active_writes():
                 raise ValueError("PROCESSING_ACTIVE")
-            saved = self._frame_api.save_frame_edit(project_id, filename, image_data_url, revision, step)
+            saved = self._frame_api.save_frame_edit(
+                project_id,
+                filename,
+                image_data_url,
+                revision,
+                step,
+                on_step3_published=lambda: self._process_api.record_step3_source(project_id),
+            )
             if step == 3:
                 self._process_api.save_step_params(project_id, 3, {"processed": True})
             return saved

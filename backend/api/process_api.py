@@ -812,6 +812,15 @@ class ProcessAPI:
         with self._control_lock, lock:
             yield
 
+    def record_step3_source(self, project_id: str) -> None:
+        with self.parameter_transaction(project_id):
+            project = self._get_project_path(project_id)
+            config = self._load_processing_config(project_id)
+            config["step3"]["source"] = source_identity(step2_source(project))
+            config["step3"]["processed"] = True
+            if not self._save_steps_config(project_id, config):
+                raise OSError("Could not save Step 3 source")
+
     def get_step_params(self, project_id: str, step: int) -> dict[str, Any]:
         with self.parameter_transaction(project_id):
             return self._read_step_params(project_id, step)

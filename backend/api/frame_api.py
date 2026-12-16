@@ -7,6 +7,7 @@ import io
 import os
 import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -22,7 +23,7 @@ from backend.core.frame_edit_history import (
     remember_frame_edit,
     start_frame_edit_generation,
 )
-from backend.core.step_sources import record_step3_source, step2_source, step3_source_matches
+from backend.core.step_sources import step2_source, step3_source_matches
 from src.utils.app_config import default_projects_root
 from src.utils.data_paths import data_root
 from src.utils.file_operations import rename_path
@@ -213,7 +214,14 @@ class FrameAPI:
         }
 
     def save_frame_edit(
-        self, project_id: str, filename: str, image_data_url: str, revision: str, step: int = 3
+        self,
+        project_id: str,
+        filename: str,
+        image_data_url: str,
+        revision: str,
+        step: int = 3,
+        *,
+        on_step3_published: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Validate dimensions and preserve the pre-edit frame before an atomic PNG replacement."""
         frame = self._editable_frame_path(project_id, filename, step)
@@ -242,7 +250,7 @@ class FrameAPI:
             raise ValueError("AI_LAYER_RESULT_READONLY")
         if _uses_step2_source(frame, step):
             project = resolve_project_path(self._projects_root, project_id).resolve()
-            return self._save_first_manual_result(frame, edited, current, project)
+            return self._save_first_manual_result(frame, edited, current, project, on_step3_published)
         initial = initial_frame(frame, step, current)
         project = resolve_project_path(self._projects_root, project_id).resolve()
         backups = project / "cache" / "frame_edits" / revision
@@ -269,7 +277,12 @@ class FrameAPI:
         return {"success": True, "path": str(frame), "revision": hashlib.sha256(frame.read_bytes()).hexdigest()}
 
     def _save_first_manual_result(
-        self, source: Path, edited: Image.Image, initial: bytes, project: Path
+        self,
+        source: Path,
+        edited: Image.Image,
+        initial: bytes,
+        project: Path,
+        on_published: Callable[[], None] | None,
     ) -> dict[str, Any]:
         """Publish a complete Step 3 sequence without modifying Step 2 output."""
         output = project / "output" / "03_hole_punched"
@@ -295,14 +308,16 @@ class FrameAPI:
                 rename_path(output, previous_output)
             try:
                 rename_path(staged_output, output, replace=True)
-            except OSError:
-                # Keep the backup outside staging so a failed rollback cannot delete it.
+                if on_published is not None:
+                    on_published()
+            except BaseException:
+                if output.exists():
+                    shutil.rmtree(output)
                 if previous_output.exists():
                     rename_path(previous_output, output, replace=True)
                 raise
             if previous_output.exists():
                 shutil.rmtree(previous_output)
-        record_step3_source(project)
         return {"success": True, "path": str(target), "revision": hashlib.sha256(payload).hexdigest()}
 
     def get_frame_image(self, frame_path: str) -> str:
