@@ -12,6 +12,7 @@ from backend.api.frame_api import FrameAPI
 from backend.api.process_api import ProcessAPI
 from backend.api.project_api import ProjectAPI
 from backend.api.seedream_api import SeedreamAPI
+from backend.core.frame_edit_history import current_frame_edit_generation
 from src.utils.app_config import save_app_config
 
 PROJECT_ID = "hero/idle"
@@ -251,6 +252,7 @@ def test_manual_step3_rolls_back_output_when_source_save_fails(ai_project, tmp_p
     }
     config_path.write_text(json.dumps(config), encoding="utf-8")
     before = old_output.read_bytes()
+    generation_before = current_frame_edit_generation(ai_project, 3)
     api = FrameAPI(projects_root=tmp_path)
     opened = api.get_editable_frame(PROJECT_ID, "frame_000000.png", step=3)
 
@@ -265,3 +267,4 @@ def test_manual_step3_rolls_back_output_when_source_save_fails(ai_project, tmp_p
         )
 
     assert old_output.read_bytes() == before
+    assert current_frame_edit_generation(ai_project, 3) == generation_before

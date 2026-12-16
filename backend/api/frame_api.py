@@ -18,10 +18,12 @@ from backend.api.frame_visibility import get_hidden_frame_names, restore_hidden_
 from backend.api.project_paths import media_url_for_path, resolve_project_path
 from backend.api.project_preview_cache import ensure_preview_frames, visible_preview_frames
 from backend.core.frame_edit_history import (
+    current_frame_edit_generation,
     initial_frame,
     remember_backup_step,
     remember_frame_edit,
     start_frame_edit_generation,
+    use_frame_edit_generation,
 )
 from backend.core.step_sources import step2_source, step3_source_matches
 from src.utils.app_config import default_projects_root
@@ -301,23 +303,25 @@ class FrameAPI:
             edited.save(staged_output / source.name, format="PNG")
             payload = (staged_output / source.name).read_bytes()
             # A new final sequence establishes its own restoration baseline.
-            start_frame_edit_generation(project, 3)
-            remember_frame_edit(target, 3, initial, initial)
-            remember_frame_edit(target, 3, payload, initial)
-            if output.exists():
-                rename_path(output, previous_output)
-            try:
-                rename_path(staged_output, output, replace=True)
-                if on_published is not None:
-                    on_published()
-            except BaseException:
+            previous_generation = current_frame_edit_generation(project, 3)
+            with use_frame_edit_generation(project, 3, previous_generation):
+                start_frame_edit_generation(project, 3)
+                remember_frame_edit(target, 3, initial, initial)
+                remember_frame_edit(target, 3, payload, initial)
                 if output.exists():
-                    shutil.rmtree(output)
+                    rename_path(output, previous_output)
+                try:
+                    rename_path(staged_output, output, replace=True)
+                    if on_published is not None:
+                        on_published()
+                except BaseException:
+                    if output.exists():
+                        shutil.rmtree(output)
+                    if previous_output.exists():
+                        rename_path(previous_output, output, replace=True)
+                    raise
                 if previous_output.exists():
-                    rename_path(previous_output, output, replace=True)
-                raise
-            if previous_output.exists():
-                shutil.rmtree(previous_output)
+                    shutil.rmtree(previous_output)
         return {"success": True, "path": str(target), "revision": hashlib.sha256(payload).hexdigest()}
 
     def get_frame_image(self, frame_path: str) -> str:
