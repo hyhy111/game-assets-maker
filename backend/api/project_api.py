@@ -194,6 +194,8 @@ class ProjectAPI:
             if frames:
                 steps["2"]["result_model"] = config.get("step2", {}).get("result_model", "u2net")
         steps["2"]["source_matches"] = source["source_matches"]
+        if steps["2"]["count"] == 0:
+            steps["2"]["completed"] = False
         if source["kind"] == "ai" and (not source["source_matches"] or not config.get("step2", {}).get("processed")):
             steps["2"]["completed"] = False
 

@@ -634,7 +634,8 @@ async function loadFramesForStep(step: number) {
   // Determine which step's frames to show
   // Show the output of the current step if completed, otherwise show the previous step's output
   let sourceStep = step;
-  if (step === 2 && !projectStore.isStepCompleted(2)) {
+  const hasAiHistory = project.steps?.['2']?.result_model === 'ai-layer-split' && (project.steps?.['2']?.count ?? 0) > 0;
+  if (step === 2 && !projectStore.isStepCompleted(2) && !hasAiHistory) {
     sourceStep = 1; // Show input frames (step 1 output) if step 2 results not ready
   } else if (step === 3 && !projectStore.isStepCompleted(3)) {
     sourceStep = 2; // Show step 2 results if step 3 not ready

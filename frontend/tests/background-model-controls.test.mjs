@@ -259,3 +259,19 @@ test('Lite download card shows pinned decimal size before explicit download', as
   assert.match(html, /114.5 MB/);
   assert.match(html, /下载模型/);
 });
+
+
+test('AI layer split is a matting method and skips local model preloading', async () => {
+  const bridge = createScriptedPyWebViewBridge({});
+  let bindings;
+  const html = await renderSfc('views/Editor/Step2Background.vue', {
+    configureSetup(value) { bindings = value; },
+  });
+
+  assert.match(html, /data-test="background-model-ai-layer-split"/);
+  await bindings.setModel('ai-layer-split');
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(bindings.s2Params.value.model, 'ai-layer-split');
+  assert.equal(bridge.calls.filter(call => call.method === 'preload_model' && call.args[0] === 'ai-layer-split').length, 0);
+});

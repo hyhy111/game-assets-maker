@@ -203,7 +203,7 @@ export interface AudioSaveResult {
   error?: string;
 }
 
-export type BackgroundRemovalModel = 'u2net' | 'birefnet-comfy' | 'birefnet-lite-onnx';
+export type BackgroundRemovalModel = 'u2net' | 'birefnet-comfy' | 'birefnet-lite-onnx' | 'ai-layer-split';
 
 export type ModelDownloadSource = 'modelscope' | 'github' | 'huggingface';
 
@@ -271,6 +271,8 @@ export interface Step2Params {
   fill_holes_max_size: number;    // fill interior holes up to this area (0 = off)
   fps: number;                   // Playback fps for preview, default 30
   processed?: boolean;           // whether step 2 has been processed
+  active_layer_result?: string;
+  source_fingerprint?: string;
   processing_time?: number;      // processing time in seconds
 }
 
@@ -839,6 +841,7 @@ export interface LayerSplitLayerRecord {
   size: string;
   pixels: number;
   z_index: number;
+  bounding_box?: { absolute?: number[]; normalized?: number[] };
 }
 
 export interface LayerSplitSummary {
@@ -857,6 +860,25 @@ export interface LayerSplitBilling {
 export type LayerSplitResult =
   | { success: true; summary: LayerSplitSummary; billing: LayerSplitBilling }
   | { success: false; error: SeedreamApiError };
+
+export interface LayerResultRecord {
+  result_id: string;
+  batch_id: string;
+  created_at: string;
+  status: 'complete';
+  frame_count: number;
+  frames: string[];
+  source_fingerprint: string;
+  path: string;
+  source_matches: boolean;
+  restored_from?: string;
+}
+
+export interface LayerBatchRecord {
+  batch_id: string;
+  raw_dir: string;
+  source_fingerprint: string;
+}
 
 /**
  * 平台可售能力清单（ForFuner AI 源）。

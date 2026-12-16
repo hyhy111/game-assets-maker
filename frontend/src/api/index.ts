@@ -60,6 +60,10 @@ import type {
   SeedreamCharacterRestoreResult,
   LayerSplitRequest,
   LayerSplitResult,
+  LayerSplitSummary,
+  LayerSplitBilling,
+  LayerBatchRecord,
+  LayerResultRecord,
   SeedreamEraserResult,
   SeedreamRegenerationDraft,
   SeedreamActiveCountResult,
@@ -628,6 +632,47 @@ export const seedreamApi = {
   /** 步骤 2 AI 拆层抠图：单帧拆为底图 + 前景层，max_images/size 由服务端强制。 */
   async splitLayers(request: LayerSplitRequest): Promise<LayerSplitResult> {
     return callApi<LayerSplitResult>('seedream_split_layers', 'seedreamSplitLayers', request);
+  },
+
+  async beginLayerBatch(request: { project_path: string; frame_paths: string[]; prompt: string }): Promise<SeedreamDataResult<LayerBatchRecord>> {
+    return callApi('seedream_begin_layer_batch', 'seedreamBeginLayerBatch', request);
+  },
+
+  async processLayerFrame(request: {
+    project_path: string;
+    batch_id: string;
+    image_path: string;
+    box_only?: boolean;
+  }): Promise<LayerSplitResult> {
+    const result = await callApi<SeedreamDataResult<{
+      summary: LayerSplitSummary;
+      billing: LayerSplitBilling;
+    }>>('seedream_process_layer_frame', 'seedreamProcessLayerFrame', request);
+    return result.success
+      ? { success: true, summary: result.data.summary, billing: result.data.billing }
+      : result;
+  },
+
+  async publishLayerBatch(request: { project_path: string; batch_id: string }): Promise<SeedreamDataResult<LayerResultRecord>> {
+    return callApi('seedream_publish_layer_batch', 'seedreamPublishLayerBatch', request);
+  },
+
+  async listLayerResults(projectPath: string): Promise<SeedreamDataResult<{ results: LayerResultRecord[] }>> {
+    return callApi('seedream_list_layer_results', 'seedreamListLayerResults', { project_path: projectPath });
+  },
+
+  async selectLayerResult(projectPath: string, resultId: string): Promise<SeedreamDataResult<LayerResultRecord>> {
+    return callApi('seedream_select_layer_result', 'seedreamSelectLayerResult', {
+      project_path: projectPath,
+      result_id: resultId,
+    });
+  },
+
+  async restoreLayerResult(projectPath: string, resultId: string): Promise<SeedreamDataResult<LayerResultRecord>> {
+    return callApi('seedream_restore_layer_result', 'seedreamRestoreLayerResult', {
+      project_path: projectPath,
+      result_id: resultId,
+    });
   },
 
   /** 平台源单价报价（只依赖 model + resolution）；总数 = 单价 × count。 */
