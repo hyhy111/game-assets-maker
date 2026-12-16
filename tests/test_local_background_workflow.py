@@ -506,3 +506,18 @@ def test_edge_shrink_respects_transparent_holes_and_original_alpha():
 def macos_background_model_compatibility(monkeypatch):
     """These legacy Comfy workflow cases exercise the retained macOS backend."""
     monkeypatch.setattr("sys.platform", "darwin")
+
+
+def test_birefnet_defaults_to_defringe_without_changing_u2net(process, project):
+    for model in ("birefnet-comfy", "birefnet-lite-onnx"):
+        assert process.save_step_params(PROJECT_ID, 2, {"model": model})
+        params = process.get_step_params(PROJECT_ID, 2)
+        assert params["defringe_enabled"] is True
+        assert params["defringe_px"] == 2
+        assert params["defringe_amount"] == 0.5
+
+    assert process.save_step_params(PROJECT_ID, 2, {"model": "u2net"})
+    assert process.get_step_params(PROJECT_ID, 2)["defringe_enabled"] is False
+
+    assert process.save_step_params(PROJECT_ID, 2, {"model": "birefnet-comfy", "defringe_enabled": False})
+    assert process.get_step_params(PROJECT_ID, 2)["defringe_enabled"] is False

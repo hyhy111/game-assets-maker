@@ -817,6 +817,8 @@ class ProcessAPI:
             params["fps"] = config.get("step2", {}).get("fps") or config.get("step3", {}).get("fps") or 10
         if step == 2 and params.get("model") not in {*background_models(), AI_LAYER_MODEL}:
             params["model"] = load_app_config()["processing"]["background_model"]
+        if step == 2 and is_birefnet(params.get("model")) and "defringe_enabled" not in saved:
+            params["defringe_enabled"] = True
         if step == 3 and "enabled" not in saved:
             # Absence means no explicit choice; keep the resolved default out of persisted config.
             result_model = config.get("step2", {}).get("result_model", "u2net")
@@ -904,6 +906,11 @@ class ProcessAPI:
                 merged.get("frame_interval", 1),
                 merged.get("frame_overrides"),
             )
+        if step == 2 and params.get("model") != config[step_key].get("model"):
+            if is_birefnet(params.get("model")) and "defringe_enabled" not in params:
+                config[step_key].update(defringe_enabled=True, defringe_px=2, defringe_amount=0.5)
+            elif params.get("model") == "u2net" and "defringe_enabled" not in params:
+                config[step_key]["defringe_enabled"] = False
         print(f"[DEBUG] Saving step {step} params: {params}")  # Debug log
         config[step_key].update(params)
         print(f"[DEBUG] Updated config for step {step}: {config[step_key]}")  # Debug log
