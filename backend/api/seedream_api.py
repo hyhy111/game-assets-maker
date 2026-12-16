@@ -37,6 +37,7 @@ from backend.seedream.layers import layer_split_credits, save_split_result, subm
 from backend.seedream.manager import PLATFORM_SOURCE, SeedreamBatchManager
 from backend.seedream.media import SeedreamMediaResolver
 from backend.seedream.models import MODEL_CAPABILITIES, LayerSplitRequest, SeedreamRequest, platform_model_id
+from backend.seedream.project_layers import LayerProjectStore
 from backend.seedream.repository import BatchRepository
 from backend.seedream.restore import restore_layers
 from backend.seedream.validation import _ALLOWED_RATIOS, ValidationError, validate_request
@@ -207,6 +208,59 @@ class SeedreamAPI:
                     "charged_credits": 0,
                 },
             }
+        except Exception as error:
+            return self._error_response(error)
+
+    def begin_layer_batch(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            project_path = str(request_data.get("project_path") or "")
+            frame_paths = request_data.get("frame_paths")
+            prompt = str(request_data.get("prompt") or "")
+            if (
+                not project_path
+                or not isinstance(frame_paths, list)
+                or not all(isinstance(path, str) for path in frame_paths)
+            ):
+                raise ValueError("Project path and frame paths are required")
+            data = LayerProjectStore(project_path).begin(frame_paths, prompt)
+            return {"success": True, "data": data}
+        except Exception as error:
+            return self._error_response(error)
+
+    def process_layer_frame(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            if str(request_data.get("source") or "api-key") == PLATFORM_SOURCE:
+                self._require_platform()
+                raise ValidationError("source", "PLATFORM_SPLIT_UNAVAILABLE", "平台拆层暂未开放，请改用自定义 Key 提交")
+            api_key = self._require_api_key()
+            project_path = str(request_data.get("project_path") or "")
+            batch_id = str(request_data.get("batch_id") or "")
+            image_path = Path(str(request_data.get("image_path") or ""))
+            if not project_path or not batch_id or not image_path.is_file():
+                raise ValueError("Project, batch and source frame are required")
+            data = LayerProjectStore(project_path).process_frame(
+                batch_id,
+                image_path,
+                self._new_client(api_key),
+                box_only=request_data.get("box_only", False),
+            )
+            return {"success": True, "data": data}
+        except Exception as error:
+            return self._error_response(error)
+
+    def publish_layer_batch(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            data = LayerProjectStore(str(request_data.get("project_path") or "")).publish(
+                str(request_data.get("batch_id") or "")
+            )
+            return {"success": True, "data": data}
+        except Exception as error:
+            return self._error_response(error)
+
+    def list_layer_results(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            data = LayerProjectStore(str(request_data.get("project_path") or "")).list_results()
+            return {"success": True, "data": data}
         except Exception as error:
             return self._error_response(error)
 

@@ -1398,6 +1398,18 @@ class API:
     def seedream_restore_layers(self, request: dict[str, Any]) -> dict[str, Any]:
         return self._seedream_api.restore_layers(request)
 
+    def seedream_begin_layer_batch(self, request: dict[str, Any]) -> dict[str, Any]:
+        return self._seedream_api.begin_layer_batch(request)
+
+    def seedream_process_layer_frame(self, request: dict[str, Any]) -> dict[str, Any]:
+        return self._seedream_api.process_layer_frame(request)
+
+    def seedream_publish_layer_batch(self, request: dict[str, Any]) -> dict[str, Any]:
+        return self._seedream_api.publish_layer_batch(request)
+
+    def seedream_list_layer_results(self, request: dict[str, Any]) -> dict[str, Any]:
+        return self._seedream_api.list_layer_results(request)
+
     # ==================== Platform (ForFuner AI) ====================
 
     def report_network_error(self, details: dict[str, Any]) -> None:
