@@ -1410,6 +1410,12 @@ class API:
     def seedream_list_layer_results(self, request: dict[str, Any]) -> dict[str, Any]:
         return self._seedream_api.list_layer_results(request)
 
+    def seedream_select_layer_result(self, request: dict[str, Any]) -> dict[str, Any]:
+        return self._seedream_api.select_layer_result(request)
+
+    def seedream_restore_layer_result(self, request: dict[str, Any]) -> dict[str, Any]:
+        return self._seedream_api.restore_layer_result(request)
+
     # ==================== Platform (ForFuner AI) ====================
 
     def report_network_error(self, details: dict[str, Any]) -> None:

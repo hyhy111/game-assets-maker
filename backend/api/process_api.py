@@ -38,6 +38,13 @@ from backend.core.model_preloader import (
 )
 from backend.core.post_process_backup import clean_processing_backups, processing_backup
 from backend.core.smart_remove_background import batch_remove_background
+from backend.core.step_sources import (
+    AI_LAYER_MODEL,
+    current_frame_fingerprint,
+    source_identity,
+    step2_source,
+    step3_source_matches,
+)
 
 # Import core processing modules from backend
 from backend.core.video_utils import (
@@ -384,20 +391,23 @@ class ProcessAPI:
         from src.core.image_aligning import align_sprites
 
         project = self._get_project_path(task.project_id)
-        input_dir = project / "output" / "02_no_bg"
+        source = step2_source(project)
+        input_dir = source["path"]
         frames = sorted(input_dir.glob("*.png"))
-        if not frames:
-            raise ValueError("Step 2 output not found. Please run Step 2 first.")
+        if not frames or not source["source_matches"]:
+            raise ValueError("Step 2 output not found or requires reprocessing.")
 
         params = task.params
         with self.parameter_transaction(task.project_id):
             previous = self._read_step_params(task.project_id, 3, migrate=False)
-        current_dir = input_dir.with_name("03_hole_punched")
+        current_dir = project / "output" / "03_hole_punched"
         if current_dir.resolve() != project.resolve() / "output" / current_dir.name:
             raise ValueError("Invalid Step 3 output path")
-        current_frames = {
-            frame.name: frame for frame in current_dir.glob("*.png") if frame.is_file() and not frame.is_symlink()
-        }
+        current_frames = (
+            {frame.name: frame for frame in current_dir.glob("*.png") if frame.is_file() and not frame.is_symlink()}
+            if step3_source_matches(project)
+            else {}
+        )
         previously_aligned = bool(
             current_frames and previous.get("result_aligned", previous.get("align_enabled", False))
         )
@@ -411,7 +421,7 @@ class ProcessAPI:
                 batch_punch_holes_color(
                     str(input_dir),
                     staging,
-                    str(input_dir.with_name("01_frames")),
+                    str(project / "output" / "01_frames"),
                     params=params,
                     progress_callback=lambda current, total: self._progress(task, current, total, phases=phases),
                     frame_overrides=current_frames,
@@ -470,6 +480,8 @@ class ProcessAPI:
             if step2:
                 config["step2"].update(task.params, processed=True)
                 config["step2"]["result_model"] = task.params.get("model", "u2net")
+                config["step2"]["source_fingerprint"] = current_frame_fingerprint(project)
+                config["step2"].pop("active_layer_result", None)
                 config.setdefault("step3", {}).update(processed=False, result_aligned=False)
                 config.pop("step3_undo", None)
                 if background_color:
@@ -489,7 +501,12 @@ class ProcessAPI:
                         frame_count and previous.get("result_aligned", previous.get("align_enabled"))
                     ),
                 }
-                previous.update(task.params, processed=True, result_aligned=result_aligned)
+                previous.update(
+                    task.params,
+                    processed=True,
+                    result_aligned=result_aligned,
+                    source=source_identity(step2_source(project)),
+                )
             if "fps" in task.params:
                 config["step2"]["fps"] = config["step3"]["fps"] = task.params["fps"]
             self._publish_replacement(task.project_id, task.step, replaced, staged, config, keep=previous_output)
@@ -798,7 +815,7 @@ class ProcessAPI:
         if step in (2, 3):
             # Older projects can contain different rates for the two output previews.
             params["fps"] = config.get("step2", {}).get("fps") or config.get("step3", {}).get("fps") or 10
-        if step == 2 and params.get("model") not in background_models():
+        if step == 2 and params.get("model") not in {*background_models(), AI_LAYER_MODEL}:
             params["model"] = load_app_config()["processing"]["background_model"]
         if step == 3 and "enabled" not in saved:
             # Absence means no explicit choice; keep the resolved default out of persisted config.

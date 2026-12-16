@@ -264,6 +264,25 @@ class SeedreamAPI:
         except Exception as error:
             return self._error_response(error)
 
+    def select_layer_result(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            data = LayerProjectStore(str(request_data.get("project_path") or "")).select_result(
+                str(request_data.get("result_id") or "")
+            )
+            return {"success": True, "data": data}
+        except Exception as error:
+            return self._error_response(error)
+
+    def restore_layer_result(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            data = LayerProjectStore(str(request_data.get("project_path") or "")).restore_result(
+                str(request_data.get("result_id") or ""),
+                box_only=request_data.get("box_only", False),
+            )
+            return {"success": True, "data": data}
+        except Exception as error:
+            return self._error_response(error)
+
     def restore_layers(self, request_data: dict[str, Any]) -> dict[str, Any]:
         """Restore saved base + foreground layers without invoking AI generation."""
         try:

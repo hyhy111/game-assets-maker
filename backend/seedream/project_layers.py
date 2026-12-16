@@ -5,10 +5,12 @@ import json
 import os
 import re
 import shutil
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from backend.core.step_sources import activate_layer_result, current_frame_fingerprint
 from backend.seedream.layers import layer_split_credits, save_split_result, submit_layer_split
 from backend.seedream.models import LayerSplitRequest
 from backend.seedream.restore import restore_layers
@@ -30,15 +32,6 @@ def _frame_fingerprint(frames: list[dict[str, str]]) -> str:
         digest.update(frame["name"].encode("utf-8"))
         digest.update(bytes.fromhex(frame["sha256"]))
     return digest.hexdigest()
-
-
-def current_frame_fingerprint(project: Path) -> str | None:
-    folder = project / "output" / "01_frames"
-    paths = sorted(folder.glob("frame_*.png"))
-    if not paths:
-        return None
-    frames = [{"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in paths]
-    return _frame_fingerprint(frames)
 
 
 class LayerProjectStore:
@@ -99,6 +92,7 @@ class LayerProjectStore:
         request = LayerSplitRequest.from_dict({"prompt": manifest["prompt"]})
         result = submit_layer_split(client, request, source.read_bytes(), width=width, height=height)
         summary = save_split_result(result, frame_raw)
+        shutil.copy2(source, frame_raw / "source.png")
         _write_json(
             frame_raw / "request.json",
             {"input_sha256": digest, "created_at": _now()},
@@ -141,7 +135,58 @@ class LayerProjectStore:
         manifest["status"] = "published"
         manifest["result_id"] = result_id
         _write_json(raw / "manifest.json", manifest)
+        activate_layer_result(self.project, result)
         return {**result, "path": str(destination), "source_matches": True}
+
+    def select_result(self, result_id: str) -> dict[str, Any]:
+        metadata_path = self._result_metadata(result_id)
+        result = json.loads(metadata_path.read_text(encoding="utf-8"))
+        activate_layer_result(self.project, result)
+        return {
+            **result,
+            "path": str(metadata_path.parent),
+            "source_matches": result["source_fingerprint"] == current_frame_fingerprint(self.project),
+        }
+
+    def restore_result(self, result_id: str, *, box_only: bool = False) -> dict[str, Any]:
+        metadata_path = self._result_metadata(result_id)
+        previous = json.loads(metadata_path.read_text(encoding="utf-8"))
+        raw, manifest = self._batch(previous["batch_id"])
+        self.staging.mkdir(parents=True, exist_ok=True)
+        stage = Path(tempfile.mkdtemp(prefix=f".{previous['batch_id']}-restore-", dir=self.staging))
+        try:
+            for frame in manifest["frames"]:
+                name = frame["name"]
+                frame_raw = raw / Path(name).stem
+                source = frame_raw / "source.png"
+                if not source.is_file():
+                    raise ValueError("Raw batch is missing its source frame")
+                restored = stage / "layers" / Path(name).stem
+                restore_layers(source, frame_raw, restored, refine=not box_only)
+                shutil.copy2(restored / "foreground.png", stage / name)
+            new_result_id = self._next_id(self.root, "result")
+            result = {
+                "result_id": new_result_id,
+                "batch_id": previous["batch_id"],
+                "created_at": _now(),
+                "status": "complete",
+                "frame_count": len(manifest["frames"]),
+                "frames": [frame["name"] for frame in manifest["frames"]],
+                "source_fingerprint": manifest["source_fingerprint"],
+                "restored_from": result_id,
+            }
+            _write_json(stage / "result.json", result)
+            destination = self.root / new_result_id
+            stage.rename(destination)
+        except BaseException:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise
+        activate_layer_result(self.project, result)
+        return {
+            **result,
+            "path": str(destination),
+            "source_matches": result["source_fingerprint"] == current_frame_fingerprint(self.project),
+        }
 
     def list_results(self) -> dict[str, Any]:
         fingerprint = current_frame_fingerprint(self.project)
@@ -158,6 +203,14 @@ class LayerProjectStore:
                 }
             )
         return {"results": results}
+
+    def _result_metadata(self, result_id: str) -> Path:
+        if not re.fullmatch(r"result-\d{3,}", result_id):
+            raise ValueError("Invalid result id")
+        path = self.root / result_id / "result.json"
+        if not path.is_file():
+            raise FileNotFoundError("Layer result was not found")
+        return path
 
     def _batch(self, batch_id: str) -> tuple[Path, dict[str, Any]]:
         if not re.fullmatch(r"batch-\d{3,}", batch_id):

@@ -20,6 +20,7 @@ from backend.api.project_paths import (
     sanitize_segment,
     split_project_id,
 )
+from backend.core.step_sources import step2_source, step3_source_matches
 from src.utils.app_config import default_projects_root
 
 
@@ -76,8 +77,11 @@ class BatchTrimAPI:
         """Return project output directories as (hole_punched_dir, no_bg_dir)."""
         _, _, project_dir = self._get_project_info(project_id)
         hole_punched = project_dir / "output" / "03_hole_punched"
-        no_bg = project_dir / "output" / "02_no_bg"
-        return hole_punched if hole_punched.exists() else None, no_bg if no_bg.exists() else None
+        no_bg = step2_source(project_dir)["path"]
+        return (
+            hole_punched if hole_punched.exists() and step3_source_matches(project_dir) else None,
+            no_bg if no_bg.exists() else None,
+        )
 
     def _get_visible_image_files(self, project_id: str, dir_path: Path | None) -> list[str]:
         if not dir_path or not dir_path.exists():

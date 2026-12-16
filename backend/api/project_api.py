@@ -22,6 +22,7 @@ from backend.api.project_paths import (
     split_project_id,
 )
 from backend.api.project_preview_cache import preview_cache_cleanup, visible_preview_frames
+from backend.core.step_sources import step2_source, step3_source_matches
 from src.utils.app_config import default_projects_root
 from src.utils.file_operations import rename_path
 
@@ -182,8 +183,9 @@ class ProjectAPI:
         steps["1"]["data_ready"] = len(cache_frames) > 0
         steps["1"]["count"] = len(output_frames) if len(output_frames) > 0 else len(cache_frames)
 
-        # Step 2: Check output/02_no_bg
-        step2_output = project_path / "output" / "02_no_bg"
+        # Step 2: Read the selected local or AI published result.
+        source = step2_source(project_path)
+        step2_output = source["path"]
         if step2_output.exists():
             frames = list(step2_output.glob("*.png"))
             if not steps["2"]["completed"]:
@@ -191,6 +193,9 @@ class ProjectAPI:
             steps["2"]["count"] = len(frames)
             if frames:
                 steps["2"]["result_model"] = config.get("step2", {}).get("result_model", "u2net")
+        steps["2"]["source_matches"] = source["source_matches"]
+        if source["kind"] == "ai" and (not source["source_matches"] or not config.get("step2", {}).get("processed")):
+            steps["2"]["completed"] = False
 
         # Step 3: Check output/03_hole_punched (new location)
         step3_output = project_path / "output" / "03_hole_punched"
@@ -201,6 +206,9 @@ class ProjectAPI:
             steps["3"]["count"] = len(frames)
             if frames and steps["2"]["count"] and config.get("step3_undo"):
                 steps["3"]["can_undo_processing"] = True
+        steps["3"]["source_matches"] = step3_source_matches(project_path)
+        if not steps["3"]["source_matches"]:
+            steps["3"]["completed"] = False
 
         return steps
 

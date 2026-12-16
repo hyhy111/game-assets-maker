@@ -22,6 +22,7 @@ from backend.core.frame_edit_history import (
     remember_frame_edit,
     start_frame_edit_generation,
 )
+from backend.core.step_sources import step2_source, step3_source_matches
 from src.utils.app_config import default_projects_root
 from src.utils.data_paths import data_root
 from src.utils.file_operations import rename_path
@@ -71,7 +72,7 @@ class FrameAPI:
                 cache_frames = visible_preview_frames(project_path)
             frames_dir = project_path / "output" / "01_frames"
         elif step == 2:
-            frames_dir = project_path / "output" / "02_no_bg"
+            frames_dir = step2_source(project_path)["path"]
         elif step == 3:
             frames_dir = project_path / "output" / "03_hole_punched"
         else:
@@ -174,11 +175,12 @@ class FrameAPI:
         project = resolve_project_path(self._projects_root, project_id).resolve()
         if not project.is_relative_to(self._projects_root.resolve()) or project == self._projects_root.resolve():
             raise ValueError("FRAME_EDIT_INVALID_PROJECT")
-        directory = project / "output" / {2: "02_no_bg", 3: "03_hole_punched"}[step]
+        step2_dir = step2_source(project)["path"]
+        directory = step2_dir if step == 2 else project / "output" / "03_hole_punched"
         if directory.resolve() != directory:
             raise ValueError("FRAME_EDIT_NOT_FOUND")
-        if step == 3 and not any(directory.glob("*.png")):
-            directory = project / "output" / "02_no_bg"
+        if step == 3 and (not any(directory.glob("*.png")) or not step3_source_matches(project)):
+            directory = step2_dir
         frame = directory / filename
         if directory.resolve() != directory or frame.is_symlink() or not frame.is_file():
             raise ValueError("FRAME_EDIT_NOT_FOUND")
@@ -190,7 +192,8 @@ class FrameAPI:
         payload = frame.read_bytes()
         with Image.open(io.BytesIO(payload)) as image:
             width, height = image.size
-        initial = payload if step == 3 and frame.parent.name == "02_no_bg" else initial_frame(frame, step, payload)
+        from_step2 = step == 3 and (frame.parent.name == "02_no_bg" or frame.parent.name.startswith("result-"))
+        initial = payload if from_step2 else initial_frame(frame, step, payload)
         if initial is not None:
             with Image.open(io.BytesIO(initial)) as image:
                 if image.size != (width, height):
@@ -231,8 +234,9 @@ class FrameAPI:
                     raise ValueError("FRAME_EDIT_SIZE_CHANGED")
         except (OSError, binascii.Error) as error:
             raise ValueError("FRAME_EDIT_INVALID_PNG") from error
-        if step == 3 and frame.parent.name == "02_no_bg":
-            return self._save_first_manual_result(frame, edited, current)
+        if step == 3 and (frame.parent.name == "02_no_bg" or frame.parent.name.startswith("result-")):
+            project = resolve_project_path(self._projects_root, project_id).resolve()
+            return self._save_first_manual_result(frame, edited, current, project)
         initial = initial_frame(frame, step, current)
         project = resolve_project_path(self._projects_root, project_id).resolve()
         backups = project / "cache" / "frame_edits" / revision
@@ -258,16 +262,17 @@ class FrameAPI:
                 temporary_path.unlink(missing_ok=True)
         return {"success": True, "path": str(frame), "revision": hashlib.sha256(frame.read_bytes()).hexdigest()}
 
-    def _save_first_manual_result(self, source: Path, edited: Image.Image, initial: bytes) -> dict[str, Any]:
+    def _save_first_manual_result(
+        self, source: Path, edited: Image.Image, initial: bytes, project: Path
+    ) -> dict[str, Any]:
         """Publish a complete Step 3 sequence without modifying Step 2 output."""
-        project = source.parents[2]
         output = project / "output" / "03_hole_punched"
         target = output / source.name
         previous_output = output.with_name(f".manual-step3-backup-{uuid4().hex}")
         with tempfile.TemporaryDirectory(dir=output.parent, prefix=".manual-step3-") as staging:
             staged_output = Path(staging) / "03_hole_punched"
             staged_output.mkdir()
-            if output.exists():
+            if output.exists() and step3_source_matches(project):
                 # Preserve Finder metadata and other non-frame files in the new sequence.
                 shutil.copytree(output, staged_output, dirs_exist_ok=True, symlinks=True)
             for frame in source.parent.glob("*.png"):
