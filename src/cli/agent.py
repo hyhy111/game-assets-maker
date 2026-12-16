@@ -280,6 +280,12 @@ def _build_parser() -> argparse.ArgumentParser:
     layer_split.add_argument("--out", required=True, help="图层输出目录")
     layer_split.add_argument("--prompt", required=True, help="拆层提示词")
     layer_split.add_argument("--request-id")
+    layer_restore = layer_subparsers.add_parser("restore", help="通过运行中的客户端复位已保存的两层拆层结果")
+    layer_restore.add_argument("image", help="原始帧图片路径")
+    layer_restore.add_argument("--layers", required=True, help="原始拆层结果目录（不是层数）")
+    layer_restore.add_argument("--out", required=True, help="复位输出目录（必须不存在）")
+    layer_restore.add_argument("--box-only", action="store_true", help="仅使用边界框定位，跳过特征校准")
+    layer_restore.add_argument("--request-id")
 
     seedance = subparsers.add_parser("seedance")
     seedance_subparsers = seedance.add_subparsers(dest="seedance_command", required=True)
@@ -452,6 +458,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             return service.generation_permission()
         if args.command == "layer" and args.layer_command == "split":
             return service.layer_split(args.image, args.out, args.prompt, args.request_id)
+        if args.command == "layer" and args.layer_command == "restore":
+            return service.layer_restore(args.image, args.layers, args.out, args.box_only, args.request_id)
         if args.command in {"generation", "seedream"}:
             try:
                 request = json.loads(Path(args.request_json).read_text(encoding="utf-8"))

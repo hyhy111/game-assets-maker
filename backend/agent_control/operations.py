@@ -90,6 +90,7 @@ class AgentOperations:
             "credit.concurrency",
             "credit.quote",
             "layer.split",
+            "layer.restore",
         }:
             return error_response(operation, "INPUT_INVALID", "Unsupported operation")
         with self._lock:
@@ -176,6 +177,18 @@ class AgentOperations:
                 or not isinstance(payload.get("out_dir"), str)
             ):
                 return error_response(operation, "INPUT_INVALID", "Layer split requires image_path and out_dir")
+        elif operation == "layer.restore":
+            if (
+                not isinstance(payload, dict)
+                or not all(
+                    isinstance(payload.get(key), str) and payload[key]
+                    for key in ("image_path", "layers_dir", "out_dir")
+                )
+                or type(payload.get("box_only", False)) is not bool
+            ):
+                return error_response(
+                    operation, "INPUT_INVALID", "Layer restore requires image_path, layers_dir and out_dir"
+                )
         elif operation.startswith(("step.", "artifacts.")) or operation in {
             "roles.list",
             "animations.list",
@@ -264,6 +277,18 @@ class AgentOperations:
                 operation,
                 str(error.get("code") or "LAYER_SPLIT_FAILED"),
                 str(error.get("message") or "Layer split failed"),
+            )
+        if operation == "layer.restore":
+            if self.api is None or not hasattr(self.api, "seedream_restore_layers"):
+                return error_response(operation, "UI_NOT_RUNNING", "Desktop application is not ready")
+            result = self.api.seedream_restore_layers(payload)
+            if result.get("success") is True:
+                return success_response(operation, result["data"])
+            error = result.get("error") if isinstance(result.get("error"), dict) else {}
+            return error_response(
+                operation,
+                str(error.get("code") or "LAYER_RESTORE_FAILED"),
+                str(error.get("message") or "Layer restore failed"),
             )
         if operation in {"step.get", "step.status"}:
             try:

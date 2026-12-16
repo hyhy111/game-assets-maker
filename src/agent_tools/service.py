@@ -436,6 +436,30 @@ class AgentWorkflowService:
             }
         )
 
+    def layer_restore(
+        self,
+        image_path: str,
+        layers_dir: str,
+        out_dir: str,
+        box_only: bool = False,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        from uuid import uuid4
+
+        return self.ui_client.operation(
+            {
+                "request_id": request_id or str(uuid4()),
+                "operation": "layer.restore",
+                "projects_root": str(self._storage_locations.projects_root),
+                "payload": {
+                    "image_path": image_path,
+                    "layers_dir": layers_dir,
+                    "out_dir": out_dir,
+                    "box_only": box_only,
+                },
+            }
+        )
+
     def credit_account(self) -> dict[str, Any]:
         from uuid import uuid4
 
