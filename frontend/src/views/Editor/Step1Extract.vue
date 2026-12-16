@@ -332,12 +332,6 @@ async function startProcessing() {
   // Mark as processed
   s1Params.value.processed = true;
 
-  // First time processing: set fps to 10
-  if (!isStepCompleted.value) {
-    s1Params.value.fps = 10;
-    playerStore.setPlaybackFps(10);
-  }
-
   // Pass all step 1 parameters including video_path
   const params = {
     video_path: projectStore.currentProject.video_path,

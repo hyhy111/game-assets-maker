@@ -76,7 +76,8 @@
             :value="playbackFps"
             type="number"
             min="1"
-            max="120"
+            max="60"
+            :disabled="processStore.isProcessing"
             class="w-20 bg-dark-surface border border-dark-border rounded px-2 py-1 pr-5 text-sm text-gray-300 text-center focus:outline-none focus:ring-1 focus:ring-primary"
             @input="onFpsInput"
             @blur="onFpsBlur"
@@ -87,6 +88,7 @@
               type="button"
               class="control-tooltip flex-1 flex items-center justify-center hover:bg-dark-border rounded-tr text-gray-400 hover:text-white transition-colors"
               :aria-label="t('common.increase', { label: t('player.fps') })"
+              :disabled="processStore.isProcessing"
               @mousedown.prevent
               @click="stepFps(1)"
             >
@@ -96,6 +98,7 @@
               type="button"
               class="control-tooltip flex-1 flex items-center justify-center hover:bg-dark-border rounded-br text-gray-400 hover:text-white transition-colors"
               :aria-label="t('common.decrease', { label: t('player.fps') })"
+              :disabled="processStore.isProcessing"
               @mousedown.prevent
               @click="stepFps(-1)"
             >
@@ -334,7 +337,6 @@ function toggleAudioPlayback() {
 function stepFps(delta: number) {
   if (!fpsInputRef.value) return;
   fpsInputRef.value.stepUp(delta);
-  onFpsInput({ target: fpsInputRef.value } as unknown as Event);
   onFpsBlur({ target: fpsInputRef.value } as unknown as Event);
 }
 
@@ -360,30 +362,14 @@ function onCurrentFrameChange(value: number) {
 
 function onFpsInput(event: Event) {
   const target = event.target as HTMLInputElement;
-  let value = Number(target.value);
-  // Allow empty input while typing
-  if (target.value === '' || isNaN(value)) return;
-  // Clamp value between 1 and 120
-  value = Math.max(1, Math.min(120, value));
-  playerStore.setPlaybackFps(value);
-  // Sync to step1 params
-  s1Params.value.fps = value;
+  if (!target.value) return;
+  const value = Math.max(1, Math.min(60, Math.round(Number(target.value))));
+  if (Number.isFinite(value)) processStore.setPreviewFps(value);
 }
 
 function onFpsBlur(event: Event) {
-  const target = event.target as HTMLInputElement;
-  let value = Number(target.value);
-  // Default to 30 if empty or invalid
-  if (target.value === '' || isNaN(value)) {
-    value = 30;
-  }
-  // Clamp value between 1 and 120
-  value = Math.max(1, Math.min(120, value));
-  // Update input display and store
-  target.value = String(value);
-  playerStore.setPlaybackFps(value);
-  // Sync to step1 params
-  s1Params.value.fps = value;
+  onFpsInput(event);
+  (event.target as HTMLInputElement).value = String(playbackFps.value);
 }
 
 function onFpsKeydown(event: KeyboardEvent) {

@@ -308,7 +308,7 @@ export const processApi = {
   async saveStepParams(
     projectId: string,
     step: number,
-    params: Step1Params | Step2Params | Step3Params
+    params: Partial<Step1Params | Step2Params | Step3Params>
   ): Promise<boolean> {
     return callApi<boolean>(
       'save_step_params',

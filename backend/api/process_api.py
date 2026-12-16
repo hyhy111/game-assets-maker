@@ -314,11 +314,6 @@ class ProcessAPI:
         task.progress = 100
         self._emit_progress(task.task_id, 100, 100, 100, "running")
 
-        # Save params
-        print(f"[DEBUG] Step 1: Saving params: {task.params}")
-        save_result = self.save_step_params(task.project_id, 1, task.params)
-        print(f"[DEBUG] Step 1: Params save result: {save_result}")
-
         # 重新抽取后，下游步骤的输出已失效：清空 02/03 输出并重置 processed=False。
         # 否则 _get_step_status 会因旧输出文件存在而仍标记 completed，导致 Step 2/3 加载到旧帧。
         for sub, step_num in [("02_no_bg", 2), ("03_hole_punched", 3)]:
@@ -336,6 +331,18 @@ class ProcessAPI:
             if (undo or legacy) and not self._save_steps_config(task.project_id, config):
                 raise OSError("Could not invalidate the Step 3 backup")
             clean_processing_backups(project_path)
+
+        # Commit both preview rates together only after the first successful extraction.
+        with self.parameter_transaction(task.project_id):
+            if task.cancelled:
+                raise InterruptedError("Task cancelled")
+            first_extraction = not self._read_step_params(task.project_id, 1).get("processed")
+            if first_extraction:
+                task.params["fps"] = 10
+            task.params["processed"] = True
+            if not self._write_step_params(task.project_id, 1, task.params, first_extraction=first_extraction):
+                raise OSError("Could not save extraction settings")
+            task.committed = True
 
     def _progress(self, task: Task, current: int, total: int, phase: int = 0, phases: int = 1) -> None:
         if task.cancelled:
@@ -483,6 +490,8 @@ class ProcessAPI:
                     ),
                 }
                 previous.update(task.params, processed=True, result_aligned=result_aligned)
+            if "fps" in task.params:
+                config["step2"]["fps"] = config["step3"]["fps"] = task.params["fps"]
             self._publish_replacement(task.project_id, task.step, replaced, staged, config, keep=previous_output)
             task.committed = True
             clean_processing_backups(project, backup_id)
@@ -786,6 +795,9 @@ class ProcessAPI:
     def _merge_step_params(self, step: int, config: dict[str, Any]) -> dict[str, Any]:
         saved = config.get(f"step{step}", {})
         params = {**self.DEFAULT_STEP_PARAMS.get(step, {}), **saved}
+        if step in (2, 3):
+            # Older projects can contain different rates for the two output previews.
+            params["fps"] = config.get("step2", {}).get("fps") or config.get("step3", {}).get("fps") or 10
         if step == 2 and params.get("model") not in background_models():
             params["model"] = load_app_config()["processing"]["background_model"]
         if step == 3 and "enabled" not in saved:
@@ -804,7 +816,7 @@ class ProcessAPI:
                 with open(config_path, encoding="utf-8") as f:
                     config = json.load(f)
                 step_key = f"step{step}"
-                if step_key in config:
+                if step_key in config or (step in (2, 3) and ("step2" in config or "step3" in config)):
                     return self._merge_step_params(step, config)
             except Exception as e:
                 print(f"Error reading steps config: {e}")
@@ -823,9 +835,15 @@ class ProcessAPI:
         with self.parameter_transaction(project_id):
             return self._write_step_params(project_id, step, params)
 
-    def _write_step_params(self, project_id: str, step: int, params: dict[str, Any]) -> bool:
+    def _write_step_params(
+        self, project_id: str, step: int, params: dict[str, Any], *, first_extraction: bool = False
+    ) -> bool:
         """Save parameters for a step to unified config"""
         config_path = self._get_steps_config_path(project_id)
+
+        fps_only = params.keys() == {"fps"}
+        if fps_only and (type(params["fps"]) is not int or not 1 <= params["fps"] <= 60):
+            return False
 
         # Load existing config or create new
         config = {}
@@ -835,6 +853,13 @@ class ProcessAPI:
                     config = json.load(f)
             except Exception as e:
                 print(f"Error reading existing config: {e}")
+                return False
+        elif fps_only:
+            config = self._migrate_legacy_params(self._get_project_path(project_id))
+
+        # Preserve a legacy Step 3 rate when filling in a missing Step 2.
+        if "step2" not in config and config.get("step3", {}).get("fps"):
+            config["step2"] = {**self.DEFAULT_STEP_PARAMS[2], "fps": config["step3"]["fps"]}
 
         # Ensure all steps exist in config
         for step_num in [1, 2, 3]:
@@ -844,7 +869,9 @@ class ProcessAPI:
 
         # Update the specific step
         step_key = f"step{step}"
-        if step == 1:
+        if first_extraction or (step in (2, 3) and "fps" in params):
+            config["step2"]["fps"] = config["step3"]["fps"] = params["fps"]
+        if step == 1 and not fps_only:
             params = dict(params)
             saved = config[step_key]
             if "frame_overrides" not in params and any(

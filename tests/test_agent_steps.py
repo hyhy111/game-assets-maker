@@ -68,7 +68,8 @@ def test_actual_extraction_uses_saved_range_and_reports_task(controller, tmp_pat
         "step.set",
         {"project_id": "hero/idle", "step": 1, "patch": {"start_frame": 1, "end_frame": 4, "frame_interval": 2}},
     )
-    result = controller.apply("step.run", {"project_id": "hero/idle", "step": 1})
+    controller.apply("step.set", {"project_id": "hero/idle", "step": 3, "patch": {"fps": 17}})
+    result = controller.apply("step.run", {"project_id": "hero/idle", "step": 1, "patch": {"fps": 24}})
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
         status = controller.apply("step.status", {"task_id": result["task_id"]})
@@ -76,6 +77,13 @@ def test_actual_extraction_uses_saved_range_and_reports_task(controller, tmp_pat
             break
         time.sleep(0.01)
     assert status["status"] == "completed"
+    assert status["params_used"]["fps"] == 10
+    assert [controller.process.get_step_params("hero/idle", i)["fps"] for i in (1, 2, 3)] == [10, 10, 10]
+    controller.apply("step.set", {"project_id": "hero/idle", "step": 2, "patch": {"fps": 15}})
+    retry = controller.apply("step.run", {"project_id": "hero/idle", "step": 1, "patch": {"fps": 18}})
+    controller.process.tasks[retry["task_id"]].future.result(timeout=3)
+    assert controller.apply("step.status", {"task_id": retry["task_id"]})["status"] == "completed"
+    assert [controller.process.get_step_params("hero/idle", i)["fps"] for i in (1, 2, 3)] == [18, 15, 15]
     assert controller.projects.get_project("hero/idle")["steps"]["1"]["completed"] is True
     assert len(list((project / "output" / "01_frames").glob("*.png"))) == 2
     assert result["params_used"]["start_frame"] == 1
@@ -272,3 +280,30 @@ def test_trim_partial_receipt_reports_real_counts_and_existing_directory(tmp_pat
         [{"status": "success", "outputPath": str(output / "missing"), "successCount": 5}], [], "global"
     )
     assert result["final"] is False
+
+
+def test_preview_fps_is_shared_after_reopening_without_changing_extraction(controller, tmp_path):
+    path = tmp_path / "hero/idle/cache/steps_config.json"
+    config = {"step1": {"fps": 24}, "step2": {"fps": 10, "processed": True}, "step3": {"fps": 14}}
+    path.write_text(json.dumps(config))
+    api = controller.process
+    assert api.get_step_params("hero/idle", 3)["fps"] == 10
+    assert api.save_step_params("hero/idle", 3, {"fps": 12})
+    assert api.save_step_params("hero/idle", 1, {"fps": 20})
+    reopened = ProcessAPI(projects_root=tmp_path)
+    try:
+        assert [reopened.get_step_params("hero/idle", i)["fps"] for i in (1, 2, 3)] == [20, 12, 12]
+        assert reopened.save_step_params("hero/idle", 2, {"fps": 15})
+        assert reopened.get_step_params("hero/idle", 3)["fps"] == 15
+        assert reopened.get_step_params("hero/idle", 2)["processed"] is True
+    finally:
+        reopened.shutdown()
+
+
+def test_missing_step2_uses_step3_rate_and_keeps_it_when_saving_step1(controller, tmp_path):
+    path = tmp_path / "hero/idle/cache/steps_config.json"
+    path.write_text(json.dumps({"step1": {"fps": 24}, "step3": {"fps": 14}}))
+    api = controller.process
+    assert api.get_step_params("hero/idle", 2)["fps"] == 14
+    assert api.save_step_params("hero/idle", 1, {"fps": 19})
+    assert [api.get_step_params("hero/idle", i)["fps"] for i in (1, 2, 3)] == [19, 14, 14]

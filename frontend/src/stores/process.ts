@@ -120,7 +120,10 @@ export const useProcessStore = defineStore('process', () => {
   function goToStep(step: number) {
     if (step >= 1 && step <= maxStep.value) {
       if (step === currentStep.value) return;
-      return navigation.run(() => { currentStep.value = step; });
+      return navigation.run(() => {
+        currentStep.value = step;
+        usePlayerStore().setPlaybackFps(step === 1 ? s1Params.value.fps : s2Params.value.fps);
+      });
     }
   }
 
@@ -145,12 +148,33 @@ export const useProcessStore = defineStore('process', () => {
     else if (step === 2) s2Params.value = { ...s2Params.value, ...params } as Step2Params;
     else if (step === 3) s3Params.value = { ...s3Params.value, ...params } as Step3Params;
     else throw new Error('INVALID_STEP');
-    const saved = step === 1 ? s1Params.value : step === 2 ? s2Params.value : s3Params.value;
-    if (step === currentStep.value && saved.fps) usePlayerStore().setPlaybackFps(saved.fps);
+    if (params.fps) {
+      if (step !== 1) {
+        s2Params.value.fps = params.fps;
+        s3Params.value.fps = params.fps;
+      }
+      if ((step === 1) === (currentStep.value === 1)) usePlayerStore().setPlaybackFps(params.fps);
+    }
+  }
+
+  // Serialize rapid edits so an earlier bridge call cannot overwrite a later FPS.
+  let fpsSave = Promise.resolve();
+  function setPreviewFps(fps: number) {
+    const step = currentStep.value;
+    const projectId = useProjectStore().projectId;
+    if (fps === usePlayerStore().playbackFps) return;
+    applyStepParams(step, { fps });
+    if (!projectId) return;
+    fpsSave = fpsSave.then(async () => {
+      if (!await api.process.saveStepParams(projectId, step, { fps })) throw new Error('Save failed');
+    }).catch(error => {
+      logEvent(`Failed to save preview FPS: ${error}`, 'error');
+    });
   }
 
   async function loadStepParams(projectId: string, step: number) {
     try {
+      await fpsSave;
       const defaults = step === 2 ? step2BaseDefaults() : step === 3 ? step3Defaults : { frame_overrides: {} };
       applyStepParams(step, { ...defaults, ...await api.process.getStepParams(projectId, step) });
       return true;
@@ -217,6 +241,7 @@ export const useProcessStore = defineStore('process', () => {
     };
 
     try {
+      await fpsSave;
       const taskId = await api.process.startProcessing(projectId, step, params);
       currentTask.value = taskId;
 
@@ -238,6 +263,18 @@ export const useProcessStore = defineStore('process', () => {
     startPolling(taskId);
   }
 
+  async function refreshAfterTask(step: number | undefined, success: boolean) {
+    const projectStore = useProjectStore();
+    const projectId = projectStore.projectId;
+    if (!projectId) return;
+    if (success && step === 1 && !projectStore.isStepCompleted(1)) {
+      applyStepParams(1, { fps: 10 });
+      applyStepParams(2, { fps: 10 });
+    }
+    await projectStore.loadProject(projectId);
+    if (success && step === 2) await refreshHolePunchChoice(projectId);
+  }
+
   function startPolling(taskId: string) {
     isPolling.value = true;
 
@@ -251,16 +288,7 @@ export const useProcessStore = defineStore('process', () => {
         if (['pending', 'running'].includes(status.status) && isPolling.value) {
           setTimeout(poll, 500);
         } else {
-          // Task finished (completed, failed, or cancelled)
-          // Refresh project to get updated step status
-          const projectStore = useProjectStore();
-          if (projectStore.currentProject) {
-            const projectId = projectStore.currentProject.id;
-            await projectStore.loadProject(projectId);
-            if (status.status === 'completed' && status.step === 2) {
-              await refreshHolePunchChoice(projectId);
-            }
-          }
+          await refreshAfterTask(status.step, status.status === 'completed');
           stopPolling();
         }
       } catch (e) {
@@ -324,16 +352,7 @@ export const useProcessStore = defineStore('process', () => {
 
         stopPolling();
 
-        // Refresh project to get updated step status
-        const projectStore = useProjectStore();
-        if (projectStore.currentProject) {
-          const projectId = projectStore.currentProject.id;
-          const step = taskStatus.value?.step;
-          await projectStore.loadProject(projectId);
-          if (detail.success && step === 2) {
-            await refreshHolePunchChoice(projectId);
-          }
-        }
+        await refreshAfterTask(taskStatus.value?.step, detail.success);
       }
     });
 
@@ -419,6 +438,7 @@ export const useProcessStore = defineStore('process', () => {
     prevStep,
     loadStepParams,
     applyStepParams,
+    setPreviewFps,
     startProcessing,
     observeAgentTask,
     startPolling,
