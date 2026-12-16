@@ -167,3 +167,32 @@ def test_successful_batches_increment_results_and_stale_sources_remain_listed(co
     assert [item["result_id"] for item in listed] == ["result-001", "result-002"]
     assert [item["source_matches"] for item in listed] == [False, False]
     assert all((project / "output" / "02_layers" / item["result_id"] / "frame_000000.png").is_file() for item in listed)
+
+
+def test_publish_rolls_back_result_manifest_and_selection_on_late_failure(config_path, tmp_path, monkeypatch):
+    project = tmp_path / "project" / "hero" / "idle"
+    frames = _frames(project)
+    api = SeedreamAPI(client_factory=FakeProjectSplitClient)
+    started = api.begin_layer_batch(
+        {"project_path": str(project), "frame_paths": [str(path) for path in frames], "prompt": "只拆两层"}
+    )
+    batch_id = started["data"]["batch_id"]
+    for frame in frames:
+        processed = api.process_layer_frame(
+            {"project_path": str(project), "batch_id": batch_id, "image_path": str(frame), "box_only": True}
+        )
+        assert processed["success"] is True
+    manifest_path = project / "output" / "02_layers" / "batches" / batch_id / "manifest.json"
+    before = manifest_path.read_bytes()
+    monkeypatch.setattr(
+        "backend.seedream.project_layers.activate_layer_result",
+        lambda *_args: (_ for _ in ()).throw(OSError("controlled config failure")),
+    )
+
+    published = api.publish_layer_batch({"project_path": str(project), "batch_id": batch_id})
+
+    assert published["success"] is False
+    assert manifest_path.read_bytes() == before
+    assert not list((project / "output" / "02_layers").glob("result-*"))
+    assert api.list_layer_results({"project_path": str(project)})["data"]["results"] == []
+    assert not (project / "cache" / "steps_config.json").exists()

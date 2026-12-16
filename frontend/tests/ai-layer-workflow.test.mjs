@@ -67,5 +67,6 @@ test('AI matting processes all frames then publishes one selectable result', asy
   assert.ok(methods.indexOf('seedream_begin_layer_batch') < methods.indexOf('seedream_process_layer_frame'));
   assert.ok(methods.lastIndexOf('seedream_process_layer_frame') < methods.indexOf('seedream_publish_layer_batch'));
   assert.equal(bindings.selectedAiResult.value, 'result-001');
+  assert.match(bindings.formatAiResultTime(result.created_at), /2026/);
   assert.equal(bindings.s2Params.value.processed, true);
 });

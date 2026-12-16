@@ -181,6 +181,28 @@ def test_first_manual_step3_edit_uses_ai_source_without_modifying_result(ai_proj
     assert (ai_project / "output" / "03_hole_punched" / "frame_000000.png").is_file()
     with Image.open(ai_project / "output" / "03_hole_punched" / "frame_000000.png") as output:
         assert output.getbbox() is None
+    process = ProcessAPI(projects_root=tmp_path)
+    try:
+        assert process.get_step_params(PROJECT_ID, 3)["source"] == {
+            "kind": "ai",
+            "result_id": result["result_id"],
+            "source_fingerprint": result["source_fingerprint"],
+        }
+    finally:
+        process.shutdown()
+
+
+def test_ai_result_is_readonly_through_step2_edit_api(ai_project, tmp_path):
+    result = _publish_one_frame(SeedreamAPI(client_factory=FakeClient), ai_project)
+    result_frame = ai_project / "output" / "02_layers" / result["result_id"] / "frame_000000.png"
+    before = result_frame.read_bytes()
+    api = FrameAPI(projects_root=tmp_path)
+    opened = api.get_editable_frame(PROJECT_ID, "frame_000000.png", step=2)
+
+    with pytest.raises(ValueError, match="AI_LAYER_RESULT_READONLY"):
+        api.save_frame_edit(PROJECT_ID, "frame_000000.png", opened["image_data_url"], opened["revision"], step=2)
+
+    assert result_frame.read_bytes() == before
 
 
 def test_new_ai_source_marks_old_step3_stale_until_successful_replacement(ai_project, tmp_path):

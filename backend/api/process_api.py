@@ -371,7 +371,14 @@ class ProcessAPI:
             task.gpu_fallback = error
             self._emit_progress(task.task_id, task.progress, task.current, task.total)
 
-        params = {**self.DEFAULT_STEP_PARAMS[2], **task.params}
+        saved = self._read_step_params(task.project_id, 2)
+        params = {**saved, **task.params}
+        if task.params.get("model") != saved.get("model") and "defringe_enabled" not in task.params:
+            params.update(
+                defringe_enabled=is_birefnet(task.params.get("model")),
+                defringe_px=2,
+                defringe_amount=0.5,
+            )
         with tempfile.TemporaryDirectory(dir=input_dir.parent, prefix=".step2-") as staging:
             result = batch_remove_background(
                 str(input_dir),

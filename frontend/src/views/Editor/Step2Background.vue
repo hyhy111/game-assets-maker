@@ -346,7 +346,7 @@
             :key="result.result_id"
             :value="result.result_id"
           >
-            {{ result.result_id }} · {{ result.frame_count }} {{ t('step2.aiSplit.frames') }}<template v-if="!result.source_matches">
+            {{ result.result_id }} · {{ formatAiResultTime(result.created_at) }} · {{ result.frame_count }} {{ t('step2.aiSplit.frames') }}<template v-if="!result.source_matches">
               · {{ t('step2.aiSplit.previousResult') }}
             </template>
           </option>
@@ -641,6 +641,11 @@ const selectedAiResultRecord = computed(() => (
   aiResults.value.find(result => result.result_id === selectedAiResult.value)
 ));
 const prechargeCredits = LAYER_SPLIT_PRECHARGE_CREDITS;
+
+function formatAiResultTime(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
+}
 
 const isPlatformSource = computed(() => aiCreation.generationSource === 'forfuner-ai');
 const customKeyConfigured = computed(() => configStore.config?.seedance?.api_key_configured === true);

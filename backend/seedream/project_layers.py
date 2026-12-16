@@ -119,24 +119,64 @@ class LayerProjectStore:
         for name in expected:
             if not (stage / name).is_file() or not (stage / "layers" / Path(name).stem / "report.json").is_file():
                 raise ValueError("Layer batch has incomplete restored output")
-        result_id = self._next_id(self.root, "result")
+        result = self._result_record(manifest, self._next_id(self.root, "result"))
+        return self._publish_result(stage, manifest, result, raw=raw)
+
+    @staticmethod
+    def _result_record(
+        manifest: dict[str, Any],
+        result_id: str,
+        *,
+        restored_from: str | None = None,
+    ) -> dict[str, Any]:
         result = {
             "result_id": result_id,
-            "batch_id": batch_id,
+            "batch_id": manifest["batch_id"],
             "created_at": _now(),
             "status": "complete",
-            "frame_count": len(expected),
+            "frame_count": len(manifest["frames"]),
             "frames": [frame["name"] for frame in manifest["frames"]],
             "source_fingerprint": manifest["source_fingerprint"],
         }
+        if restored_from is not None:
+            result["restored_from"] = restored_from
+        return result
+
+    def _publish_result(
+        self,
+        stage: Path,
+        manifest: dict[str, Any],
+        result: dict[str, Any],
+        *,
+        raw: Path | None = None,
+    ) -> dict[str, Any]:
         _write_json(stage / "result.json", result)
-        destination = self.root / result_id
+        destination = self.root / result["result_id"]
+        config_path = self.project / "cache" / "steps_config.json"
+        previous_config = config_path.read_bytes() if config_path.exists() else None
+        manifest_path = raw / "manifest.json" if raw is not None else None
+        previous_manifest = manifest_path.read_bytes() if manifest_path is not None else None
         stage.rename(destination)
-        manifest["status"] = "published"
-        manifest["result_id"] = result_id
-        _write_json(raw / "manifest.json", manifest)
-        activate_layer_result(self.project, result)
-        return {**result, "path": str(destination), "source_matches": True}
+        try:
+            if raw is not None and manifest_path is not None:
+                manifest["status"] = "published"
+                manifest["result_id"] = result["result_id"]
+                _write_json(manifest_path, manifest)
+            activate_layer_result(self.project, result)
+        except BaseException:
+            if previous_config is None:
+                config_path.unlink(missing_ok=True)
+            else:
+                config_path.write_bytes(previous_config)
+            if manifest_path is not None and previous_manifest is not None:
+                manifest_path.write_bytes(previous_manifest)
+            destination.rename(stage)
+            raise
+        return {
+            **result,
+            "path": str(destination),
+            "source_matches": result["source_fingerprint"] == current_frame_fingerprint(self.project),
+        }
 
     def select_result(self, result_id: str) -> dict[str, Any]:
         metadata_path = self._result_metadata(result_id)
@@ -164,29 +204,15 @@ class LayerProjectStore:
                 restored = stage / "layers" / Path(name).stem
                 restore_layers(source, frame_raw, restored, refine=not box_only)
                 shutil.copy2(restored / "foreground.png", stage / name)
-            new_result_id = self._next_id(self.root, "result")
-            result = {
-                "result_id": new_result_id,
-                "batch_id": previous["batch_id"],
-                "created_at": _now(),
-                "status": "complete",
-                "frame_count": len(manifest["frames"]),
-                "frames": [frame["name"] for frame in manifest["frames"]],
-                "source_fingerprint": manifest["source_fingerprint"],
-                "restored_from": result_id,
-            }
-            _write_json(stage / "result.json", result)
-            destination = self.root / new_result_id
-            stage.rename(destination)
+            result = self._result_record(
+                manifest,
+                self._next_id(self.root, "result"),
+                restored_from=result_id,
+            )
+            return self._publish_result(stage, manifest, result)
         except BaseException:
             shutil.rmtree(stage, ignore_errors=True)
             raise
-        activate_layer_result(self.project, result)
-        return {
-            **result,
-            "path": str(destination),
-            "source_matches": result["source_fingerprint"] == current_frame_fingerprint(self.project),
-        }
 
     def list_results(self) -> dict[str, Any]:
         fingerprint = current_frame_fingerprint(self.project)

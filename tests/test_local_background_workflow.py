@@ -521,3 +521,20 @@ def test_birefnet_defaults_to_defringe_without_changing_u2net(process, project):
 
     assert process.save_step_params(PROJECT_ID, 2, {"model": "birefnet-comfy", "defringe_enabled": False})
     assert process.get_step_params(PROJECT_ID, 2)["defringe_enabled"] is False
+
+
+def test_minimal_processing_requests_use_model_specific_defringe_defaults(process, project, monkeypatch):
+    submitted = []
+
+    def fake_batch(input_dir, staging, params, **_kwargs):
+        submitted.append(params)
+        Image.new("RGBA", (16, 16), (255, 0, 0, 128)).save(f"{staging}/{FRAME}")
+        return {"total": 1, "success": 1}
+
+    monkeypatch.setattr("backend.api.process_api.batch_remove_background", fake_batch)
+    for model in ("birefnet-comfy", "birefnet-lite-onnx", "u2net"):
+        assert run(process, 2, {"model": model}) == "completed"
+
+    assert [params["defringe_enabled"] for params in submitted] == [True, True, False]
+    assert all(params["defringe_px"] == 2 for params in submitted)
+    assert all(params["defringe_amount"] == 0.5 for params in submitted)

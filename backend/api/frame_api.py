@@ -22,10 +22,14 @@ from backend.core.frame_edit_history import (
     remember_frame_edit,
     start_frame_edit_generation,
 )
-from backend.core.step_sources import step2_source, step3_source_matches
+from backend.core.step_sources import record_step3_source, step2_source, step3_source_matches
 from src.utils.app_config import default_projects_root
 from src.utils.data_paths import data_root
 from src.utils.file_operations import rename_path
+
+
+def _uses_step2_source(frame: Path, step: int) -> bool:
+    return step == 3 and (frame.parent.name == "02_no_bg" or frame.parent.name.startswith("result-"))
 
 
 class FrameAPI:
@@ -192,7 +196,7 @@ class FrameAPI:
         payload = frame.read_bytes()
         with Image.open(io.BytesIO(payload)) as image:
             width, height = image.size
-        from_step2 = step == 3 and (frame.parent.name == "02_no_bg" or frame.parent.name.startswith("result-"))
+        from_step2 = _uses_step2_source(frame, step)
         initial = payload if from_step2 else initial_frame(frame, step, payload)
         if initial is not None:
             with Image.open(io.BytesIO(initial)) as image:
@@ -234,7 +238,9 @@ class FrameAPI:
                     raise ValueError("FRAME_EDIT_SIZE_CHANGED")
         except (OSError, binascii.Error) as error:
             raise ValueError("FRAME_EDIT_INVALID_PNG") from error
-        if step == 3 and (frame.parent.name == "02_no_bg" or frame.parent.name.startswith("result-")):
+        if step == 2 and frame.parent.name.startswith("result-"):
+            raise ValueError("AI_LAYER_RESULT_READONLY")
+        if _uses_step2_source(frame, step):
             project = resolve_project_path(self._projects_root, project_id).resolve()
             return self._save_first_manual_result(frame, edited, current, project)
         initial = initial_frame(frame, step, current)
@@ -296,6 +302,7 @@ class FrameAPI:
                 raise
             if previous_output.exists():
                 shutil.rmtree(previous_output)
+        record_step3_source(project)
         return {"success": True, "path": str(target), "revision": hashlib.sha256(payload).hexdigest()}
 
     def get_frame_image(self, frame_path: str) -> str:
