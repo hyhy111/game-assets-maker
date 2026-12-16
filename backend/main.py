@@ -1395,6 +1395,9 @@ class API:
     def seedream_split_layers(self, request: dict[str, Any]) -> dict[str, Any]:
         return self._seedream_api.split_layers(request)
 
+    def seedream_restore_layers(self, request: dict[str, Any]) -> dict[str, Any]:
+        return self._seedream_api.restore_layers(request)
+
     # ==================== Platform (ForFuner AI) ====================
 
     def report_network_error(self, details: dict[str, Any]) -> None:

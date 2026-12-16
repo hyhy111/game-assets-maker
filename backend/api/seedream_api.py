@@ -38,6 +38,7 @@ from backend.seedream.manager import PLATFORM_SOURCE, SeedreamBatchManager
 from backend.seedream.media import SeedreamMediaResolver
 from backend.seedream.models import MODEL_CAPABILITIES, LayerSplitRequest, SeedreamRequest, platform_model_id
 from backend.seedream.repository import BatchRepository
+from backend.seedream.restore import restore_layers
 from backend.seedream.validation import _ALLOWED_RATIOS, ValidationError, validate_request
 from src.utils.ai_cache_paths import ai_pic_cache_root
 from src.utils.app_config import load_app_config, save_app_config
@@ -204,6 +205,30 @@ class SeedreamAPI:
                     "source": "api-key",
                     "settled_credits": settled,
                     "charged_credits": 0,
+                },
+            }
+        except Exception as error:
+            return self._error_response(error)
+
+    def restore_layers(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        """Restore saved base + foreground layers without invoking AI generation."""
+        try:
+            source = Path(str(request_data.get("image_path") or ""))
+            layers_dir = Path(str(request_data.get("layers_dir") or ""))
+            out_dir = Path(str(request_data.get("out_dir") or ""))
+            if not source.is_file():
+                raise ValidationError("image_path", "IMAGE_NOT_FOUND", "Frame image is required")
+            if not layers_dir.is_dir():
+                raise ValidationError("layers_dir", "LAYERS_NOT_FOUND", "Layer directory is required")
+            if not str(request_data.get("out_dir") or ""):
+                raise ValidationError("out_dir", "OUTPUT_REQUIRED", "Output directory is required")
+            report = restore_layers(source, layers_dir, out_dir, refine=not request_data.get("box_only", False))
+            return {
+                "success": True,
+                "data": {
+                    **report,
+                    "out_dir": str(out_dir),
+                    "report_path": str(out_dir / "report.json"),
                 },
             }
         except Exception as error:
