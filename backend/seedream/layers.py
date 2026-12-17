@@ -46,7 +46,7 @@ def output_image_credits(pixels: int) -> int:
     if pixels <= 0:
         raise ValueError(f"Output image pixels must be positive: {pixels}")
     if pixels <= _PIXEL_TIER_LOW:
-        return 40
+        return 25
     if pixels <= _PIXEL_TIER_MID:
         return 90
     return 150
@@ -61,7 +61,7 @@ def layer_split_precharge(max_output_pixels: int = _PIXEL_TIER_LOW) -> int:
     """Worst-case pre-deduct for one split under the 1080p import cap.
 
     Frames within the cap map to size 1K/1.5K, whose outputs stay in the
-    <=2.61MP tier, so the pre-deduct is 1 input + max outputs at tier 40.
+    <=2.61MP tier, so the pre-deduct is 1 input + max outputs at tier 25.
     """
     return layer_split_credits(_INPUT_IMAGE_FALLBACK, [max_output_pixels] * LAYER_SPLIT_MAX_IMAGES)
 

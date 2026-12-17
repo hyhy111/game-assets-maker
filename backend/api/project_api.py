@@ -184,7 +184,7 @@ class ProjectAPI:
         steps["1"]["count"] = len(output_frames) if len(output_frames) > 0 else len(cache_frames)
 
         # Step 2: Read the selected local or AI published result.
-        source = step2_source(project_path)
+        source = step2_source(project_path, config)
         step2_output = source["path"]
         if step2_output.exists():
             frames = list(step2_output.glob("*.png"))
@@ -192,12 +192,19 @@ class ProjectAPI:
                 steps["2"]["completed"] = len(frames) > 0
             steps["2"]["count"] = len(frames)
             if frames:
-                steps["2"]["result_model"] = config.get("step2", {}).get("result_model", "u2net")
+                params = config.get("step2", {})
+                if source["kind"] == "ai":
+                    steps["2"].update(result_model="ai-layer-split", result_id=source["result_id"])
+                else:
+                    model = params.get("local_result_model", params.get("result_model", "u2net"))
+                    steps["2"]["result_model"] = model if model != "ai-layer-split" else "local"
         steps["2"]["source_matches"] = source["source_matches"]
         if steps["2"]["count"] == 0:
             steps["2"]["completed"] = False
-        if source["kind"] == "ai" and (not source["source_matches"] or not config.get("step2", {}).get("processed")):
+        if not source["source_matches"] or (source["kind"] == "ai" and not config.get("step2", {}).get("processed")):
             steps["2"]["completed"] = False
+        if not steps["2"]["completed"]:
+            steps["2"]["processed"] = False
 
         # Step 3: Check output/03_hole_punched (new location)
         step3_output = project_path / "output" / "03_hole_punched"
@@ -206,11 +213,12 @@ class ProjectAPI:
             if not steps["3"]["completed"]:
                 steps["3"]["completed"] = len(frames) > 0
             steps["3"]["count"] = len(frames)
-            if frames and steps["2"]["count"] and config.get("step3_undo"):
+            if frames and steps["2"]["completed"] and config.get("step3_undo"):
                 steps["3"]["can_undo_processing"] = True
-        steps["3"]["source_matches"] = step3_source_matches(project_path)
+        steps["3"]["source_matches"] = step3_source_matches(project_path, source)
         if not steps["3"]["source_matches"]:
             steps["3"]["completed"] = False
+            steps["3"]["processed"] = False
 
         return steps
 

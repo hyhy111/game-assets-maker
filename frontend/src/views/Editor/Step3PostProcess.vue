@@ -9,6 +9,22 @@
       </p>
     </div>
 
+    <div
+      class="rounded-lg border border-dark-border bg-dark-bg px-3 py-2 text-sm"
+      data-test="matting-source"
+    >
+      <div class="flex flex-wrap justify-between gap-2">
+        <span class="text-gray-400">{{ t('step3.source') }}</span>
+        <span class="font-medium text-gray-100">{{ sourceLabel }}</span>
+      </div>
+      <p
+        v-if="sourceWarning"
+        class="mt-1 text-xs text-warning-400"
+      >
+        {{ sourceWarning }}
+      </p>
+    </div>
+
     <!-- Canvas Background Color Selector -->
     <div class="space-y-2">
       <label class="block text-sm font-medium text-gray-300">{{ t('step3.previewBgColor') }}</label>
@@ -286,6 +302,7 @@ import { useI18n } from 'vue-i18n';
 import { CheckCircle, SlidersHorizontal, Square } from 'lucide-vue-next';
 import Switch from '@/components/common/Switch.vue';
 import Input from '@/components/common/Input.vue';
+import { backgroundModelName } from '@/model-status';
 import { useProjectStore } from '@/stores/project';
 import { useProcessStore } from '@/stores/process';
 import { usePlayerStore } from '@/stores/player';
@@ -302,6 +319,21 @@ const { s3Params, isProcessing, taskStatus } = storeToRefs(processStore);
 const isStepCompleted = computed(() => projectStore.isStepCompleted(3));
 const step2Completed = computed(() => projectStore.isStepCompleted(2));
 const stepStatus = computed(() => projectStore.currentProject?.steps?.['3']);
+
+const sourceStep = computed(() => projectStore.currentProject?.steps?.['2']);
+const sourceLabel = computed(() => {
+  const step = sourceStep.value;
+  if (!step?.count) return t('step3.noSource');
+  if (step.result_model === 'ai-layer-split') {
+    return [t('step2.aiSplit.title'), step.result_id].filter(Boolean).join(' · ');
+  }
+  return !step.result_model || step.result_model === 'local' ? t('step3.localSource') : backgroundModelName(step.result_model);
+});
+const sourceWarning = computed(() => {
+  if (sourceStep.value?.count && sourceStep.value.source_matches === false) return t('step3.invalidSource');
+  if (stepStatus.value?.count && stepStatus.value.source_matches === false) return t('step3.sourceChanged');
+  return '';
+});
 
 const edgeFields = [
   { key: 'edge_shrink_px', label: 'step3.edgeShrinkPx', step: 1 },

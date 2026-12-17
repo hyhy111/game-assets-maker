@@ -229,10 +229,15 @@ class SeedreamAPI:
 
     def process_layer_frame(self, request_data: dict[str, Any]) -> dict[str, Any]:
         try:
-            if str(request_data.get("source") or "api-key") == PLATFORM_SOURCE:
-                self._require_platform()
-                raise ValidationError("source", "PLATFORM_SPLIT_UNAVAILABLE", "平台拆层暂未开放，请改用自定义 Key 提交")
-            api_key = self._require_api_key()
+
+            def client_factory():
+                if str(request_data.get("source") or "api-key") == PLATFORM_SOURCE:
+                    self._require_platform()
+                    raise ValidationError(
+                        "source", "PLATFORM_SPLIT_UNAVAILABLE", "平台拆层暂未开放，请改用自定义 Key 提交"
+                    )
+                return self._new_client(self._require_api_key())
+
             project_path = str(request_data.get("project_path") or "")
             batch_id = str(request_data.get("batch_id") or "")
             image_path = Path(str(request_data.get("image_path") or ""))
@@ -241,7 +246,9 @@ class SeedreamAPI:
             data = LayerProjectStore(project_path).process_frame(
                 batch_id,
                 image_path,
-                self._new_client(api_key),
+                client_factory,
+                resume=request_data.get("resume", False),
+                local_only=request_data.get("local_only", False),
                 box_only=request_data.get("box_only", False),
             )
             return {"success": True, "data": data}
@@ -261,6 +268,20 @@ class SeedreamAPI:
         try:
             data = LayerProjectStore(str(request_data.get("project_path") or "")).list_results()
             return {"success": True, "data": data}
+        except Exception as error:
+            return self._error_response(error)
+
+    def rename_layer_result(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            store = LayerProjectStore(request_data["project_path"])
+            return {"success": True, "data": store.rename_result(request_data["result_id"], request_data["name"])}
+        except Exception as error:
+            return self._error_response(error)
+
+    def layer_calibration(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            store = LayerProjectStore(request_data["project_path"])
+            return {"success": True, "data": store.calibration(request_data["result_id"])}
         except Exception as error:
             return self._error_response(error)
 

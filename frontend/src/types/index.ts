@@ -21,7 +21,9 @@ export interface StepStatus {
   completed: boolean;
   data_ready: boolean;
   count: number;
-  result_model?: BackgroundRemovalModel;
+  result_model?: BackgroundRemovalModel | 'local';
+  result_id?: string;
+  source_matches?: boolean;
   can_undo_processing?: boolean;
 }
 
@@ -861,7 +863,18 @@ export type LayerSplitResult =
   | { success: true; summary: LayerSplitSummary; billing: LayerSplitBilling }
   | { success: false; error: SeedreamApiError };
 
+export interface PendingLayerBatch {
+  batch_id: string;
+  prompt: string;
+  completed_count: number;
+  remaining: string[];
+  local_frames: string[];
+  unknown_frame: string | null;
+}
+
 export interface LayerResultRecord {
+  name?: string;
+  available_frames?: string[];
   result_id: string;
   batch_id: string;
   created_at: string;

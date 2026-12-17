@@ -62,7 +62,7 @@ def test_layer_split_success_receipt(config_path):
                         {"file": "layer-01.png", "size": "948x1106", "pixels": 948 * 1106},
                     ],
                 },
-                "billing": {"source": "api-key", "settled_credits": 90, "charged_credits": 0},
+                "billing": {"source": "api-key", "settled_credits": 60, "charged_credits": 0},
             }
 
     server = _server(api=FakeAPI())
@@ -76,7 +76,7 @@ def test_layer_split_success_receipt(config_path):
     assert result["ok"] is True
     assert result["data"]["summary"]["usage"]["generated_images"] == 2
     assert result["data"]["summary"]["layers"][1]["pixels"] == 948 * 1106
-    assert result["data"]["billing"]["settled_credits"] == 90
+    assert result["data"]["billing"]["settled_credits"] == 60
 
 
 def test_layer_split_backend_error_is_stable(config_path):

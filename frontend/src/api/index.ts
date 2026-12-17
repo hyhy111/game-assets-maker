@@ -64,6 +64,7 @@ import type {
   LayerSplitBilling,
   LayerBatchRecord,
   LayerResultRecord,
+  PendingLayerBatch,
   SeedreamEraserResult,
   SeedreamRegenerationDraft,
   SeedreamActiveCountResult,
@@ -642,6 +643,8 @@ export const seedreamApi = {
     project_path: string;
     batch_id: string;
     image_path: string;
+    resume?: boolean;
+    local_only?: boolean;
     box_only?: boolean;
   }): Promise<LayerSplitResult> {
     const result = await callApi<SeedreamDataResult<{
@@ -657,8 +660,20 @@ export const seedreamApi = {
     return callApi('seedream_publish_layer_batch', 'seedreamPublishLayerBatch', request);
   },
 
-  async listLayerResults(projectPath: string): Promise<SeedreamDataResult<{ results: LayerResultRecord[] }>> {
+  async listLayerResults(projectPath: string): Promise<SeedreamDataResult<{ results: LayerResultRecord[]; pending_batches?: PendingLayerBatch[] }>> {
     return callApi('seedream_list_layer_results', 'seedreamListLayerResults', { project_path: projectPath });
+  },
+
+  async renameLayerResult(projectPath: string, resultId: string, name: string): Promise<SeedreamDataResult<{ name: string }>> {
+    return callApi('seedream_rename_layer_result', 'seedreamRenameLayerResult', {
+      project_path: projectPath, result_id: resultId, name,
+    });
+  },
+
+  async layerCalibration(projectPath: string, resultId: string): Promise<SeedreamDataResult<Record<string, string>>> {
+    return callApi('seedream_layer_calibration', 'seedreamLayerCalibration', {
+      project_path: projectPath, result_id: resultId,
+    });
   },
 
   async selectLayerResult(projectPath: string, resultId: string): Promise<SeedreamDataResult<LayerResultRecord>> {

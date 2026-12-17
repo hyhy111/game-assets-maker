@@ -17,15 +17,15 @@ async function loadModule() {
 const frames = (count) =>
   Array.from({ length: count }, (_, index) => ({ path: `/p/frame_${index}.png`, filename: `frame_${index}.png` }));
 
-const okResult = (credits = 90) => ({
+const okResult = (credits = 60) => ({
   success: true,
   summary: { usage: { input_images: 1, generated_images: 2 }, layers: [] },
   billing: { source: 'api-key', settled_credits: credits, charged_credits: 0 },
 });
 
-test('precharge is 90 credits per frame under the 1080p cap', async () => {
+test('precharge is 60 credits per frame under the 1080p cap', async () => {
   const { LAYER_SPLIT_PRECHARGE_CREDITS } = await loadModule();
-  assert.equal(LAYER_SPLIT_PRECHARGE_CREDITS, 90);
+  assert.equal(LAYER_SPLIT_PRECHARGE_CREDITS, 60);
 });
 
 test('runs all frames in order and accumulates settled credits', async () => {

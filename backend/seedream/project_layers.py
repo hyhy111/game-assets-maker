@@ -6,14 +6,45 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 from datetime import UTC, datetime
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
-from backend.core.step_sources import activate_layer_result, current_frame_fingerprint
+from backend.core.step_sources import (
+    activate_layer_result,
+    current_frame_fingerprint,
+    frame_fingerprint,
+    layer_matches,
+    parameter_lock,
+    source_frames,
+    write_config,
+)
+from backend.seedream.client import ArkAPIError
 from backend.seedream.layers import layer_split_credits, save_split_result, submit_layer_split
 from backend.seedream.models import LayerSplitRequest
 from backend.seedream.restore import restore_layers
+
+_active_batches: set[Path] = set()
+_batch_lock = threading.Lock()
+
+
+def _exclusive_batch(method):
+    @wraps(method)
+    def guarded(self, batch_id, *args, **kwargs):
+        key = (self.batches / batch_id).resolve()
+        with _batch_lock:
+            if key in _active_batches:
+                raise ValueError("Layer batch is busy")
+            _active_batches.add(key)
+        try:
+            return method(self, batch_id, *args, **kwargs)
+        finally:
+            with _batch_lock:
+                _active_batches.remove(key)
+
+    return guarded
 
 
 def _now() -> str:
@@ -26,14 +57,6 @@ def _write_json(path: Path, data: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
-def _frame_fingerprint(frames: list[dict[str, str]]) -> str:
-    digest = hashlib.sha256()
-    for frame in frames:
-        digest.update(frame["name"].encode("utf-8"))
-        digest.update(bytes.fromhex(frame["sha256"]))
-    return digest.hexdigest()
-
-
 class LayerProjectStore:
     def __init__(self, project_path: str | Path):
         self.project = Path(project_path)
@@ -44,9 +67,12 @@ class LayerProjectStore:
     def begin(self, frame_paths: list[str], prompt: str) -> dict[str, Any]:
         if not frame_paths or not prompt.strip():
             raise ValueError("Frames and a prompt are required")
-        paths = [Path(value) for value in frame_paths]
+        paths = sorted((Path(value).resolve() for value in frame_paths), key=lambda path: path.name)
+        expected = source_frames(self.project.resolve())
+        if paths != expected:
+            raise ValueError("Select all current Step 1 frames")
         names = [path.name for path in paths]
-        if len(set(names)) != len(names) or any(not path.is_file() for path in paths):
+        if len({name.casefold() for name in names}) != len(names) or any(not path.is_file() for path in paths):
             raise ValueError("Input frames must be existing files with unique names")
         if any(path.suffix.lower() != ".png" for path in paths):
             raise ValueError("Input frames must be PNG files")
@@ -60,61 +86,118 @@ class LayerProjectStore:
             "status": "in_progress",
             "prompt": prompt,
             "frames": frames,
-            "source_fingerprint": _frame_fingerprint(frames),
+            "source_fingerprint": frame_fingerprint(frames),
             "completed_frames": [],
+            "pending_request": None,
         }
         _write_json(raw / "manifest.json", manifest)
         return {**manifest, "raw_dir": str(raw)}
 
+    @staticmethod
+    def _pending_batch(raw: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+        done = set(manifest["completed_frames"])
+        remaining = [frame["name"] for frame in manifest["frames"] if frame["name"] not in done]
+        pending = manifest.get("pending_request")
+        local = []
+        # Older clients did not record requests before submission.
+        unknown = remaining[0] if remaining and "pending_request" not in manifest else None
+        # Submission is sequential. Only the first unfinished frame can have raw output.
+        if remaining:
+            name = remaining[0]
+            folder = raw / Path(name).stem
+            if (folder / "request.json").is_file():
+                local.append(name)
+                if unknown == name:
+                    unknown = None
+            elif folder.exists() or pending == name:
+                unknown = name
+        return {
+            "batch_id": raw.name,
+            "prompt": manifest["prompt"],
+            "completed_count": len(done),
+            "remaining": remaining,
+            "local_frames": local,
+            "unknown_frame": unknown,
+        }
+
+    @_exclusive_batch
     def process_frame(
         self,
         batch_id: str,
         source: Path,
-        client,
+        client_factory,
         *,
         box_only: bool = False,
+        local_only: bool = False,
+        resume: bool = False,
     ) -> dict[str, Any]:
         raw, manifest = self._batch(batch_id)
         if manifest["status"] != "in_progress":
             raise ValueError("Layer batch is not accepting frames")
-        record = next((frame for frame in manifest["frames"] if frame["name"] == source.name), None)
-        if record is None or not source.is_file():
-            raise ValueError("Source frame does not belong to this batch")
-        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        if resume and current_frame_fingerprint(self.project) != manifest["source_fingerprint"]:
+            raise ValueError("Step 1 frames changed. Refresh before resuming.")
+        pending = self._pending_batch(raw, manifest)
+        if pending["unknown_frame"]:
+            raise ValueError("Previous submission outcome unknown. Check usage before starting a new batch.")
+        if not pending["remaining"] or source.name != pending["remaining"][0]:
+            raise ValueError("Expected the next unfinished frame")
+        if source.resolve() != (self.project / "output" / "01_frames" / source.name).resolve():
+            raise ValueError("Source frame does not belong to this project")
+        record = next(frame for frame in manifest["frames"] if frame["name"] == source.name)
+        image = source.read_bytes()
+        digest = hashlib.sha256(image).hexdigest()
         if digest != record["sha256"]:
             raise ValueError("Source frame changed after the batch started")
         frame_raw = raw / source.stem
-        if frame_raw.exists():
-            raise ValueError("Raw frame layers already exist; immutable batches cannot be overwritten")
-        from backend.image_input import read_image_metadata
+        settled = 0
+        if source.name in pending["local_frames"]:
+            summary = json.loads((frame_raw / "summary.json").read_text(encoding="utf-8"))
+        else:
+            if local_only:
+                raise ValueError("Saved layers unavailable")
+            from backend.image_input import read_image_metadata
 
-        _, width, height = read_image_metadata(source)
-        request = LayerSplitRequest.from_dict({"prompt": manifest["prompt"]})
-        result = submit_layer_split(client, request, source.read_bytes(), width=width, height=height)
-        summary = save_split_result(result, frame_raw)
-        shutil.copy2(source, frame_raw / "source.png")
-        _write_json(
-            frame_raw / "request.json",
-            {"input_sha256": digest, "created_at": _now()},
-        )
+            _, width, height = read_image_metadata(source)
+            request = LayerSplitRequest.from_dict({"prompt": manifest["prompt"]})
+            client = client_factory()
+            # Persist uncertainty before any paid call, including a client crash.
+            manifest["pending_request"] = source.name
+            _write_json(raw / "manifest.json", manifest)
+            try:
+                result = submit_layer_split(client, request, image, width=width, height=height)
+            except ArkAPIError as error:
+                if error.status in {400, 401, 403, 404, 413, 422, 429}:
+                    manifest["pending_request"] = None
+                    _write_json(raw / "manifest.json", manifest)
+                raise
+            summary = save_split_result(result, frame_raw)
+            (frame_raw / "source.png").write_bytes(image)
+            _write_json(frame_raw / "request.json", {"input_sha256": digest, "created_at": _now()})
+            settled = layer_split_credits(result.usage["input_images"], result.pixel_counts)
+
         stage = self.staging / batch_id
         restored = stage / "layers" / source.stem
-        report = restore_layers(source, frame_raw, restored, refine=not box_only)
+        if restored.exists():
+            shutil.rmtree(restored)
+        report = restore_layers(frame_raw / "source.png", frame_raw, restored, refine=not box_only)
         shutil.copy2(restored / "foreground.png", stage / source.name)
         manifest["completed_frames"].append(source.name)
+        manifest["pending_request"] = None
         _write_json(raw / "manifest.json", manifest)
-        settled = layer_split_credits(result.usage["input_images"], result.pixel_counts)
         return {
             "summary": summary,
             "report": report,
             "billing": {"source": "api-key", "settled_credits": settled, "charged_credits": 0},
         }
 
+    @_exclusive_batch
     def publish(self, batch_id: str) -> dict[str, Any]:
         raw, manifest = self._batch(batch_id)
         expected = {frame["name"] for frame in manifest["frames"]}
         if manifest["status"] != "in_progress" or set(manifest["completed_frames"]) != expected:
             raise ValueError("Layer batch is incomplete")
+        if current_frame_fingerprint(self.project) != manifest["source_fingerprint"]:
+            raise ValueError("Step 1 frames changed. Refresh before processing.")
         stage = self.staging / batch_id
         for name in expected:
             if not (stage / name).is_file() or not (stage / "layers" / Path(name).stem / "report.json").is_file():
@@ -152,8 +235,6 @@ class LayerProjectStore:
     ) -> dict[str, Any]:
         _write_json(stage / "result.json", result)
         destination = self.root / result["result_id"]
-        config_path = self.project / "cache" / "steps_config.json"
-        previous_config = config_path.read_bytes() if config_path.exists() else None
         manifest_path = raw / "manifest.json" if raw is not None else None
         previous_manifest = manifest_path.read_bytes() if manifest_path is not None else None
         stage.rename(destination)
@@ -164,10 +245,6 @@ class LayerProjectStore:
                 _write_json(manifest_path, manifest)
             activate_layer_result(self.project, result)
         except BaseException:
-            if previous_config is None:
-                config_path.unlink(missing_ok=True)
-            else:
-                config_path.write_bytes(previous_config)
             if manifest_path is not None and previous_manifest is not None:
                 manifest_path.write_bytes(previous_manifest)
             destination.rename(stage)
@@ -175,7 +252,7 @@ class LayerProjectStore:
         return {
             **result,
             "path": str(destination),
-            "source_matches": result["source_fingerprint"] == current_frame_fingerprint(self.project),
+            "source_matches": layer_matches(destination, result, current_frame_fingerprint(self.project)),
         }
 
     def select_result(self, result_id: str) -> dict[str, Any]:
@@ -185,7 +262,7 @@ class LayerProjectStore:
         return {
             **result,
             "path": str(metadata_path.parent),
-            "source_matches": result["source_fingerprint"] == current_frame_fingerprint(self.project),
+            "source_matches": layer_matches(metadata_path.parent, result, current_frame_fingerprint(self.project)),
         }
 
     def restore_result(self, result_id: str, *, box_only: bool = False) -> dict[str, Any]:
@@ -214,7 +291,49 @@ class LayerProjectStore:
             shutil.rmtree(stage, ignore_errors=True)
             raise
 
+    def _names(self) -> dict[str, str]:
+        path = self.project / "cache" / "layer_names.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+    def rename_result(self, result_id: str, name: str) -> dict[str, str]:
+        self._result_metadata(result_id)
+        if not isinstance(name, str) or len(name.strip()) > 60:
+            raise ValueError("Expected a name up to 60 characters")
+        path = self.project / "cache" / "layer_names.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with parameter_lock(path):
+            names = self._names()
+            if name.strip():
+                names[result_id] = name.strip()
+            else:
+                names.pop(result_id, None)
+            write_config(path, names)
+        return {"name": name.strip()}
+
+    def calibration(self, result_id: str) -> dict[str, str]:
+        metadata = self._result_metadata(result_id)
+        statuses = {}
+        for name in json.loads(metadata.read_text(encoding="utf-8")).get("frames", []):
+            report = metadata.parent / "layers" / Path(name).stem / "report.json"
+            try:
+                layer = json.loads(report.read_text(encoding="utf-8"))["layers"][0]
+                status = layer["status"]
+                if status not in {
+                    "box_only",
+                    "refined",
+                    "insufficient_matches",
+                    "insufficient_spread",
+                    "unsafe_shift",
+                    "no_reliable_gain",
+                }:
+                    status = "unknown"
+            except (OSError, ValueError, KeyError, TypeError, IndexError):
+                status = "unknown"
+            statuses[name] = status
+        return statuses
+
     def list_results(self) -> dict[str, Any]:
+        names = self._names()
         fingerprint = current_frame_fingerprint(self.project)
         results = []
         for metadata_path in sorted(self.root.glob("result-*/result.json")):
@@ -225,10 +344,22 @@ class LayerProjectStore:
                 {
                     **data,
                     "path": str(metadata_path.parent),
-                    "source_matches": data.get("source_fingerprint") == fingerprint,
+                    "name": names.get(metadata_path.parent.name, ""),
+                    "available_frames": sorted(
+                        p.name for p in metadata_path.parent.glob("frame_*.png") if p.is_file() and not p.is_symlink()
+                    ),
+                    "source_matches": layer_matches(metadata_path.parent, data, fingerprint),
                 }
             )
-        return {"results": results}
+        batches = []
+        for path in self.batches.glob("batch-*/manifest.json"):
+            try:
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+                if manifest["status"] == "in_progress" and manifest["source_fingerprint"] == fingerprint:
+                    batches.append(self._pending_batch(path.parent, manifest))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        return {"results": results, "pending_batches": sorted(batches, key=lambda item: item["batch_id"], reverse=True)}
 
     def _result_metadata(self, result_id: str) -> Path:
         if not re.fullmatch(r"result-\d{3,}", result_id):

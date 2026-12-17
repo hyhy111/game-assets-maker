@@ -82,6 +82,11 @@ class FrameAPI:
             frames_dir = step2_source(project_path)["path"]
         elif step == 3:
             frames_dir = project_path / "output" / "03_hole_punched"
+            source = step2_source(project_path)
+            if not source["source_matches"]:
+                return {"success": False, "error": "Step 2 output requires reprocessing."}
+            if not step3_source_matches(project_path, source):
+                frames_dir = source["path"]
         else:
             return {"success": False, "error": "Invalid step"}
 
@@ -182,7 +187,10 @@ class FrameAPI:
         project = resolve_project_path(self._projects_root, project_id).resolve()
         if not project.is_relative_to(self._projects_root.resolve()) or project == self._projects_root.resolve():
             raise ValueError("FRAME_EDIT_INVALID_PROJECT")
-        step2_dir = step2_source(project)["path"]
+        source = step2_source(project)
+        if step == 3 and not source["source_matches"]:
+            raise ValueError("FRAME_EDIT_NOT_FOUND")
+        step2_dir = source["path"]
         directory = step2_dir if step == 2 else project / "output" / "03_hole_punched"
         if directory.resolve() != directory:
             raise ValueError("FRAME_EDIT_NOT_FOUND")

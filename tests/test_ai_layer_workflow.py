@@ -268,3 +268,152 @@ def test_manual_step3_rolls_back_output_when_source_save_fails(ai_project, tmp_p
 
     assert old_output.read_bytes() == before
     assert current_frame_edit_generation(ai_project, 3) == generation_before
+
+
+@pytest.fixture
+def processing(tmp_path):
+    process = ProcessAPI(projects_root=tmp_path)
+    try:
+        yield process
+    finally:
+        process.shutdown()
+
+
+def _run_post(process, expected="completed"):
+    task = process.start_processing(PROJECT_ID, 3, {"enabled": False})
+    process.tasks[task].future.result(timeout=5)
+    assert process.get_task_status(task)["status"] == expected
+
+
+def test_ai_only_undo_reset_and_invalid_source(ai_project, processing, tmp_path):
+    api = SeedreamAPI(client_factory=FakeClient)
+    result = _publish_one_frame(api, ai_project)
+    original = ai_project / "output/02_layers" / result["result_id"] / "frame_000000.png"
+    before = original.read_bytes()
+    _run_post(processing)
+    assert api.select_layer_result({"project_path": str(ai_project), "result_id": result["result_id"]})["success"]
+    assert processing.get_step_params(PROJECT_ID, 3)["processed"]
+    _run_post(processing)
+    assert processing.undo_post_processing(PROJECT_ID)
+    assert ProjectAPI(projects_root=tmp_path)._get_step_status(ai_project)["3"]["completed"]
+    assert processing.reset_post_processing(PROJECT_ID)
+    assert BatchTrimAPI(projects_root=tmp_path)._get_source_dir(PROJECT_ID) == original.parent
+    assert original.read_bytes() == before
+    Image.new("RGB", (40, 40), "blue").save(ai_project / "output/01_frames" / original.name)
+    with pytest.raises(ValueError, match="Step 2"):
+        processing.reset_post_processing(PROJECT_ID)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_cross_version_undo_does_not_relabel_old_pixels(ai_project, tmp_path, processing, legacy, monkeypatch):
+    api = SeedreamAPI(client_factory=FakeClient)
+    local = ai_project / "output/02_no_bg"
+    local.mkdir()
+    Image.new("RGBA", (40, 40), "green").save(local / "frame_000000.png")
+    first = _publish_one_frame(api, ai_project)
+    _run_post(processing)
+    output = ai_project / "output/03_hole_punched/frame_000000.png"
+    red = output.read_bytes()
+    original = FakeClient.generate_image
+
+    def blue(self, payload):
+        data = original(self, payload)
+        data["data"][1]["b64_json"] = _png("RGBA", (20, 20), (0, 0, 255, 128))
+        return data
+
+    monkeypatch.setattr(FakeClient, "generate_image", blue)
+    second = _publish_one_frame(api, ai_project)
+    assert not processing.get_step_params(PROJECT_ID, 3)["processed"]
+    _run_post(processing)
+    assert red != output.read_bytes()
+    config = ai_project / "cache/steps_config.json"
+    if legacy:
+        data = json.loads(config.read_text())
+        data["step3_undo"].pop("source")
+        config.write_text(json.dumps(data))
+    assert processing.undo_post_processing(PROJECT_ID)
+    assert output.read_bytes() == red
+    source = json.loads(config.read_text())["step3"].get("source")
+    assert source is None if legacy else source["result_id"] == first["result_id"]
+    steps = ProjectAPI(projects_root=tmp_path)._get_step_status(ai_project)
+    assert not steps["3"]["completed"] and not steps["3"]["source_matches"]
+    assert steps["2"]["result_id"] == second["result_id"]
+    assert (
+        BatchTrimAPI(projects_root=tmp_path)._get_source_dir(PROJECT_ID)
+        == output.parent.parent / "02_layers" / second["result_id"]
+    )
+
+
+def test_incomplete_history_preview_only(ai_project, tmp_path, processing):
+    api = SeedreamAPI(client_factory=FakeClient)
+    folder = ai_project / "output/01_frames"
+    for index in (1, 2):
+        Image.new("RGB", (40, 40), "white").save(folder / f"frame_{index:06}.png")
+    paths = list(folder.glob("*.png"))
+    req = {"project_path": str(ai_project)}
+    started = api.begin_layer_batch(dict(req, frame_paths=list(map(str, paths)), prompt="test"))
+    req["batch_id"] = started["data"]["batch_id"]
+    for frame in sorted(paths):
+        assert api.process_layer_frame(dict(req, image_path=str(frame), box_only=True))["success"]
+    result = api.publish_layer_batch(req)["data"]
+    (ai_project / "output/02_layers" / result["result_id"] / paths[0].name).unlink()
+    assert not ProjectAPI(projects_root=tmp_path)._get_step_status(ai_project)["2"]["completed"]
+    assert FrameAPI(projects_root=tmp_path).get_frames(PROJECT_ID, 2)["total"] == 2
+    assert not FrameAPI(projects_root=tmp_path).get_frames(PROJECT_ID, 3)["success"]
+    assert not api.list_layer_results(req)["data"]["results"][0]["source_matches"]
+    assert BatchTrimAPI(projects_root=tmp_path)._get_source_dir(PROJECT_ID) is None
+    with pytest.raises(ValueError, match="FRAME_EDIT_NOT_FOUND"):
+        FrameAPI(projects_root=tmp_path).get_editable_frame(PROJECT_ID, paths[1].name, step=3)
+    _run_post(processing, "failed")
+
+
+def test_legacy_local_output_not_reused_after_ai_selection(ai_project, tmp_path, processing):
+    for folder in ("02_no_bg", "03_hole_punched"):
+        path = ai_project / "output" / folder
+        path.mkdir()
+        Image.new("RGBA", (40, 40), "green").save(path / "frame_000000.png")
+    trim = BatchTrimAPI(projects_root=tmp_path)
+    assert trim._get_source_dir(PROJECT_ID) == path
+    processing.save_step_params(PROJECT_ID, 2, {"model": "birefnet-comfy"})
+    projects = ProjectAPI(projects_root=tmp_path)
+    assert projects._get_step_status(ai_project)["2"]["result_model"] == "u2net"
+    first = _publish_one_frame(SeedreamAPI(client_factory=FakeClient), ai_project)
+    assert trim._get_source_dir(PROJECT_ID).name == first["result_id"]
+    processing.save_step_params(PROJECT_ID, 2, {"model": "birefnet-comfy"})
+    assert projects._get_step_status(ai_project)["2"]["result_model"] == "u2net"
+
+
+def test_selection_serializes_with_gui_and_preserves_failed_write(ai_project, processing, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    api = SeedreamAPI(client_factory=FakeClient)
+    first = _publish_one_frame(api, ai_project)
+    second = _publish_one_frame(api, ai_project)
+    request = {"project_path": str(ai_project), "result_id": first["result_id"]}
+    with ThreadPoolExecutor() as pool:
+        with processing.parameter_transaction(PROJECT_ID):
+            selection = pool.submit(api.select_layer_result, request)
+            assert processing.save_step_params(PROJECT_ID, 2, {"fps": 17})
+            assert not selection.done()
+        assert selection.result(timeout=5)["success"]
+    assert processing.get_step_params(PROJECT_ID, 2)["fps"] == 17
+    config = ai_project / "cache/steps_config.json"
+    before = config.read_bytes()
+
+    def fail(*args, **kwargs):
+        raise OSError("full")
+
+    monkeypatch.setattr("backend.core.step_sources.rename_path", fail)
+    assert not api.select_layer_result(dict(request, result_id=second["result_id"]))["success"]
+    assert config.read_bytes() == before
+
+
+def test_partial_ai_postprocessing_falls_back_to_original(ai_project, tmp_path, processing):
+    result = _publish_one_frame(SeedreamAPI(client_factory=FakeClient), ai_project)
+    _run_post(processing)
+    output = ai_project / "output/03_hole_punched"
+    (output / "frame_000000.png").rename(output / "frame_wrong.png")
+    assert not ProjectAPI(projects_root=tmp_path)._get_step_status(ai_project)["3"]["completed"]
+    assert BatchTrimAPI(projects_root=tmp_path)._get_source_dir(PROJECT_ID).name == result["result_id"]
+    preview = FrameAPI(projects_root=tmp_path).get_frames(PROJECT_ID, 3)
+    assert preview["frames"][0]["filename"] == "frame_000000.png"

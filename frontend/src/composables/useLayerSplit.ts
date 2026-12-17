@@ -2,7 +2,7 @@ import { reactive } from 'vue';
 import type { LayerSplitRequest, LayerSplitResult } from '@/types';
 
 /** 平台用户每帧预扣积分（1 输入 + 2 输出，≤261万像素档）。 */
-export const LAYER_SPLIT_PRECHARGE_CREDITS = 90;
+export const LAYER_SPLIT_PRECHARGE_CREDITS = 60;
 
 export interface LayerSplitFrameTarget {
   path: string;

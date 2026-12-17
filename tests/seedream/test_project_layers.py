@@ -90,7 +90,7 @@ def test_project_layer_batch_publishes_complete_result(config_path, tmp_path):
             {"project_path": str(project), "batch_id": batch_id, "image_path": str(frame), "box_only": True}
         )
         assert processed["success"] is True, processed
-        assert processed["data"]["billing"]["settled_credits"] == 90
+        assert processed["data"]["billing"]["settled_credits"] == 60
 
     published = api.publish_layer_batch({"project_path": str(project), "batch_id": batch_id})
 
@@ -196,3 +196,165 @@ def test_publish_rolls_back_result_manifest_and_selection_on_late_failure(config
     assert not list((project / "output" / "02_layers").glob("result-*"))
     assert api.list_layer_results({"project_path": str(project)})["data"]["results"] == []
     assert not (project / "cache" / "steps_config.json").exists()
+
+
+def _start_batch(api, project, frames):
+    request = {"project_path": str(project), "frame_paths": list(map(str, frames)), "prompt": "original"}
+    started = api.begin_layer_batch(request)
+    assert started["success"], started
+    return {"project_path": str(project), "batch_id": started["data"]["batch_id"], "box_only": True}
+
+
+def test_resume_rejected_frame_after_restart_without_resubmitting_completed(config_path, tmp_path):
+    from backend.seedream.client import ArkAPIError
+
+    calls = []
+
+    class RateLimited(FakeProjectSplitClient):
+        def generate_image(self, payload):
+            calls.append(base64.b64decode(payload["image"].split(",", 1)[1]))
+            if len(calls) == 2:
+                raise ArkAPIError(429, "RateLimit", "try later")
+            return super().generate_image(payload)
+
+    project = tmp_path / "project"
+    frames = _frames(project, 3)
+    api = SeedreamAPI(client_factory=RateLimited)
+    batch = _start_batch(api, project, frames)
+    assert api.process_layer_frame(dict(batch, image_path=str(frames[0])))["success"]
+    assert not api.process_layer_frame(dict(batch, image_path=str(frames[1])))["success"]
+    assert not api.publish_layer_batch(batch)["success"]
+    api = SeedreamAPI(client_factory=RateLimited)
+    (pending,) = api.list_layer_results(batch)["data"]["pending_batches"]
+    assert pending["remaining"] == [frame.name for frame in frames[1:]]
+    assert pending["prompt"] == "original"
+    assert pending["unknown_frame"] is None
+    assert not api.process_layer_frame(dict(batch, image_path=str(frames[0])))["success"]
+    for frame in frames[1:]:
+        assert api.process_layer_frame(dict(batch, image_path=str(frame)))["success"]
+    assert calls == [frames[i].read_bytes() for i in (0, 1, 1, 2)]
+    assert api.list_layer_results(batch)["data"]["pending_batches"][0]["remaining"] == []
+    assert api.publish_layer_batch(batch)["success"]
+    assert not api.list_layer_results(batch)["data"]["pending_batches"]
+
+
+def test_resume_after_restore_failure_is_local(config_path, tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    frames = _frames(project, 1)
+    api = SeedreamAPI(client_factory=FakeProjectSplitClient)
+    batch = _start_batch(api, project, frames)
+    request = dict(batch, image_path=str(frames[0]))
+
+    def fail(source, raw, out, **kwargs):
+        out.mkdir(parents=True)
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("backend.seedream.project_layers.restore_layers", fail)
+        assert not api.process_layer_frame(request)["success"]
+    (pending,) = api.list_layer_results(batch)["data"]["pending_batches"]
+    assert pending["local_frames"] == [frames[0].name]
+    raw = project / "output/02_layers/batches" / batch["batch_id"]
+    before = _raw_hashes(raw)
+    monkeypatch.setattr(api, "_require_api_key", lambda: pytest.fail("unexpected paid request"))
+    result = api.process_layer_frame(dict(request, local_only=True))
+    assert result["success"], result
+    assert result["data"]["billing"]["settled_credits"] == 0
+    assert _raw_hashes(raw) == before
+    assert api.publish_layer_batch(batch)["success"]
+
+
+def test_unknown_submission_never_retried(config_path, tmp_path):
+    from backend.seedream.client import SubmissionUnknownError
+
+    calls = []
+
+    class Unknown(FakeProjectSplitClient):
+        def generate_image(self, payload):
+            calls.append(payload)
+            raise SubmissionUnknownError("timeout")
+
+    project = tmp_path / "project"
+    frames = _frames(project)
+    api = SeedreamAPI(client_factory=Unknown)
+    batch = _start_batch(api, project, frames)
+    request = dict(batch, image_path=str(frames[0]))
+    assert not api.process_layer_frame(request)["success"]
+    api = SeedreamAPI(client_factory=Unknown)
+    assert api.list_layer_results(batch)["data"]["pending_batches"][0]["unknown_frame"] == frames[0].name
+    assert not api.process_layer_frame(request)["success"]
+    assert len(calls) == 1
+
+
+def test_incomplete_or_changed_sources_cannot_publish(config_path, tmp_path):
+    project = tmp_path / "project"
+    frames = _frames(project)
+    api = SeedreamAPI(client_factory=FakeProjectSplitClient)
+    assert not api.begin_layer_batch(
+        {"project_path": str(project), "frame_paths": [str(frames[0])], "prompt": "split"}
+    )["success"]
+    batch = _start_batch(api, project, frames)
+    for frame in frames:
+        assert api.process_layer_frame(dict(batch, image_path=str(frame)))["success"]
+    Image.new("RGB", (40, 40), "white").save(frames[0])
+    assert not api.list_layer_results(batch)["data"]["pending_batches"]
+    assert not api.publish_layer_batch(batch)["success"]
+
+
+def test_resume_checks_already_processed_inputs_before_spending(config_path, tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    frames = _frames(project)
+    api = SeedreamAPI(client_factory=FakeProjectSplitClient)
+    batch = _start_batch(api, project, frames)
+    assert api.process_layer_frame(dict(batch, image_path=str(frames[0])))["success"]
+    Image.new("RGB", (40, 40), "white").save(frames[0])
+    monkeypatch.setattr(api, "_require_api_key", lambda: pytest.fail("unexpected paid request"))
+    assert not api.process_layer_frame(dict(batch, image_path=str(frames[1]), resume=True))["success"]
+
+
+def test_order_case_and_unicode_paths(config_path, tmp_path):
+    project = tmp_path / "角色 A" / "受伤 1"
+    frames = _frames(project)
+    api = SeedreamAPI(client_factory=FakeProjectSplitClient)
+    batch = _start_batch(api, project, reversed(frames))
+    for frame in frames:
+        assert api.process_layer_frame(dict(batch, image_path=str(frame)))["success"]
+    assert api.publish_layer_batch(batch)["data"]["source_matches"]
+    upper = frames[0].with_name("frame_A.png")
+    lower = frames[0].with_name("frame_a.png")
+    upper.write_bytes(frames[0].read_bytes())
+    lower.write_bytes(frames[0].read_bytes())
+    assert not api.begin_layer_batch(
+        {"project_path": str(project), "prompt": "test", "frame_paths": list(map(str, [*frames, upper, lower]))}
+    )["success"]
+
+
+def test_layer_names_calibration_and_missing_reports(config_path, tmp_path):
+    project = tmp_path / "project"
+    api = SeedreamAPI(client_factory=FakeProjectSplitClient)
+    frames = _frames(project, 4)
+    batch = _start_batch(api, project, frames)
+    for frame in frames:
+        assert api.process_layer_frame(dict(batch, image_path=str(frame)))["success"]
+    result = api.publish_layer_batch(batch)["data"]
+    request = dict(batch, result_id=result["result_id"])
+    directory = Path(result["path"])
+    config = project / "cache/steps_config.json"
+    before = config.read_bytes(), _raw_hashes(directory)
+    assert api.rename_layer_result(dict(request, name="  版本 一  "))["success"]
+    reopened = SeedreamAPI(client_factory=FakeProjectSplitClient)
+    assert reopened.list_layer_results(batch)["data"]["results"][0]["name"] == "版本 一"
+    assert not reopened.rename_layer_result(dict(request, name="x" * 61))["success"]
+    assert (config.read_bytes(), _raw_hashes(directory)) == before
+    reports = [directory / "layers" / frame.stem / "report.json" for frame in frames]
+    reports[1].write_text('{"layers":[{"status":"unsafe_shift"}]}')
+    reports[2].write_text('{"layers":[{}]}')
+    reports[3].unlink()
+    assert list(reopened.layer_calibration(request)["data"].values()) == [
+        "box_only",
+        "unsafe_shift",
+        "unknown",
+        "unknown",
+    ]
+    assert reopened.rename_layer_result(dict(request, name=""))["success"]
+    assert reopened.list_layer_results(batch)["data"]["results"][0]["name"] == ""

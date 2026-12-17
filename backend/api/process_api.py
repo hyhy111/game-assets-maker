@@ -17,7 +17,6 @@ from typing import Any
 
 import cv2
 import numpy as np
-from filelock import FileLock
 
 from backend.api.project_paths import project_video_path, resolve_project_path
 from backend.api.project_preview_cache import ensure_preview_frames, preview_directory, visible_preview_frames
@@ -41,9 +40,11 @@ from backend.core.smart_remove_background import batch_remove_background
 from backend.core.step_sources import (
     AI_LAYER_MODEL,
     current_frame_fingerprint,
+    parameter_lock,
     source_identity,
     step2_source,
     step3_source_matches,
+    write_config,
 )
 
 # Import core processing modules from backend
@@ -104,8 +105,6 @@ class ProcessAPI:
     def __init__(self, window=None, *, model_loader: ModelLoader | None = None, projects_root: Path | None = None):
         self.tasks: dict[str, Task] = {}
         self._control_lock = threading.RLock()
-        self._parameter_locks: dict[str, FileLock] = {}
-        self._parameter_lock_guard = threading.Lock()
         self.executor = ThreadPoolExecutor(max_workers=2)
         self._projects_root = projects_root if projects_root is not None else default_projects_root()
         self._window = window  # PyWebView window instance
@@ -461,7 +460,9 @@ class ProcessAPI:
                     )
                     rename_path(aligned, path, replace=True)
 
-            self._publish_processed_frames(task, output, result_aligned=previously_aligned or bool(align))
+            self._publish_processed_frames(
+                task, output, result_aligned=previously_aligned or bool(align), input_source=source_identity(source)
+            )
 
     def _publish_processed_frames(
         self,
@@ -470,6 +471,7 @@ class ProcessAPI:
         background_color=None,
         *,
         result_aligned: bool = False,
+        input_source: dict | None = None,
     ) -> None:
         """Replace the active result, restoring the old files if publishing fails."""
         project = self._get_project_path(task.project_id)
@@ -488,12 +490,17 @@ class ProcessAPI:
                 config["step2"].update(task.params, processed=True)
                 config["step2"]["result_model"] = task.params.get("model", "u2net")
                 config["step2"]["source_fingerprint"] = current_frame_fingerprint(project)
-                config["step2"].pop("active_layer_result", None)
+                for key in ("active_layer_result", "local_result_model", "local_fingerprint"):
+                    config["step2"].pop(key, None)
+                config.setdefault("step3", {}).pop("source", None)
                 config.setdefault("step3", {}).update(processed=False, result_aligned=False)
                 config.pop("step3_undo", None)
                 if background_color:
                     config["background_color"] = self._background_color_entry(background_color)
             else:
+                current = step2_source(project, config)
+                if not current["source_matches"] or source_identity(current) != input_source:
+                    raise ValueError("Step 2 source changed during processing")
                 frame_count = sum(frame.is_file() and not frame.is_symlink() for frame in output.glob("*.png"))
                 previous = config["step3"]
                 if frame_count:
@@ -501,6 +508,7 @@ class ProcessAPI:
                     previous_output = processing_backup(project, backup_id)
                     previous_output.parent.mkdir(parents=True, exist_ok=True)
                 config["step3_undo"] = {
+                    "source": previous.get("source"),
                     "backup": backup_id,
                     "frame_count": frame_count,
                     "generation": current_frame_edit_generation(project, 3) if frame_count else None,
@@ -512,7 +520,7 @@ class ProcessAPI:
                     task.params,
                     processed=True,
                     result_aligned=result_aligned,
-                    source=source_identity(step2_source(project)),
+                    source=input_source,
                 )
             if "fps" in task.params:
                 config["step2"]["fps"] = config["step3"]["fps"] = task.params["fps"]
@@ -581,8 +589,16 @@ class ProcessAPI:
                 if not frame_count or frame_count != undo["frame_count"]:
                     raise ValueError("Incomplete Step 3 backup")
             config.pop("step3_history", None)
+            if backup and undo.get("source"):
+                config["step3"]["source"] = undo["source"]
+            else:
+                config["step3"].pop("source", None)
+            restored = step2_source(project, config)
+            matches = (
+                undo.get("source") == source_identity(restored) if undo.get("source") else restored["kind"] == "local"
+            )
             config["step3"].update(
-                processed=backup is not None, processing_time=0, result_aligned=undo["result_aligned"]
+                processed=backup is not None and matches, processing_time=0, result_aligned=undo["result_aligned"]
             )
             self._publish_replacement(project_id, 3, [output], backup, config, undo=undo)
             clean_processing_backups(project)
@@ -595,6 +611,7 @@ class ProcessAPI:
             config = self._load_processing_config(project_id)
             config.pop("step3_undo", None)
             config.pop("step3_history", None)
+            config["step3"].pop("source", None)
             config["step3"].update(processed=False, processing_time=0, result_aligned=False)
             self._publish_replacement(project_id, 3, [output], None, config)
             clean_processing_backups(project)
@@ -607,7 +624,13 @@ class ProcessAPI:
         output = project / "output" / "03_hole_punched"
         if output.resolve() != output or (output.exists() and not output.is_dir()):
             raise ValueError("Invalid Step 3 output path")
-        if not any(output.with_name("02_no_bg").glob("*.png")):
+        source = step2_source(project)
+        directory = source["path"]
+        if (
+            not source["source_matches"]
+            or directory.resolve() != directory
+            or not any(frame.is_file() and not frame.is_symlink() for frame in directory.glob("*.png"))
+        ):
             raise ValueError("Step 2 output not found. Please run Step 2 first.")
         return project, output
 
@@ -807,9 +830,7 @@ class ProcessAPI:
         config_path = self._get_steps_config_path(project_id)
         if not config_path.parent.is_dir():
             raise FileNotFoundError("Project cache not found")
-        with self._parameter_lock_guard:
-            lock = self._parameter_locks.setdefault(str(config_path), FileLock(str(config_path) + ".lock", timeout=10))
-        with self._control_lock, lock:
+        with self._control_lock, parameter_lock(config_path):
             yield
 
     def record_step3_source(self, project_id: str) -> None:
@@ -939,21 +960,12 @@ class ProcessAPI:
         """Save the entire steps config"""
         config_path = self._get_steps_config_path(project_id)
 
-        temporary = None
         try:
-            with tempfile.NamedTemporaryFile(
-                dir=config_path.parent, prefix=".steps-", mode="w", encoding="utf-8", delete=False
-            ) as stream:
-                temporary = Path(stream.name)
-                json.dump(config, stream, ensure_ascii=False, indent=2)
-            rename_path(temporary, config_path, replace=True)
+            write_config(config_path, config)
             return True
         except Exception as e:
             print(f"Error saving steps config: {e}")
             return False
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
 
     def get_all_steps_params(self, project_id: str) -> dict[str, Any]:
         """Get all steps parameters from unified config"""

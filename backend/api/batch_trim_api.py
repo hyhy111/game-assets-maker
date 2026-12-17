@@ -77,9 +77,12 @@ class BatchTrimAPI:
         """Return project output directories as (hole_punched_dir, no_bg_dir)."""
         _, _, project_dir = self._get_project_info(project_id)
         hole_punched = project_dir / "output" / "03_hole_punched"
-        no_bg = step2_source(project_dir)["path"]
+        source = step2_source(project_dir)
+        if not source["source_matches"]:
+            return None, None
+        no_bg = source["path"]
         return (
-            hole_punched if hole_punched.exists() and step3_source_matches(project_dir) else None,
+            hole_punched if hole_punched.exists() and step3_source_matches(project_dir, source) else None,
             no_bg if no_bg.exists() else None,
         )
 

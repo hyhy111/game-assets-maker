@@ -346,11 +346,21 @@
             :key="result.result_id"
             :value="result.result_id"
           >
-            {{ result.result_id }} · {{ formatAiResultTime(result.created_at) }} · {{ result.frame_count }} {{ t('step2.aiSplit.frames') }}<template v-if="!result.source_matches">
+            {{ result.name ? result.name + ' · ' : '' }}{{ result.result_id }} · {{ formatAiResultTime(result.created_at) }} · {{ result.frame_count }} {{ t('step2.aiSplit.frames') }}<template v-if="!result.source_matches">
               · {{ t('step2.aiSplit.previousResult') }}
             </template>
           </option>
         </select>
+        <LayerResultTools
+          v-if="selectedAiResultRecord && projectStore.currentProject"
+          :key="selectedAiResultRecord.path"
+          :project-path="projectStore.currentProject.path"
+          :current="selectedAiResultRecord"
+          :results="aiResults"
+          :frame="aiPreviewFrame"
+          @rename="selectedAiResultRecord.name = $event"
+          @preview="previewCalibrationFrame"
+        />
         <Button
           variant="secondary"
           :disabled="!selectedAiResult || aiSplitState.running"
@@ -401,6 +411,46 @@
         </div>
       </div>
 
+      <template v-if="!batchBusy">
+        <div
+          v-for="batch in pendingBatches"
+          :key="batch.batch_id"
+          class="space-y-2 rounded-lg border border-dark-border bg-dark-bg p-3 text-xs text-gray-300"
+          data-test="ai-pending-batch"
+        >
+          <p class="font-medium text-gray-100">
+            {{ t('step2.aiSplit.unfinished', { id: batch.batch_id, done: batch.completed_count, total: batch.completed_count + batch.remaining.length }) }}
+          </p>
+          <p
+            class="line-clamp-2 break-words text-gray-400"
+            :title="batch.prompt"
+          >
+            {{ batch.prompt }}
+          </p>
+          <p
+            v-if="batch.unknown_frame"
+            class="break-all text-warning-400"
+          >
+            {{ t('step2.aiSplit.unknown', { frame: batch.unknown_frame }) }}
+          </p>
+          <template v-else>
+            <p>{{ t('step2.aiSplit.remaining', { count: paidFrames(batch), credits: paidFrames(batch) * prechargeCredits }) }}</p>
+            <Button
+              :disabled="(paidFrames(batch) > 0 && aiSplitDisabled) || !aiSplitFrames.length"
+              data-test="ai-resume"
+              @click="resumeBatch(batch)"
+            >
+              {{ t(batch.remaining.length ? 'step2.aiSplit.resume' : 'step2.aiSplit.publishOnly') }}
+            </Button>
+          </template>
+        </div>
+        <p
+          v-if="pendingBatches.length"
+          class="text-xs text-gray-400"
+        >
+          {{ t('step2.aiSplit.fresh') }}
+        </p>
+      </template>
       <p
         class="text-sm text-gray-300"
         data-test="ai-split-estimate"
@@ -454,10 +504,10 @@
       </div>
       <div class="flex gap-2">
         <Button
-          :loading="aiSplitState.running"
-          :disabled="aiSplitDisabled || !aiSplitPrompt.trim() || aiSplitFrames.length === 0"
+          :loading="batchBusy"
+          :disabled="batchBusy || aiSplitDisabled || !aiSplitPrompt.trim() || aiSplitFrames.length === 0"
           data-test="ai-split-confirm"
-          @click="startAiSplit"
+          @click="startAiSplit()"
         >
           {{ t('step2.aiSplit.confirm') }}
         </Button>
@@ -479,6 +529,7 @@ import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { Wand2, CheckCircle, X, RotateCcw, Square } from 'lucide-vue-next';
 import { api } from '@/api';
+import LayerResultTools from './LayerResultTools.vue';
 import { useProjectStore } from '@/stores/project';
 import { useProcessStore, step2Defaults } from '@/stores/process';
 import { usePlayerStore } from '@/stores/player';
@@ -490,7 +541,7 @@ import GpuRuntimeCard from '@/components/editor/GpuRuntimeCard.vue';
 import { useConfigStore } from '@/stores/config';
 import { useAICreationStore } from '@/stores/aiCreation';
 import { LAYER_SPLIT_PRECHARGE_CREDITS, useLayerSplit } from '@/composables/useLayerSplit';
-import type { Frame, LayerResultRecord } from '@/types';
+import type { Frame, LayerResultRecord, PendingLayerBatch } from '@/types';
 import { backgroundModelName, canStartStep2, isBiRefNet } from '@/model-status';
 
 const projectStore = useProjectStore();
@@ -617,14 +668,25 @@ function resetAlphaMattingParams() {
 // AI layer split (Seedream 5.5): per-frame base + foreground layers.
 const aiCreation = useAICreationStore();
 const activeBatchId = ref('');
+const pendingBatches = ref<PendingLayerBatch[]>([]);
+const batchBusy = ref(false);
+let batchProjectPath = '';
+let firstResumePath: string | undefined;
+let localFrames = new Set<string>();
+
+function paidFrames(batch: PendingLayerBatch) {
+  return batch.remaining.length - batch.local_frames.length;
+}
 const { state: aiSplitState, run: runAiSplit, cancel: cancelAiSplit } = useLayerSplit({
   splitFrame: (request) => {
     const project = projectStore.currentProject;
-    if (!project) throw new Error('Project is not selected');
+    if (!project || project.path !== batchProjectPath) throw new Error('Project changed');
     return api.seedream.processLayerFrame({
       project_path: project.path,
       batch_id: activeBatchId.value,
       image_path: request.image_path,
+      resume: firstResumePath === request.image_path,
+      local_only: localFrames.has(request.image_path),
     });
   },
 });
@@ -660,7 +722,19 @@ function onAiHistoryChange(event: Event) {
   void selectAiResult((event.target as HTMLSelectElement).value);
 }
 
+function previewCalibrationFrame(name: string) {
+  aiLayerKind.value = 'foreground';
+  aiPreviewFrame.value = name;
+  const index = playerStore.frames.findIndex(frame => frame.filename === name);
+  if (index >= 0) {
+    playerStore.pause();
+    void playerStore.goToFrame(index);
+  }
+}
+
+let previewRequest = 0;
 async function updateAiLayerPreview() {
+  const request = ++previewRequest;
   const result = selectedAiResultRecord.value;
   const project = projectStore.currentProject;
   const filename = aiPreviewFrame.value;
@@ -674,7 +748,8 @@ async function updateAiLayerPreview() {
     : aiLayerKind.value === 'layer'
       ? `${result.path}/layers/${stem}/layer-01.png`
       : `${result.path}/${filename}`;
-  aiLayerUrl.value = await api.frame.getFrameUrl(path);
+  const url = await api.frame.getFrameUrl(path);
+  if (request === previewRequest) aiLayerUrl.value = url;
 }
 
 async function loadAiResults(selectLatest = false) {
@@ -685,6 +760,8 @@ async function loadAiResults(selectLatest = false) {
     aiSplitState.error = response.error.message;
     return;
   }
+  if (projectStore.currentProject?.path !== project.path) return;
+  pendingBatches.value = response.data.pending_batches ?? [];
   aiResults.value = response.data.results;
   const active = s2Params.value.active_layer_result;
   const latest = aiResults.value[aiResults.value.length - 1]?.result_id;
@@ -727,13 +804,17 @@ async function openAiSplit() {
   aiSplitOpen.value = true;
   const project = projectStore.currentProject;
   if (!project) return;
+  aiSplitFrames.value = [];
   const frames: Frame[] = [];
   let page = 1;
   let totalPages = 1;
   while (page <= totalPages) {
     // Split must read the real step-1 output, not the possibly stale preview cache.
     const result = await api.frame.getFrames(project.id, 1, page, 200, false);
-    if (!result.success) break;
+    if (!result.success) {
+      aiSplitState.error = t('step2.aiSplit.incomplete');
+      return;
+    }
     frames.push(...result.frames);
     totalPages = result.total_pages;
     page += 1;
@@ -751,40 +832,81 @@ async function openAiSplit() {
   await loadAiResults();
 }
 
-async function startAiSplit() {
+async function resumeBatch(batch: PendingLayerBatch) {
+  if (batch.unknown_frame || (paidFrames(batch) && aiSplitDisabled.value)) return;
+  await startAiSplit(batch);
+}
+
+async function startAiSplit(batch?: PendingLayerBatch) {
   const project = projectStore.currentProject;
-  if (!project || aiSplitFrames.value.length === 0 || aiSplitState.running) return;
+  if (!project || !aiSplitFrames.value.length || batchBusy.value) return;
+  const remaining = new Set(batch?.remaining);
+  const frames = batch
+    ? aiSplitFrames.value.filter(frame => remaining.has(frame.filename))
+    : aiSplitFrames.value;
+  if (batch && (frames.length !== batch.remaining.length || frames.length + batch.completed_count !== aiSplitFrames.value.length)) {
+    aiSplitState.error = t('step2.aiSplit.incomplete');
+    return;
+  }
   playerStore.pause();
-  const prompt = aiSplitPrompt.value.trim();
-  const started = await api.seedream.beginLayerBatch({
-    project_path: project.path,
-    frame_paths: aiSplitFrames.value.map(frame => frame.path),
-    prompt,
-  });
-  if (!started.success) {
-    aiSplitState.error = started.error.message;
-    return;
+  batchBusy.value = true;
+  batchProjectPath = project.path;
+  firstResumePath = batch ? frames[0]?.path : undefined;
+  localFrames = new Set(frames.filter(frame => batch?.local_frames.includes(frame.filename)).map(frame => frame.path));
+  Object.assign(aiSplitState, { completed: false, cancelled: false, error: null });
+  const prompt = batch?.prompt ?? aiSplitPrompt.value.trim();
+  try {
+    if (batch) {
+      activeBatchId.value = batch.batch_id;
+    } else {
+      const started = await api.seedream.beginLayerBatch({
+        project_path: project.path,
+        frame_paths: frames.map(frame => frame.path),
+        prompt,
+      });
+      if (!started.success) {
+        aiSplitState.error = started.error.message;
+        return;
+      }
+      activeBatchId.value = started.data.batch_id;
+    }
+    if (frames.length) {
+      await runAiSplit(frames, () => '', prompt);
+      if (!aiSplitState.completed) return;
+      aiSplitState.completed = false;
+    }
+    const published = await api.seedream.publishLayerBatch({
+      project_path: project.path,
+      batch_id: activeBatchId.value,
+    });
+    if (!published.success) {
+      aiSplitState.error = published.error.message;
+      return;
+    }
+    if (projectStore.currentProject?.path !== project.path) return;
+    aiSplitState.completed = true;
+    s2Params.value.active_layer_result = published.data.result_id;
+    s2Params.value.processed = true;
+    await loadAiResults(true);
+    await projectStore.loadProject(project.id);
+  } catch (error) {
+    aiSplitState.error = String(error);
+  } finally {
+    try {
+      if (!aiSplitState.completed && projectStore.currentProject?.path === project.path) {
+        const response = await api.seedream.listLayerResults(project.path);
+        pendingBatches.value = response.success ? response.data.pending_batches ?? [] : [];
+      }
+    } catch {
+      pendingBatches.value = [];
+    } finally {
+      batchBusy.value = false;
+    }
   }
-  activeBatchId.value = started.data.batch_id;
-  await runAiSplit(aiSplitFrames.value, () => '', prompt);
-  if (!aiSplitState.completed) return;
-  const published = await api.seedream.publishLayerBatch({
-    project_path: project.path,
-    batch_id: activeBatchId.value,
-  });
-  if (!published.success) {
-    aiSplitState.completed = false;
-    aiSplitState.error = published.error.message;
-    return;
-  }
-  s2Params.value.active_layer_result = published.data.result_id;
-  s2Params.value.processed = true;
-  await loadAiResults(true);
-  await projectStore.loadProject(project.id);
 }
 
 watch(selectedAiResultRecord, (result) => {
-  aiPreviewFrame.value = result?.frames[0] ?? '';
+  aiPreviewFrame.value = result?.available_frames?.[0] ?? result?.frames[0] ?? '';
   void updateAiLayerPreview();
 }, { immediate: true });
 watch([aiPreviewFrame, aiLayerKind], () => void updateAiLayerPreview());

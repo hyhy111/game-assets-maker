@@ -66,7 +66,7 @@ def test_split_layers_custom_key_success(config_path, tmp_path):
     ]
     assert (out_dir / "layer-00.png").read_bytes() == b"base-png"
     assert (out_dir / "layer-01.png").read_bytes() == b"fg-png"
-    assert result["billing"] == {"source": "api-key", "settled_credits": 90, "charged_credits": 0}
+    assert result["billing"] == {"source": "api-key", "settled_credits": 60, "charged_credits": 0}
 
     payload = _FakeSplitClient.instances[0].payloads[0]
     assert payload["layer_decomposition"] is True
