@@ -436,7 +436,7 @@
           <template v-else>
             <p>{{ t('step2.aiSplit.remaining', { count: paidFrames(batch), credits: paidFrames(batch) * (isPlatformSource ? (platformSplit.quote ?? prechargeCredits) : prechargeCredits) }) }}</p>
             <Button
-              :disabled="(paidFrames(batch) > 0 && aiSplitDisabled) || !aiSplitFrames.length"
+              :disabled="resumeBatchDisabled(batch)"
               data-test="ai-resume"
               @click="resumeBatch(batch)"
             >
@@ -451,14 +451,67 @@
           {{ t('step2.aiSplit.fresh') }}
         </p>
       </template>
-      <p
-        v-if="!isPlatformSource"
-        class="text-sm text-gray-300"
-        data-test="ai-split-estimate"
-      >
-        {{ t('step2.aiSplit.estimate', { count: aiSplitFrames.length, credits: aiSplitFrames.length * prechargeCredits }) }}
-      </p>
+      <div class="space-y-2" data-test="ai-split-source-group">
+        <span class="block text-xs font-medium text-gray-300">{{ t('aiCreation.generationSource') }}</span>
+        <div
+          class="grid grid-cols-2 gap-1 rounded-xl bg-black/15 p-1"
+          role="group"
+          :aria-label="t('aiCreation.generationSource')"
+        >
+          <button
+            v-for="option in aiSplitSourceOptions"
+            :key="option.value"
+            type="button"
+            class="rounded-lg px-2 py-2 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+            :class="aiSplitSource === option.value
+              ? 'bg-primary/20 text-primary-200 shadow-sm'
+              : 'text-gray-400 hover:bg-white/[0.05] hover:text-gray-200'"
+            :disabled="aiSplitState.running || batchBusy"
+            :aria-pressed="aiSplitSource === option.value"
+            :data-test="`ai-split-source-${option.value}`"
+            @click="selectAiSplitSource(option.value)"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+      </div>
+      <template v-if="!isPlatformSource">
+        <p
+          class="text-sm text-gray-300"
+          data-test="ai-split-estimate"
+        >
+          {{ t('step2.aiSplit.estimate', { count: aiSplitFrames.length, credits: aiSplitFrames.length * prechargeCredits }) }}
+        </p>
+        <p class="text-xs text-gray-500" data-test="ai-split-custom-key-note">
+          {{ t('step2.aiSplit.customKeyNote') }}
+        </p>
+        <div
+          v-if="showCustomKeyRequired"
+          class="space-y-2 rounded-lg border border-warning-400/30 bg-warning-400/5 p-2.5"
+          data-test="ai-split-key-required-box"
+        >
+          <p class="text-xs text-warning-400" data-test="ai-split-key-required-hint">
+            {{ t('step2.aiSplit.keyRequired') }}
+          </p>
+          <Button size="sm" variant="secondary" data-test="ai-split-go-settings" @click="goToApiKeySettings">
+            {{ t('step2.aiSplit.goSettingsKey') }}
+          </Button>
+        </div>
+      </template>
       <template v-else>
+        <div
+          v-if="platformLoginRequired"
+          class="space-y-2 rounded-lg border border-warning-400/30 bg-warning-400/5 p-2.5"
+          data-test="ai-split-platform-login-box"
+        >
+          <p class="text-xs text-warning-400" data-test="ai-split-platform-login-hint">
+            {{ t('step2.aiSplit.platformLoginHint') }}
+          </p>
+          <Button size="sm" variant="secondary" data-test="ai-split-go-login" @click="goToPlatformLogin">
+            {{ t('step2.aiSplit.goLogin') }}
+          </Button>
+        </div>
+        <template v-else>
         <div class="grid grid-cols-2 gap-2">
           <div class="space-y-1">
             <label class="block text-xs text-gray-400">{{ t('step2.model') }}</label>
@@ -509,10 +562,12 @@
         >
           {{ platformSplit.billingNotice }}
         </p>
+        </template>
       </template>
       <p
         v-if="aiSplitDisabledHint"
         class="text-xs text-warning-400"
+        data-test="ai-split-disabled-hint"
       >
         {{ aiSplitDisabledHint }}
       </p>
@@ -592,7 +647,8 @@ import Input from '@/components/common/Input.vue';
 import ModelStatusCard from '@/components/editor/ModelStatusCard.vue';
 import GpuRuntimeCard from '@/components/editor/GpuRuntimeCard.vue';
 import { useConfigStore } from '@/stores/config';
-import { useAICreationStore } from '@/stores/aiCreation';
+import { useAuthStore } from '@/stores/auth';
+import { useRoute, useRouter } from 'vue-router';
 import { LAYER_SPLIT_PRECHARGE_CREDITS, useLayerSplit } from '@/composables/useLayerSplit';
 import {
   buildLayerSplitFramePayload,
@@ -724,7 +780,14 @@ function resetAlphaMattingParams() {
 }
 
 // AI layer split (Seedream 5.5): per-frame base + foreground layers.
-const aiCreation = useAICreationStore();
+type AiSplitSource = 'api-key' | 'forfuner-ai';
+const router = useRouter();
+const route = useRoute();
+const authStore = useAuthStore();
+// 拆层来源独立于创作页草稿：Step 2 默认自定义 API Key，绝不通过 aiCreation.setGenerationSource 改创作页模型。
+const aiSplitSource = ref<AiSplitSource>('api-key');
+const customKeyRejected = ref(false);
+const platformNeedsLogin = ref(false);
 const activeBatchId = ref('');
 const pendingBatches = ref<PendingLayerBatch[]>([]);
 const batchBusy = ref(false);
@@ -735,22 +798,81 @@ let localFrames = new Set<string>();
 function paidFrames(batch: PendingLayerBatch) {
   return batch.remaining.length - batch.local_frames.length;
 }
-const isPlatformSource = computed(() => aiCreation.generationSource === 'forfuner-ai');
+const isPlatformSource = computed(() => aiSplitSource.value === 'forfuner-ai');
+const aiSplitSourceOptions = computed(() => [
+  { value: 'api-key' as AiSplitSource, label: t('aiCreation.customApiKey') },
+  { value: 'forfuner-ai' as AiSplitSource, label: t('aiCreation.forfunerAI') },
+]);
 const platformSplit = usePlatformLayerSplit({
   fetchCapabilities: () => api.seedream.layerSplitCapabilities(),
   quoteSplit: (body) => api.seedream.quoteLayerSplit(body),
 });
+const platformLoginRequired = computed(
+  () => !authStore.isLoggedIn || platformSplit.unauthorized || platformNeedsLogin.value,
+);
+const platformUsableCredits = computed(() => {
+  const general = platformSplit.state.generalAvailable;
+  const bonus = platformSplit.state.bonusAvailable;
+  return typeof general === 'number' && typeof bonus === 'number' ? general + bonus : null;
+});
+
+/**
+ * 校验平台拆层积分是否够支付 payCount 个付费帧（0 表示只复用本地图层/纯发布，无需扣费）。
+ * 同时检查服务端单帧 canSubmit 与整批总额 <= 拆层可用余额（quotePreview 返回的 generalAvailable+bonusAvailable）。
+ */
+function platformCreditBlockMessage(payCount: number): string {
+  if (payCount <= 0) return '';
+  const quote = platformSplit.quote;
+  if (quote === null || quote <= 0) return '';
+  if (!platformSplit.canSubmit) {
+    return platformSplit.state.message || t('step2.aiSplit.platformInsufficientGeneric');
+  }
+  const usable = platformUsableCredits.value;
+  if (usable !== null && usable < quote * payCount) {
+    return t('step2.aiSplit.platformInsufficientBatch', {
+      count: payCount,
+      need: quote * payCount,
+      available: usable,
+      shortfall: quote * payCount - usable,
+    });
+  }
+  return '';
+}
+
 const { state: aiSplitState, run: runAiSplit, cancel: cancelAiSplit } = useLayerSplit({
-  splitFrame: (request) => {
+  splitFrame: async (request) => {
     const project = projectStore.currentProject;
     if (!project || project.path !== batchProjectPath) throw new Error('Project changed');
-    return api.seedream.processLayerFrame(buildLayerSplitFramePayload({
+    const base = {
       project_path: project.path,
       batch_id: activeBatchId.value,
       image_path: request.image_path,
       resume: firstResumePath === request.image_path,
       local_only: localFrames.has(request.image_path),
-    }, isPlatformSource.value ? platformSplit.frameRequestExtra() : null));
+    };
+    let payload: Parameters<typeof api.seedream.processLayerFrame>[0];
+    if (isPlatformSource.value) {
+      // 平台源绝不静默回退自定义 Key：来源参数缺失或登录态无效时直接中止，不发请求。
+      if (platformLoginRequired.value) throw new Error(t('step2.aiSplit.platformLoginHint'));
+      const extra = platformSplit.frameRequestExtra();
+      if (!extra || extra.source !== 'forfuner-ai') throw new Error(platformSplit.unavailableText);
+      payload = buildLayerSplitFramePayload(base, extra);
+    } else {
+      payload = buildLayerSplitFramePayload(base, null);
+    }
+    const result = await api.seedream.processLayerFrame(payload);
+    if (!result.success) {
+      const code = result.error?.code;
+      if (!isPlatformSource.value && code === 'API_KEY_NOT_CONFIGURED') {
+        customKeyRejected.value = true;
+        return { ...result, error: { ...result.error, message: t('step2.aiSplit.keyRequired') } };
+      }
+      if (isPlatformSource.value && (code === 'UNAUTHORIZED' || code === 'PLATFORM_NOT_CONFIGURED')) {
+        platformNeedsLogin.value = true;
+        return { ...result, error: { ...result.error, message: t('step2.aiSplit.platformLoginHint') } };
+      }
+    }
+    return result;
   },
 });
 const aiSplitOpen = ref(false);
@@ -773,18 +895,43 @@ function formatAiResultTime(value: string) {
 }
 
 const customKeyConfigured = computed(() => configStore.config?.seedance?.api_key_configured === true);
-const aiSplitDisabled = computed(() => (isPlatformSource.value ? !platformSplit.canStart : !customKeyConfigured.value));
+const showCustomKeyRequired = computed(() => !customKeyConfigured.value || customKeyRejected.value);
+const aiSplitDisabled = computed(() => (isPlatformSource.value
+  ? platformLoginRequired.value || !platformSplit.canStart || !!platformCreditBlockMessage(aiSplitFrames.value.length)
+  : showCustomKeyRequired.value));
 const aiSplitDisabledHint = computed(() => {
   if (isPlatformSource.value) {
-    if (platformSplit.state.loading) return '';
+    if (platformSplit.state.loading || platformLoginRequired.value) return '';
     if (platformSplit.unavailable) return platformSplit.unavailableText;
     if (platformSplit.state.error) return platformSplit.state.error;
-    if (!platformSplit.canSubmit && platformSplit.state.message) return platformSplit.state.message;
+    const creditHint = platformCreditBlockMessage(aiSplitFrames.value.length);
+    if (creditHint) return creditHint;
+    if (!platformSplit.canStart) return platformSplit.state.message || '';
     return '';
   }
-  if (!customKeyConfigured.value) return t('step2.aiSplit.keyRequired');
+  if (showCustomKeyRequired.value) return t('step2.aiSplit.keyRequired');
   return '';
 });
+
+function selectAiSplitSource(source: AiSplitSource) {
+  if (aiSplitState.running || batchBusy.value) return;
+  aiSplitSource.value = source;
+  customKeyRejected.value = false;
+  platformNeedsLogin.value = false;
+  if (source === 'forfuner-ai') {
+    if (authStore.isLoggedIn) void platformSplit.refreshCapabilities();
+  } else {
+    platformSplit.reset();
+  }
+}
+
+async function goToApiKeySettings() {
+  await router.push('/ai-creation/settings');
+}
+
+async function goToPlatformLogin() {
+  await router.push({ path: '/login', query: { redirect: route.fullPath || '/editor' } });
+}
 
 function onAiHistoryChange(event: Event) {
   void selectAiResult((event.target as HTMLSelectElement).value);
@@ -870,6 +1017,13 @@ async function restoreSelectedAiResult() {
 
 async function openAiSplit() {
   aiSplitOpen.value = true;
+  customKeyRejected.value = false;
+  try {
+    const fresh = await api.config.getConfig();
+    if (fresh && fresh.seedance) configStore.config = fresh;
+  } catch {
+    // 桥未就绪或测试桩未提供 get_config 时沿用当前 store 配置
+  }
   const project = projectStore.currentProject;
   if (!project) return;
   aiSplitFrames.value = [];
@@ -900,8 +1054,15 @@ async function openAiSplit() {
   await loadAiResults();
 }
 
+function resumeBatchDisabled(batch: PendingLayerBatch): boolean {
+  if (!aiSplitFrames.value.length) return true;
+  if (paidFrames(batch) <= 0) return false;
+  if (!isPlatformSource.value) return showCustomKeyRequired.value;
+  return platformLoginRequired.value || !platformSplit.canStart || !!platformCreditBlockMessage(paidFrames(batch));
+}
+
 async function resumeBatch(batch: PendingLayerBatch) {
-  if (batch.unknown_frame || (paidFrames(batch) && aiSplitDisabled.value)) return;
+  if (batch.unknown_frame || resumeBatchDisabled(batch)) return;
   await startAiSplit(batch);
 }
 
@@ -916,11 +1077,44 @@ async function startAiSplit(batch?: PendingLayerBatch) {
     aiSplitState.error = t('step2.aiSplit.incomplete');
     return;
   }
+  const nextLocalFrames = new Set(frames.filter(frame => batch?.local_frames.includes(frame.filename)).map(frame => frame.path));
+  const payCount = frames.filter(frame => !nextLocalFrames.has(frame.path)).length;
+  if (payCount > 0 && !isPlatformSource.value) {
+    // 自定义 Key：开跑前读一次真实配置，防止 store 缓存过期导致跑到第一帧才报英文错。
+    let verifiedConfigured: boolean | null = null;
+    try {
+      const fresh = await api.config.getConfig();
+      if (fresh && fresh.seedance) {
+        verifiedConfigured = fresh.seedance.api_key_configured === true;
+        configStore.config = fresh;
+      }
+    } catch {
+      verifiedConfigured = null;
+    }
+    if (projectStore.currentProject?.path !== project.path) return;
+    if (verifiedConfigured !== null) customKeyRejected.value = !verifiedConfigured;
+    if (verifiedConfigured === false || (verifiedConfigured === null && showCustomKeyRequired.value)) {
+      aiSplitState.error = t('step2.aiSplit.keyRequired');
+      return;
+    }
+  }
+  if (payCount > 0 && isPlatformSource.value) {
+    if (platformLoginRequired.value) {
+      aiSplitState.error = t('step2.aiSplit.platformLoginHint');
+      return;
+    }
+    const creditHint = platformCreditBlockMessage(payCount);
+    if (!platformSplit.canStart || creditHint) {
+      aiSplitState.error = creditHint || platformSplit.state.error
+        || (platformSplit.unavailable ? platformSplit.unavailableText : t('step2.aiSplit.platformInsufficientGeneric'));
+      return;
+    }
+  }
   playerStore.pause();
   batchBusy.value = true;
   batchProjectPath = project.path;
   firstResumePath = batch ? frames[0]?.path : undefined;
-  localFrames = new Set(frames.filter(frame => batch?.local_frames.includes(frame.filename)).map(frame => frame.path));
+  localFrames = nextLocalFrames;
   Object.assign(aiSplitState, { completed: false, cancelled: false, error: null });
   const prompt = batch?.prompt ?? aiSplitPrompt.value.trim();
   try {
@@ -983,7 +1177,11 @@ watch(isAiModel, (enabled) => {
   if (enabled) void openAiSplit();
 }, { immediate: true });
 
-watch([isAiModel, isPlatformSource], ([ai, platform]) => {
-  if (ai && platform) void platformSplit.refreshCapabilities();
+watch([isAiModel, isPlatformSource, () => authStore.isLoggedIn], ([ai, platform, loggedIn]) => {
+  if (ai && platform && loggedIn) void platformSplit.refreshCapabilities();
 }, { immediate: true });
+
+watch(() => configStore.config?.seedance?.api_key_configured, (configured) => {
+  if (configured === true) customKeyRejected.value = false;
+});
 </script>
