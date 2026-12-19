@@ -551,8 +551,12 @@ const generationSourceOptions = computed(() => [
   { value: 'forfuner-ai', label: t('aiCreation.forfunerAI') },
 ]);
 const platformGenerationSelected = computed(() => workspace.generationSource === 'forfuner-ai');
+const selectedPlatformModel = computed(() => platformImageModels.value.find(item => item.model === form.model));
+// 直连源的 5.5 仍由 SEEDREAM_55_ENABLED（DEV）控制；平台源按能力清单下发的 transparentBackground 放开。
 const showTransparentBackground = computed(() => (
-  SEEDREAM_55_ENABLED && !platformGenerationSelected.value && form.model === SEEDREAM_55
+  platformGenerationSelected.value
+    ? selectedPlatformModel.value?.transparentBackground === true
+    : SEEDREAM_55_ENABLED && form.model === SEEDREAM_55
 ));
 // 降级（design D3）：平台源下拉取失败/未就绪时**阻断提交**并提示重试，
 // 绝不回退到客户端预设模型表——那会把"选中后必然失败"的组合重新放出来。

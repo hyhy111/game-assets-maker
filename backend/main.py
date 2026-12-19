@@ -1411,6 +1411,12 @@ class API:
     def seedream_process_layer_frame(self, request: dict[str, Any]) -> dict[str, Any]:
         return self._seedream_api.process_layer_frame(request)
 
+    def seedream_layer_split_capabilities(self) -> dict[str, Any]:
+        return self._seedream_api.layer_split_capabilities()
+
+    def seedream_quote_layer_split(self, request: dict[str, Any]) -> dict[str, Any]:
+        return self._seedream_api.quote_layer_split(request)
+
     def seedream_publish_layer_batch(self, request: dict[str, Any]) -> dict[str, Any]:
         return self._seedream_api.publish_layer_batch(request)
 

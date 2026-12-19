@@ -30,6 +30,11 @@ def platform_model_id(model: str) -> str:
     return capability["id"] if capability else model
 
 
+def supports_transparent_background(model: str) -> bool:
+    """是否支持原生 RGBA 透明背景（Seedream 5.5 系列，直连短键与平台上游 ID 通用）。"""
+    return platform_model_id(model).startswith("doubao-seedream-5-5-")
+
+
 @dataclass(slots=True)
 class SeedreamRequest:
     prompt: str = ""

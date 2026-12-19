@@ -619,6 +619,7 @@ export default {
       description: 'Splits each frame into a background plate and a transparent character layer.',
       open: 'AI Split',
       estimate: 'Estimated total: {credits} credits ({count} frames).',
+      sizeLabel: 'Size tier',
       history: 'Result history',
       frames: 'frames',
       previousResult: 'previous AI result',

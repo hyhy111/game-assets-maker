@@ -158,6 +158,56 @@ test('image: developer mode exposes Seedream 5.5 transparency on the custom-key 
   assert.equal(page.workspace.imageDraft.transparent_background, false);
 });
 
+test('image: platform source exposes Seedream 5.5 transparency from capabilities and submits it', async t => {
+  const seedream55Id = 'doubao-seedream-5-5-261028';
+  const page = await mountPage(t, 'image', {
+    generationSource: 'forfuner-ai',
+    initialModel: imageId,
+    capabilityResponse: {
+      success: true,
+      data: {
+        ...capabilities,
+        image: {
+          models: [
+            { model: imageId, displayName: 'Seedream 5.0 Pro', sizes: ['1K', '1.5K', '2K'], transparentBackground: false },
+            { model: seedream55Id, displayName: 'Seedream 5.5', sizes: ['1K', '1.5K', '2K'], transparentBackground: true },
+          ],
+        },
+      },
+    },
+    availabilityResponse: {
+      ...availability,
+      combinations: [
+        ...availability.combinations,
+        { context: { platform: 'forfuner-ai', mediaType: 'image', model: seedream55Id, resolution: null, durationSec: null, sizeLabel: '2K' }, quote: 80, generalAvailable: 10000, bonusAvailable: 0, message: '', canSubmit: true },
+      ],
+    },
+    bridgeScript: {
+      seedream_create_batch: [{ resolve: { success: true, batch: { local_id: 'platform-rgba-1' } } }],
+    },
+  });
+  const state = page.app._instance.setupState;
+  assert.equal(state.showTransparentBackground, false);
+  state.selectModel(seedream55Id);
+  assert.equal(state.showTransparentBackground, true);
+  page.workspace.imageDraft.prompt = 'Extract stickers';
+  page.workspace.imageDraft.transparent_background = true;
+  await page.tick();
+  assert.equal(state.platformConfirmBlocked, false);
+
+  await state.confirmSubmit();
+  const createCall = page.bridge.calls.find(call => call.method === 'seedream_create_batch');
+  assert.ok(createCall);
+  assert.equal(createCall.args[0].model, seedream55Id);
+  assert.equal(createCall.args[0].transparent_background, true);
+  assert.equal(createCall.args[1], 'forfuner-ai');
+
+  // Switching back to a non-RGBA platform model hides the toggle and clears the flag
+  state.selectModel(imageId);
+  assert.equal(state.showTransparentBackground, false);
+  assert.equal(page.workspace.imageDraft.transparent_background, false);
+});
+
 for (const kind of ['image', 'video']) {
   for (const requestFailed of [false, true]) {
     test(`${kind}: ${requestFailed ? 'a failed quote request keeps its failure explanation' : 'insufficient credits do not claim the quote request failed'}`, async t => {

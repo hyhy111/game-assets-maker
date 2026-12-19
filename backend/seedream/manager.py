@@ -524,6 +524,8 @@ class SeedreamBatchManager:
         if request.reference_image:
             asset = self._platform.upload_asset(Path(request.reference_image))
             payload["image"] = str(asset["assetId"])
+        if request.transparent_background:
+            payload["transparent_background"] = True
         return payload
 
     def _fail_attempt(self, batch_id: str, attempt_index: int, error: Exception) -> None:

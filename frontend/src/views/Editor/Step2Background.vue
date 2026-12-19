@@ -402,11 +402,64 @@
       </div>
 
       <p
+        v-if="!isPlatformSource"
         class="text-sm text-gray-300"
         data-test="ai-split-estimate"
       >
         {{ t('step2.aiSplit.estimate', { count: aiSplitFrames.length, credits: aiSplitFrames.length * prechargeCredits }) }}
       </p>
+      <template v-else>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <label class="block text-xs text-gray-400">{{ t('step2.model') }}</label>
+            <select
+              :value="platformSplit.selectedModel"
+              class="w-full rounded-lg border border-dark-border bg-dark-surface px-2 py-2 text-xs text-gray-100"
+              :disabled="aiSplitState.running || platformSplit.models.length === 0"
+              data-test="ai-split-platform-model"
+              @change="platformSplit.setModel(($event.target as HTMLSelectElement).value)"
+            >
+              <option
+                v-for="item in platformSplit.models"
+                :key="item.model"
+                :value="item.model"
+              >
+                {{ item.displayName || item.model }}
+              </option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label class="block text-xs text-gray-400">{{ t('step2.aiSplit.sizeLabel') }}</label>
+            <select
+              :value="platformSplit.size"
+              class="w-full rounded-lg border border-dark-border bg-dark-surface px-2 py-2 text-xs text-gray-100"
+              :disabled="aiSplitState.running || platformSplit.models.length === 0"
+              data-test="ai-split-platform-size"
+              @change="platformSplit.setSize(($event.target as HTMLSelectElement).value)"
+            >
+              <option
+                v-for="sizeOption in platformSplit.sizesForCurrentModel()"
+                :key="sizeOption"
+                :value="sizeOption"
+              >
+                {{ sizeLabelText(sizeOption) }}
+              </option>
+            </select>
+          </div>
+        </div>
+        <p
+          class="text-sm text-gray-300"
+          data-test="ai-split-platform-estimate"
+        >
+          {{ t('step2.aiSplit.estimate', { count: aiSplitFrames.length, credits: platformSplit.quote === null ? '-' : aiSplitFrames.length * platformSplit.quote }) }}
+        </p>
+        <p
+          class="text-xs text-gray-400"
+          data-test="ai-split-platform-billing-notice"
+        >
+          {{ platformSplit.billingNotice }}
+        </p>
+      </template>
       <p
         v-if="aiSplitDisabledHint"
         class="text-xs text-warning-400"
@@ -490,6 +543,11 @@ import GpuRuntimeCard from '@/components/editor/GpuRuntimeCard.vue';
 import { useConfigStore } from '@/stores/config';
 import { useAICreationStore } from '@/stores/aiCreation';
 import { LAYER_SPLIT_PRECHARGE_CREDITS, useLayerSplit } from '@/composables/useLayerSplit';
+import {
+  buildLayerSplitFramePayload,
+  sizeLabelText,
+  usePlatformLayerSplit,
+} from '@/composables/usePlatformLayerSplit';
 import type { Frame, LayerResultRecord } from '@/types';
 import { backgroundModelName, canStartStep2, isBiRefNet } from '@/model-status';
 
@@ -617,15 +675,20 @@ function resetAlphaMattingParams() {
 // AI layer split (Seedream 5.5): per-frame base + foreground layers.
 const aiCreation = useAICreationStore();
 const activeBatchId = ref('');
+const isPlatformSource = computed(() => aiCreation.generationSource === 'forfuner-ai');
+const platformSplit = usePlatformLayerSplit({
+  fetchCapabilities: () => api.seedream.layerSplitCapabilities(),
+  quoteSplit: (body) => api.seedream.quoteLayerSplit(body),
+});
 const { state: aiSplitState, run: runAiSplit, cancel: cancelAiSplit } = useLayerSplit({
   splitFrame: (request) => {
     const project = projectStore.currentProject;
     if (!project) throw new Error('Project is not selected');
-    return api.seedream.processLayerFrame({
+    return api.seedream.processLayerFrame(buildLayerSplitFramePayload({
       project_path: project.path,
       batch_id: activeBatchId.value,
       image_path: request.image_path,
-    });
+    }, isPlatformSource.value ? platformSplit.frameRequestExtra() : null));
   },
 });
 const aiSplitOpen = ref(false);
@@ -647,11 +710,16 @@ function formatAiResultTime(value: string) {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
 }
 
-const isPlatformSource = computed(() => aiCreation.generationSource === 'forfuner-ai');
 const customKeyConfigured = computed(() => configStore.config?.seedance?.api_key_configured === true);
-const aiSplitDisabled = computed(() => isPlatformSource.value || !customKeyConfigured.value);
+const aiSplitDisabled = computed(() => (isPlatformSource.value ? !platformSplit.canStart : !customKeyConfigured.value));
 const aiSplitDisabledHint = computed(() => {
-  if (isPlatformSource.value) return t('step2.aiSplit.platformUnavailable');
+  if (isPlatformSource.value) {
+    if (platformSplit.state.loading) return '';
+    if (platformSplit.unavailable) return platformSplit.unavailableText;
+    if (platformSplit.state.error) return platformSplit.state.error;
+    if (!platformSplit.canSubmit && platformSplit.state.message) return platformSplit.state.message;
+    return '';
+  }
   if (!customKeyConfigured.value) return t('step2.aiSplit.keyRequired');
   return '';
 });
@@ -791,5 +859,9 @@ watch([aiPreviewFrame, aiLayerKind], () => void updateAiLayerPreview());
 
 watch(isAiModel, (enabled) => {
   if (enabled) void openAiSplit();
+}, { immediate: true });
+
+watch([isAiModel, isPlatformSource], ([ai, platform]) => {
+  if (ai && platform) void platformSplit.refreshCapabilities();
 }, { immediate: true });
 </script>

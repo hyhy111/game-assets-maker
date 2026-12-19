@@ -834,6 +834,8 @@ export interface LayerSplitRequest {
   image_path: string;
   out_dir: string;
   prompt: string;
+  model?: string;
+  size?: string;
 }
 
 export interface LayerSplitLayerRecord {
@@ -902,6 +904,8 @@ export interface PlatformModelCapability {
   durationsByResolution?: Record<string, number[]>;
   /** 图片：该模型有定价的尺寸档（1K/1.5K/2K） */
   sizes?: string[];
+  /** 是否支持原生 RGBA 透明背景输出（如 Seedream 5.5），由服务端能力清单下发 */
+  transparentBackground?: boolean;
 }
 
 export interface PlatformCapabilities {

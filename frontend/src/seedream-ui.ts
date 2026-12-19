@@ -81,6 +81,11 @@ export function modelLabel(model: string): string {
   return MODEL_LABELS[model as SeedreamModel] ?? model;
 }
 
+/** 是否为 Seedream 5.5 模型（直连本地短键或平台下发的上游 ID）。 */
+export function isSeedream55Model(model: string): boolean {
+  return model === SEEDREAM_55 || model.startsWith('doubao-seedream-5-5-');
+}
+
 export function createRequest(form: CreateForm): SeedreamCreateRequest {
   return {
     prompt: form.prompt.trim(),
@@ -89,7 +94,7 @@ export function createRequest(form: CreateForm): SeedreamCreateRequest {
     ratio: form.ratio,
     count: form.count,
     reference_image: form.reference_image || null,
-    ...(form.model === SEEDREAM_55 && form.transparent_background ? { transparent_background: true } : {}),
+    ...(isSeedream55Model(form.model) && form.transparent_background ? { transparent_background: true } : {}),
   };
 }
 

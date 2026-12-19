@@ -1,0 +1,295 @@
+"""Tests for platform layer split adapter and platform_process_frame (task 6.2)."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from backend.platform.client import PlatformResponseError
+from backend.platform.layer_split import (
+    PlatformLayerSplitError,
+    platform_process_frame,
+    platform_split_frame,
+)
+from backend.seedream.project_layers import LayerProjectStore
+
+PNG_PRICE_QUOTE = 47  # 故意取非 90 的价格，证明计费完全来自服务端 quote
+
+
+def _rgba_png(color=(0, 0, 0, 0), size=(64, 64)) -> bytes:
+    img = Image.new("RGBA", size, color)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _layer_png_bytes(kind: str) -> bytes:
+    if kind == "fg":
+        # 半透明人物块（中间实心、四周透明），满足 restore_layers 的 RGBA 非全透明/非全不透明校验
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        for x in range(16, 48):
+            for y in range(16, 48):
+                img.putpixel((x, y), (30, 180, 90, 255))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+    return _rgba_png((40, 80, 160, 255))
+
+
+def _make_source_frame(path: Path) -> Path:
+    Image.new("RGB", (128, 128), (40, 80, 160)).save(path, format="PNG")
+    return path
+
+
+class FakeDownloader:
+    def __init__(self, mapping: dict[str, bytes] | None = None):
+        self.mapping = mapping or {}
+        self.downloaded: list[str] = []
+
+    def download(self, url: str) -> bytes:
+        self.downloaded.append(url)
+        if url in self.mapping:
+            return self.mapping[url]
+        return _layer_png_bytes("fg" if "fg" in url else "base")
+
+
+class FakePlatformClient:
+    def __init__(self, script: list):
+        self.script = list(script)
+        self.split_calls: list[dict] = []
+        self.uploaded: list[Path] = []
+
+    def upload_asset(self, path: Path) -> dict:
+        self.uploaded.append(Path(path))
+        return {"assetId": "asset-7788"}
+
+    def split_layer(self, payload: dict) -> dict:
+        self.split_calls.append(dict(payload))
+        item = self.script.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def _ok_response(quote: int = PNG_PRICE_QUOTE) -> dict:
+    return {
+        "jobId": "555001",
+        "status": "SUCCEEDED",
+        "quote": quote,
+        "error": None,
+        "layers": [
+            {
+                "url": "https://cdn.test/fg.png",
+                "size": "64x64",
+                "zIndex": 1,
+                "boundingBox": {"normalized": [250, 250, 750, 750]},
+            },
+            {
+                "url": "https://cdn.test/bg.png",
+                "size": "64x64",
+                "zIndex": 0,
+            },
+        ],
+    }
+
+
+def test_platform_split_frame_success_saves_summary_and_sorts_z_index(tmp_path):
+    frame = _make_source_frame(tmp_path / "frame.png")
+    out_dir = tmp_path / "out"
+    client = FakePlatformClient([_ok_response()])
+    downloader = FakeDownloader()
+
+    result = platform_split_frame(
+        client,
+        frame,
+        model="doubao-test-5-5",
+        size="1K",
+        prompt="拆分人物",
+        out_dir=out_dir,
+        idem_key="fixed-idem-1",
+        download_transport=downloader,
+        sleep=lambda _: None,
+    )
+
+    assert [row["z_index"] for row in result["summary"]["layers"]] == [0, 1]
+    assert (out_dir / "layer-00.png").is_file()
+    assert (out_dir / "layer-01.png").is_file()
+    summary_json = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary_json["layers"][0]["z_index"] == 0
+    assert summary_json["layers"][1]["bounding_box"] == {"normalized": [250, 250, 750, 750]}
+    assert client.split_calls == [
+        {
+            "idemKey": "fixed-idem-1",
+            "model": "doubao-test-5-5",
+            "size": "1K",
+            "prompt": "拆分人物",
+            "image": "asset-7788",
+        }
+    ]
+    assert result["quote"] == PNG_PRICE_QUOTE
+
+
+def test_platform_process_frame_real_restore_foreground_and_quote_billing(tmp_path):
+    frame = _make_source_frame(tmp_path / "frame_001.png")
+    store = LayerProjectStore(tmp_path / "proj")
+    batch = store.begin([str(frame)], "拆出干净底图与人物")
+    client = FakePlatformClient([_ok_response(quote=73)])
+
+    out = platform_process_frame(
+        store,
+        batch["batch_id"],
+        frame,
+        client,
+        model="doubao-test-5-5",
+        size="1K",
+        download_transport=FakeDownloader(),
+        sleep=lambda _: None,
+    )
+
+    # settled_credits 必须等于服务端 quote，而不是像素公式（64x64 像素公式算出来是 90）
+    assert out["billing"] == {"source": "platform", "settled_credits": 73, "charged_credits": 73}
+    assert (tmp_path / "proj" / "output" / "02_layers" / ".staging" / batch["batch_id"] / "frame_001.png").is_file()
+    restored_dir = store.staging / batch["batch_id"] / "layers" / "frame_001"
+    report = json.loads((restored_dir / "report.json").read_text(encoding="utf-8"))
+    assert report["size"] == [128, 128]
+    fg = Image.open(store.staging / batch["batch_id"] / "frame_001.png")
+    assert fg.size == (128, 128)
+    assert fg.mode == "RGBA"
+    # 中间区域被前景覆盖、四角保留透明，证明真实 restore_layers 生效
+    assert fg.getpixel((64, 64))[3] > 0
+    assert fg.getpixel((2, 2))[3] == 0
+    manifest = json.loads((store.batches / batch["batch_id"] / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["completed_frames"] == ["frame_001.png"]
+
+    published = store.publish(batch["batch_id"])
+    assert published["status"] == "complete"
+
+
+def test_failed_split_leaves_no_frame_raw_and_cleans_temp(tmp_path):
+    frame = _make_source_frame(tmp_path / "frame_001.png")
+    store = LayerProjectStore(tmp_path / "proj")
+    batch = store.begin([str(frame)], "p")
+    client = FakePlatformClient([{
+        "jobId": "1",
+        "status": "FAILED",
+        "quote": 0,
+        "layers": [],
+        "error": {"message": "上游参数拒绝（已全额退还）"},
+    }])
+
+    with pytest.raises(PlatformLayerSplitError, match="已全额退还"):
+        platform_process_frame(store, batch["batch_id"], frame, client, model="m", size="1K", sleep=lambda _: None)
+
+    batch_dir = store.batches / batch["batch_id"]
+    assert not (batch_dir / "frame_001").exists(), "失败不得留下半成品 frame_raw"
+    assert list(batch_dir.glob(".*-split-*")) == [], "临时目录也必须清理干净"
+    manifest = json.loads((batch_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["completed_frames"] == []
+
+
+def test_timeout_retries_reuse_same_idem_key_and_replay_after_submitting(tmp_path):
+    frame = _make_source_frame(tmp_path / "frame.png")
+    client = FakePlatformClient([
+        TimeoutError("read timed out"),
+        {"jobId": "7", "status": "SUBMITTING", "quote": 60, "layers": []},
+        _ok_response(quote=61),
+    ])
+    out_dir = tmp_path / "out"
+
+    result = platform_split_frame(
+        client,
+        frame,
+        model="m",
+        size="1.5K",
+        prompt="p",
+        out_dir=out_dir,
+        download_transport=FakeDownloader(),
+        max_attempts=4,
+        sleep=lambda _: None,
+    )
+
+    assert len(client.split_calls) == 3
+    keys = {c["idemKey"] for c in client.split_calls}
+    assert len(keys) == 1, "超时/SUBMITTING 重试必须复用同一个 idemKey"
+    assert result["quote"] == 61
+    # 上传素材只做一次，不为重试重复上传
+    assert len(client.uploaded) == 1
+
+
+def test_all_attempts_timeout_message_does_not_claim_refunded(tmp_path):
+    frame = _make_source_frame(tmp_path / "frame.png")
+    client = FakePlatformClient([TimeoutError("t1"), TimeoutError("t2"), TimeoutError("t3")])
+
+    with pytest.raises(PlatformLayerSplitError) as info:
+        platform_split_frame(
+            client,
+            frame,
+            model="m",
+            size="1K",
+            prompt="p",
+            out_dir=tmp_path / "out",
+            download_transport=FakeDownloader(),
+            max_attempts=3,
+            sleep=lambda _: None,
+        )
+    assert "不等于平台已退款" in str(info.value)
+    assert not (tmp_path / "out" / "summary.json").exists()
+
+
+def test_succeeded_with_empty_layers_reports_expired_or_empty_and_charge_state(tmp_path):
+    frame = _make_source_frame(tmp_path / "frame.png")
+    client = FakePlatformClient([{"jobId": "9", "status": "SUCCEEDED", "quote": 50, "layers": [], "error": None}])
+
+    with pytest.raises(PlatformLayerSplitError) as info:
+        platform_split_frame(
+            client,
+            frame,
+            model="m",
+            size="1K",
+            prompt="p",
+            out_dir=tmp_path / "out",
+            download_transport=FakeDownloader(),
+        )
+    msg = str(info.value)
+    assert "为空或已过期" in msg
+    assert "计费状态" in msg
+
+
+def test_platform_process_frame_preserves_existing_validation(tmp_path):
+    frame = _make_source_frame(tmp_path / "frame_001.png")
+    store = LayerProjectStore(tmp_path / "proj")
+    batch = store.begin([str(frame)], "p")
+    client = FakePlatformClient([])
+
+    # 不属于批次的帧
+    other = _make_source_frame(tmp_path / "other.png")
+    with pytest.raises(ValueError):
+        platform_process_frame(store, batch["batch_id"], other, client, model="m", size="1K")
+    assert client.split_calls == []
+
+
+def test_platform_process_frame_sha_mismatch_and_duplicate_frame_rejected(tmp_path):
+    frame = _make_source_frame(tmp_path / "frame_001.png")
+    store = LayerProjectStore(tmp_path / "proj")
+    batch = store.begin([str(frame)], "p")
+    client = FakePlatformClient([_ok_response()])
+
+    platform_process_frame(
+        store, batch["batch_id"], frame, client, model="m", size="1K",
+        download_transport=FakeDownloader(), sleep=lambda _: None,
+    )
+    with pytest.raises(ValueError, match="immutable"):
+        platform_process_frame(
+            store, batch["batch_id"], frame, client, model="m", size="1K",
+            download_transport=FakeDownloader(), sleep=lambda _: None,
+        )
+
+    # 内容被改动
+    Image.new("RGB", (128, 128), (200, 20, 20)).save(frame, format="PNG")
+    with pytest.raises(ValueError, match="changed"):
+        platform_process_frame(store, batch["batch_id"], frame, client, model="m", size="1K")

@@ -615,6 +615,7 @@ export default {
       description: '把每帧拆成背景底图和透明角色层，适合本地模型抠不净的画面。',
       open: 'AI 拆层',
       estimate: '预计消耗 {credits} 积分（{count} 帧）。',
+      sizeLabel: '尺寸档',
       history: '历史结果',
       frames: '帧',
       previousResult: '上次 AI 结果',

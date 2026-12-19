@@ -4,6 +4,10 @@
  */
 import type { PyWebViewWindow } from '@/types/api';
 import type {
+  PlatformLayerSplitCapabilitiesData,
+  PlatformLayerSplitQuoteData,
+} from '@/composables/usePlatformLayerSplit';
+import type {
   Project,
   CreateProjectData,
   RoleSummary,
@@ -643,6 +647,9 @@ export const seedreamApi = {
     batch_id: string;
     image_path: string;
     box_only?: boolean;
+    source?: string;
+    model?: string;
+    size?: string;
   }): Promise<LayerSplitResult> {
     const result = await callApi<SeedreamDataResult<{
       summary: LayerSplitSummary;
@@ -651,6 +658,21 @@ export const seedreamApi = {
     return result.success
       ? { success: true, summary: result.data.summary, billing: result.data.billing }
       : result;
+  },
+
+  async layerSplitCapabilities(): Promise<SeedreamDataResult<PlatformLayerSplitCapabilitiesData>> {
+    return callApi<SeedreamDataResult<PlatformLayerSplitCapabilitiesData>>(
+      'seedream_layer_split_capabilities',
+      'seedreamLayerSplitCapabilities',
+    );
+  },
+
+  async quoteLayerSplit(request: { model: string; size: string }): Promise<SeedreamDataResult<PlatformLayerSplitQuoteData>> {
+    return callApi<SeedreamDataResult<PlatformLayerSplitQuoteData>>(
+      'seedream_quote_layer_split',
+      'seedreamQuoteLayerSplit',
+      request,
+    );
   },
 
   async publishLayerBatch(request: { project_path: string; batch_id: string }): Promise<SeedreamDataResult<LayerResultRecord>> {
