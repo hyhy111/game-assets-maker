@@ -648,6 +648,7 @@ export default {
       fresh: '下方将新建批次，重新处理全部帧。',
       incomplete: '未能读取完整帧序列，请重新打开步骤 02。',
       estimate: '预计消耗 {credits} 积分（{count} 帧）。',
+      sizeLabel: '尺寸档',
       history: '历史结果',
       frames: '帧',
       previousResult: '上次 AI 结果',

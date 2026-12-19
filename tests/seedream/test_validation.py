@@ -96,11 +96,18 @@ def test_seedream_55_defaults_to_opaque_png():
     assert payload["output_format"] == "png"
 
 
-@pytest.mark.parametrize(("model", "source"), [("pro", "api-key"), (SEEDREAM_55, "forfuner-ai")])
-def test_transparency_requires_direct_seedream_55(model, source):
+@pytest.mark.parametrize(("model", "source"), [("pro", "api-key"), ("pro", "forfuner-ai"), ("doubao-seedream-5-0-pro-260628", "forfuner-ai")])
+def test_transparency_requires_seedream_55(model, source):
     with pytest.raises(ValidationError) as exc:
         validate_request(SeedreamRequest(prompt="hero", model=model, source=source, transparent_background=True))
     assert exc.value.code == "UNSUPPORTED_BACKGROUND"
+
+
+@pytest.mark.parametrize("model", [SEEDREAM_55, "doubao-seedream-5-5-261028"])
+def test_transparency_allowed_for_platform_seedream_55(model):
+    request = SeedreamRequest(prompt="hero", model=model, source="forfuner-ai", transparent_background=True)
+    validate_request(request)
+    assert request.to_dict()["transparent_background"] is True
 
 
 def test_build_api_payload_strips_prompt():

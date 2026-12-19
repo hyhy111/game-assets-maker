@@ -341,3 +341,10 @@ test('Seedream sends the transparency selection only for the direct 5.5 model', 
   form.model = 'pro';
   assert.equal(createRequest(form).transparent_background, undefined);
 });
+
+test('Seedream sends the transparency selection for the platform Seedream 5.5 upstream ID', () => {
+  const form = { ...defaultForm(), prompt: 'Extract stickers', model: 'doubao-seedream-5-5-261028', transparent_background: true };
+  assert.equal(createRequest(form).transparent_background, true);
+  form.model = 'doubao-seedream-5-0-pro-260628';
+  assert.equal(createRequest(form).transparent_background, undefined);
+});

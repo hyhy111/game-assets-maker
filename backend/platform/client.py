@@ -316,3 +316,33 @@ class PlatformClient:
         if response.status == 401:
             return PlatformUnauthorizedError(response.status, code, message)
         return PlatformError(response.status, code, message)
+
+    # ---- AI layer split (platform) ----
+
+    _LAYER_SPLIT_TIMEOUT_SECONDS = 300.0  # 大于服务端默认拆层超时 240s
+
+    def get_layer_split_capabilities(self) -> dict[str, Any]:
+        """Platform layer-split capabilities: `{models:[{model,displayName,sizes}], maxImages}`.
+
+        Models and size tiers are DB-configured on the server; an empty `models`
+        list means the platform has no active split price rows (never fall back).
+        """
+        return self._request("GET", "/app/image/layer-splits/capabilities")
+
+    def quote_layer_split(self, request_json: dict[str, Any]) -> dict[str, Any]:
+        """Layer-split quote preview (read-only); body needs only model + size."""
+        return self._request(
+            "POST",
+            "/app/image/layer-splits/quote-preview",
+            body=self._json_body(request_json),
+            timeout=self._LAYER_SPLIT_TIMEOUT_SECONDS,
+        )
+
+    def split_layer(self, request_json: dict[str, Any]) -> dict[str, Any]:
+        """Execute one layer-split task synchronously on the platform."""
+        return self._request(
+            "POST",
+            "/app/image/layer-splits",
+            body=self._json_body(request_json),
+            timeout=self._LAYER_SPLIT_TIMEOUT_SECONDS,
+        )

@@ -652,6 +652,7 @@ export default {
       fresh: 'Starting a new batch below will process all frames again.',
       incomplete: 'Incomplete frame list. Reopen Step 2.',
       estimate: 'Estimated total: {credits} credits ({count} frames).',
+      sizeLabel: 'Size tier',
       history: 'Result history',
       frames: 'frames',
       previousResult: 'previous AI result',

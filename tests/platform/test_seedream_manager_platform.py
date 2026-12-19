@@ -132,6 +132,31 @@ def test_platform_attempt_uploads_reference_image(manager, repository, platform,
     assert platform.payloads[0]["image"] == "asset-1"
 
 
+def test_platform_seedream_55_sends_transparent_background(manager, repository, platform, png_bytes):
+    platform.image_bytes = png_bytes
+    batch = manager.create_batch(
+        _platform_request(Path("."), model="doubao-seedream-5-5-261028", transparent_background=True)
+    )
+    _wait_terminal(repository, batch["local_id"])
+
+    assert len(platform.payloads) == 2
+    for payload in platform.payloads:
+        assert payload["model"] == "doubao-seedream-5-5-261028"
+        assert payload["transparent_background"] is True
+
+
+def test_platform_seedream_55_opaque_omits_transparent_background(manager, repository, platform, png_bytes):
+    platform.image_bytes = png_bytes
+    batch = manager.create_batch(
+        _platform_request(Path("."), model="doubao-seedream-5-5-261028", transparent_background=False)
+    )
+    _wait_terminal(repository, batch["local_id"])
+
+    assert len(platform.payloads) == 2
+    for payload in platform.payloads:
+        assert "transparent_background" not in payload
+
+
 def test_platform_attempt_failed_sets_error(manager, repository, platform):
     platform.result = {
         "jobId": "img-2",

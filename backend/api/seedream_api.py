@@ -31,6 +31,7 @@ from backend.platform.client import PlatformClient, PlatformError, PlatformUnaut
 from backend.platform.config import PlatformConfig
 from backend.platform.downloads import PlatformArtifactTransport
 from backend.platform.images import PlatformImageClient
+from backend.platform.layer_split import platform_process_frame, platform_split_frame
 from backend.seedream.client import ArkAPIError, ArkClient, SubmissionUnknownError
 from backend.seedream.downloader import ImageDownloader
 from backend.seedream.layers import layer_split_credits, save_split_result, submit_layer_split
@@ -177,15 +178,15 @@ class SeedreamAPI:
         """Split one frame into base + foreground layers (step-2 AI matting).
 
         max_images and size are server-enforced inside LayerSplitRequest; the
-        caller only provides prompt, image_path and out_dir. Platform billing
-        is pending the platform-side job type, so the platform source is
-        rejected with a stable error until then.
+        caller only provides prompt, image_path and out_dir. Platform source is
+        routed to server-quoted _split_layer_platform; custom API key uses the
+        official pixel formula below.
         """
         try:
             source = str(request_data.get("source") or "api-key")
             if source == PLATFORM_SOURCE:
                 self._require_platform()
-                raise ValidationError("source", "PLATFORM_SPLIT_UNAVAILABLE", "平台拆层暂未开放，请改用自定义 Key 提交")
+                return self._split_layer_platform(request_data)
             api_key = self._require_api_key()
             request = LayerSplitRequest.from_dict(request_data)
             image_path = Path(str(request_data.get("image_path") or ""))
@@ -229,13 +230,11 @@ class SeedreamAPI:
 
     def process_layer_frame(self, request_data: dict[str, Any]) -> dict[str, Any]:
         try:
+            if str(request_data.get("source") or "api-key") == PLATFORM_SOURCE:
+                self._require_platform()
+                return self._process_layer_frame_platform(request_data)
 
             def client_factory():
-                if str(request_data.get("source") or "api-key") == PLATFORM_SOURCE:
-                    self._require_platform()
-                    raise ValidationError(
-                        "source", "PLATFORM_SPLIT_UNAVAILABLE", "平台拆层暂未开放，请改用自定义 Key 提交"
-                    )
                 return self._new_client(self._require_api_key())
 
             project_path = str(request_data.get("project_path") or "")
@@ -254,6 +253,94 @@ class SeedreamAPI:
             return {"success": True, "data": data}
         except Exception as error:
             return self._error_response(error)
+
+    def layer_split_capabilities(self) -> dict[str, Any]:
+        """Platform layer-split models/sizes (server DB driven). Never falls back to custom key."""
+        try:
+            config = self._require_platform()
+            return {"success": True, "data": config.client().get_layer_split_capabilities()}
+        except Exception as error:
+            return self._error_response(error)
+
+    def quote_layer_split(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        """Platform layer-split quote preview (model + size only, read-only)."""
+        try:
+            config = self._require_platform()
+            model = str(request_data.get("model") or "").strip()
+            size = str(request_data.get("size") or "").strip()
+            if not model or not size:
+                raise ValidationError("size", "SPLIT_PARAM_REQUIRED", "请选择平台拆层模型与尺寸档")
+            return {"success": True, "data": config.client().quote_layer_split({"model": model, "size": size})}
+        except Exception as error:
+            return self._error_response(error)
+
+    def _split_layer_platform(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        config = self._require_platform()
+        model = str(request_data.get("model") or "").strip()
+        if not model:
+            raise ValidationError("model", "MODEL_REQUIRED", "请选择平台拆层模型")
+        size = str(request_data.get("size") or "").strip()
+        if not size:
+            raise ValidationError("size", "SIZE_REQUIRED", "请选择平台拆层尺寸档")
+        prompt = str(request_data.get("prompt") or "").strip()
+        if not prompt:
+            raise ValidationError("prompt", "PROMPT_REQUIRED", "拆层提示词不能为空")
+        image_path = Path(str(request_data.get("image_path") or ""))
+        if not image_path.is_file():
+            raise ValidationError("image_path", "IMAGE_NOT_FOUND", "Frame image is required")
+        out_dir = str(request_data.get("out_dir") or "")
+        if not out_dir:
+            raise ValidationError("out_dir", "OUTPUT_REQUIRED", "Output directory is required")
+
+        temp_root = Path(tempfile.mkdtemp(prefix="platform-split-"))
+        try:
+            split_out = platform_split_frame(
+                config.client(),
+                image_path,
+                model=model,
+                size=size,
+                prompt=prompt,
+                out_dir=temp_root / "layers",
+            )
+            summary = split_out["summary"]
+            target = Path(out_dir)
+            target.mkdir(parents=True, exist_ok=True)
+            for src_file in (temp_root / "layers").iterdir():
+                shutil.copy2(src_file, target / src_file.name)
+        finally:
+            shutil.rmtree(temp_root, ignore_errors=True)
+        quote = split_out["quote"]
+        return {
+            "success": True,
+            "summary": summary,
+            "billing": {"source": "platform", "settled_credits": quote, "charged_credits": quote},
+        }
+
+    def _process_layer_frame_platform(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        config = self._require_platform()
+        model = str(request_data.get("model") or "").strip()
+        if not model:
+            raise ValidationError("model", "MODEL_REQUIRED", "请选择平台拆层模型")
+        size = str(request_data.get("size") or "").strip()
+        if not size:
+            raise ValidationError("size", "SIZE_REQUIRED", "请选择平台拆层尺寸档")
+        project_path = str(request_data.get("project_path") or "")
+        batch_id = str(request_data.get("batch_id") or "")
+        image_path = Path(str(request_data.get("image_path") or ""))
+        if not project_path or not batch_id or not image_path.is_file():
+            raise ValueError("Project, batch and source frame are required")
+        data = platform_process_frame(
+            LayerProjectStore(project_path),
+            batch_id,
+            image_path,
+            config.client(),
+            model=model,
+            size=size,
+            box_only=request_data.get("box_only", False),
+            resume=bool(request_data.get("resume", False)),
+            local_only=bool(request_data.get("local_only", False)),
+        )
+        return {"success": True, "data": data}
 
     def publish_layer_batch(self, request_data: dict[str, Any]) -> dict[str, Any]:
         try:

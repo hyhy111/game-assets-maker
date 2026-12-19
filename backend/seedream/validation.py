@@ -3,7 +3,12 @@ from typing import Any
 
 from backend.image_input import ImageInputError, image_data_url, read_image_metadata
 from backend.platform.sources import PLATFORM_SOURCE
-from backend.seedream.models import MODEL_CAPABILITIES, SEEDREAM_55, SeedreamRequest, platform_model_id
+from backend.seedream.models import (
+    MODEL_CAPABILITIES,
+    SeedreamRequest,
+    platform_model_id,
+    supports_transparent_background,
+)
 
 _ALLOWED_RATIOS = ("1:1", "16:9", "9:16", "4:3", "3:4")
 
@@ -32,11 +37,11 @@ def _validate_common(request: SeedreamRequest, *, draft: bool = False) -> None:
         raise ValidationError(
             "transparent_background", "INVALID_BACKGROUND", "Transparent background must be a boolean"
         )
-    if request.transparent_background and (request.source == PLATFORM_SOURCE or request.model != SEEDREAM_55):
+    if request.transparent_background and not supports_transparent_background(request.model):
         raise ValidationError(
             "transparent_background",
             "UNSUPPORTED_BACKGROUND",
-            "Transparent background requires Seedream 5.5 with an API key",
+            "Transparent background requires Seedream 5.5",
         )
     if request.ratio not in _ALLOWED_RATIOS:
         raise ValidationError("ratio", "UNSUPPORTED_RATIO", "Unsupported aspect ratio")
@@ -111,7 +116,7 @@ def build_api_payload(request: SeedreamRequest) -> dict[str, Any]:
     }
     if image_entries is not None:
         payload["image"] = image_entries
-    if request.model == SEEDREAM_55:
+    if supports_transparent_background(request.model):
         payload["output_format"] = "png"
         payload["background"] = "transparent" if request.transparent_background else "opaque"
     return payload
