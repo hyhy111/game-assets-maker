@@ -22,9 +22,11 @@ export interface PlatformLayerSplitQuoteData {
   canSubmit?: boolean;
   shortfall?: number;
   message?: string;
+  generalAvailable?: number;
+  bonusAvailable?: number;
 }
 
-type Envelope<T> = { success: true; data: T } | { success: false; error?: { message?: string } };
+type Envelope<T> = { success: true; data: T } | { success: false; error?: { code?: string; message?: string } };
 type MaybeEnvelope<T> = Envelope<T> | T;
 
 export interface PlatformLayerSplitDeps {
@@ -57,7 +59,7 @@ export function buildLayerSplitFramePayload<T extends LayerSplitFrameBase>(
   }>;
 }
 
-function isFailure<T>(value: MaybeEnvelope<T>): value is { success: false; error?: { message?: string } } {
+function isFailure<T>(value: MaybeEnvelope<T>): value is { success: false; error?: { code?: string; message?: string } } {
   return typeof value === 'object' && value !== null && (value as { success?: unknown }).success === false;
 }
 
@@ -86,6 +88,9 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
     shortfall: 0,
     message: '',
     error: '',
+    errorCode: '',
+    generalAvailable: null as number | null,
+    bonusAvailable: null as number | null,
   });
   let timer: ReturnType<typeof setTimeout> | null = null;
   let seq = 0;
@@ -109,6 +114,8 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
     if (timer) clearTimeout(timer);
     state.quote = null;
     state.canSubmit = false;
+    state.message = '';
+    state.shortfall = 0;
     const token = ++seq;
     if (!state.selectedModel || !state.size) return;
     timer = setTimeout(() => {
@@ -124,7 +131,9 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
       if (isFailure(raw)) {
         state.canSubmit = false;
         state.quote = null;
+        state.message = '';
         state.error = raw.error?.message || '报价失败';
+        state.errorCode = raw.error?.code || '';
         return;
       }
       const data = unwrap(raw);
@@ -132,18 +141,24 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
       state.canSubmit = data.canSubmit === true && (state.quote ?? 0) > 0;
       state.shortfall = typeof data.shortfall === 'number' ? data.shortfall : 0;
       state.message = data.message || '';
+      state.generalAvailable = typeof data.generalAvailable === 'number' ? data.generalAvailable : null;
+      state.bonusAvailable = typeof data.bonusAvailable === 'number' ? data.bonusAvailable : null;
       state.error = '';
+      state.errorCode = '';
     } catch (err) {
       if (token !== seq) return;
       state.canSubmit = false;
       state.quote = null;
+      state.message = '';
       state.error = err instanceof Error ? err.message : String(err);
+      state.errorCode = '';
     }
   }
 
   async function refreshCapabilities() {
     state.loading = true;
     state.error = '';
+    state.errorCode = '';
     try {
       const raw = await deps.fetchCapabilities();
       if (isFailure(raw)) {
@@ -152,7 +167,11 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
         state.size = '';
         state.quote = null;
         state.canSubmit = false;
+        state.message = '';
+        state.generalAvailable = null;
+        state.bonusAvailable = null;
         state.error = raw.error?.message || PLATFORM_SPLIT_UNAVAILABLE_TEXT;
+        state.errorCode = raw.error?.code || '';
         state.loaded = true;
         return;
       }
@@ -174,7 +193,9 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
       state.size = '';
       state.quote = null;
       state.canSubmit = false;
+      state.message = '';
       state.error = err instanceof Error ? err.message : String(err);
+      state.errorCode = '';
       state.loaded = true;
     } finally {
       state.loading = false;
@@ -194,6 +215,26 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
     scheduleQuote();
   }
 
+  /** 切回自定义 Key 时取消未触发的报价定时器并使在途报价失效，清空平台报价缓存。 */
+  function reset() {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    seq += 1;
+    state.models = [];
+    state.selectedModel = '';
+    state.size = '';
+    state.quote = null;
+    state.canSubmit = false;
+    state.shortfall = 0;
+    state.message = '';
+    state.error = '';
+    state.errorCode = '';
+    state.generalAvailable = null;
+    state.bonusAvailable = null;
+    state.loaded = false;
+    state.loading = false;
+  }
+
   return reactive({
     state,
     models: computed(() => state.models),
@@ -201,6 +242,8 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
     size: computed(() => state.size),
     quote: computed(() => state.quote),
     canSubmit: computed(() => state.canSubmit),
+    errorCode: computed(() => state.errorCode),
+    unauthorized: computed(() => state.errorCode === 'UNAUTHORIZED' || state.errorCode === 'PLATFORM_NOT_CONFIGURED'),
     unavailable: computed(() => state.loaded && state.models.length === 0),
     canStart: computed(
       () =>
@@ -217,6 +260,7 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
     refreshCapabilities,
     setModel,
     setSize,
+    reset,
     frameRequestExtra: (): { source: string; model: string; size: string } | null => {
       if (!state.selectedModel || !state.size) return null;
       return { source: PLATFORM_LAYER_SPLIT_SOURCE, model: state.selectedModel, size: state.size };

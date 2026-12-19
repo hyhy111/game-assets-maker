@@ -124,6 +124,8 @@ export async function renderSfc(path, {
     history: createMemoryHistory(),
     routes: [
       { path: '/', component: { render: () => null } },
+      { path: '/login', component: { render: () => null } },
+      { path: '/editor', component: { render: () => null } },
       { path: '/ai-creation', component: { render: () => null } },
       { path: '/ai-creation/source-media/:id', component: { render: () => null } },
       { path: '/ai-creation/settings', component: { render: () => null } },
