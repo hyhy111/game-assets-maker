@@ -89,14 +89,7 @@
           @logout="handleLogout"
         />
 
-        <button
-          type="button"
-          class="control-tooltip control-tooltip--below p-2 rounded-lg hover:bg-dark-border text-gray-400 hover:text-white transition-colors"
-          :aria-label="locale === 'zh-CN' ? 'Switch to English' : '切换到中文'"
-          @click="toggleLocale"
-        >
-          <Languages class="w-5 h-5" />
-        </button>
+        <LanguageMenu />
 
         <button
           v-if="projectStore.currentProject && router.currentRoute.value.path !== '/editor'"
@@ -158,14 +151,14 @@ import { useRouter } from 'vue-router';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { CircleUserRound, FolderOpen, Settings, Home, Languages } from 'lucide-vue-next';
+import { CircleUserRound, FolderOpen, Settings, Home } from 'lucide-vue-next';
 import { useProjectStore } from '@/stores/project';
 import { useProcessStore } from '@/stores/process';
 import { useAuthStore } from '@/stores/auth';
 import { useBillingStore } from '@/stores/billing';
 import { useUpdateStore } from '@/stores/updates';
 import { api } from '@/api';
-import { toggleLocale } from '@/locales';
+import LanguageMenu from './LanguageMenu.vue';
 import { openSubscriptionPage } from '@/composables/useSubscriptionPage';
 import { decideActivationRefresh } from '@/window-activation';
 import CreditDetailPopover from './CreditDetailPopover.vue';
@@ -184,7 +177,7 @@ const processStore = useProcessStore();
 const authStore = useAuthStore();
 const billingStore = useBillingStore();
 const updateStore = useUpdateStore();
-const { locale, t } = useI18n();
+const { t } = useI18n();
 
 const { currentProject } = storeToRefs(projectStore);
 const { isProcessing } = storeToRefs(processStore);

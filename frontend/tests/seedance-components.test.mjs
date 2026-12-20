@@ -50,11 +50,12 @@ test('shared Seedance header removes section navigation and retains global actio
   assert.match(html, /aria-label="设置"/);
   assert.match(html, /aria-label="返回动画库"/);
   assert.match(html, /lucide-languages/);
+  assert.match(html, /aria-haspopup="listbox"/);
   assert.match(html, /lucide-settings/);
   assert.match(html, /lucide-home-icon/);
   assert.match(html, /sticky top-0 z-30/);
   assert.doesNotMatch(html, /<nav/);
-  assert.match(html, /<button type="button"[^>]*aria-label="Switch to English"/);
+  assert.match(html, /<button[^>]*aria-label="语言 · 简体中文"[^>]*/);
 });
 
 test('Seedance create screen uses one compact composer with collapsed parameters', async () => {

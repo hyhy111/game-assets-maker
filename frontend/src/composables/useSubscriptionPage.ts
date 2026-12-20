@@ -17,6 +17,7 @@
 import { fetchSubscriptionPageUrl } from '@/api/billing';
 import { getToken } from '@/api/http';
 import { isApiAvailable } from '@/api';
+import { subscriptionLanguage } from '@/locales/preferences';
 import { getLocale } from '@/locales';
 
 /** pywebview 桥动态调用（隔离窗开窗函数） */
@@ -50,7 +51,7 @@ export async function openSubscriptionPage(): Promise<void> {
   }
 
   const target = new URL(url);
-  const language = getLocale() === 'en' ? 'en' : 'zh';
+  const language = subscriptionLanguage(getLocale());
   // The official website proxies checkout and serves its English dictionary.
   if (language === 'en'
     && target.origin === 'https://ffnapp.forfunerai.com'

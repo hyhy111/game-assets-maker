@@ -283,11 +283,13 @@ test('selecting a reference image stores the picked path and a thumbnail preview
     setActivePinia(createPinia());
     const store = useSeedreamStore();
 
+    // Scope the assertion to this action, excluding auth syncs during module setup.
+    const start = bridge.calls.length;
     const selection = await store.selectReferenceImage();
 
     assert.deepEqual(selection, { path: '/tmp/picked.png', previewUrl: 'data:image/png;base64,dGh1bWI=' });
     assert.deepEqual(
-      bridge.calls.map((call) => call.method),
+      bridge.calls.slice(start).map((call) => call.method),
       ['seedream_select_image_file', 'get_frame_thumbnail'],
     );
   } finally {

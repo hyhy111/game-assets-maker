@@ -29,3 +29,14 @@ test('locale toggle switches in both directions on consecutive clicks', async ()
   toggleLocale();
   assert.equal(getLocale(), 'zh-CN');
 });
+test('manual selection survives inaccessible storage during the session', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw Error('blocked') } });
+  try {
+    const { setLocale, getLocale } = await vite.ssrLoadModule('/src/locales/index.ts?blocked');
+    setLocale('fr');
+    assert.equal(getLocale(), 'fr');
+  } finally {
+    Object.defineProperty(globalThis, 'localStorage', descriptor);
+  }
+});
