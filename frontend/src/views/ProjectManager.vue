@@ -1170,7 +1170,7 @@ const migrationRoleOptions = computed(() => {
       roles.add(role);
     }
   }
-  return Array.from(roles).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  return Array.from(roles).sort((a, b) => a.localeCompare(b, locale.value));
 });
 const migrationRoleSelectOptions = computed(() => migrationRoleOptions.value.map(role => ({
   value: role,

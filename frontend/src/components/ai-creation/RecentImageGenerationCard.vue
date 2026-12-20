@@ -182,7 +182,7 @@ function startImageDrag(event: DragEvent, attempt: SeedreamAttempt | null) {
 function formatDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(locale.value === 'zh-CN' ? 'zh-CN' : 'en-US', {
+  return date.toLocaleString(locale.value, {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
   });
 }

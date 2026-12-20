@@ -11,7 +11,8 @@
     "lint:fix": "eslint src/ --fix",
     "typecheck": "vue-tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/**/*.test.mjs",
-    "format": "prettier --write src/"
+    "format": "prettier --write src/",
+    "i18n:check": "node --experimental-strip-types scripts/locales.mjs"
   },
   "dependencies": {
     "@headlessui/vue": "^1.7.16",

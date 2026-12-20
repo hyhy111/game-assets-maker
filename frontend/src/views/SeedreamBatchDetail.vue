@@ -524,7 +524,7 @@ import { batchStatus, formatElapsed, isBatchDeletable } from '@/seedream-ui';
 import { useSeedreamStore } from '@/stores/seedream';
 import type { GenerationLayout, SeedreamAttempt, SeedreamBatch, SeedreamBatchStatus } from '@/types';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { modelName } = useModelDisplayName();
 const route = useRoute();
 const router = useRouter();
@@ -739,7 +739,7 @@ function attemptLoadingMessage(attempt: SeedreamAttempt): string {
 function tokensLabel(attempt: SeedreamAttempt): string {
   const tokens = attempt.total_tokens;
   return typeof tokens === 'number'
-    ? tokens.toLocaleString('en-US')
+    ? tokens.toLocaleString(locale.value)
     : t('seedream.detail.tokensUnavailable');
 }
 

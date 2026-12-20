@@ -205,7 +205,7 @@ function formatCreated(iso: string): string {
   try {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return iso;
-    return date.toLocaleString(locale.value === 'zh-CN' ? 'zh-CN' : 'en-US', {
+    return date.toLocaleString(locale.value, {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
