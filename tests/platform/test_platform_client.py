@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from platform_test_helpers import FakeTransport, ajax_error, ajax_ok, json_response
@@ -12,6 +14,7 @@ from backend.platform.client import (
     PlatformError,
     PlatformResponseError,
     PlatformUnauthorizedError,
+    UrllibTransport,
     new_idem_key,
 )
 
@@ -29,9 +32,14 @@ def test_new_idem_key_format_and_uniqueness():
 
 
 def test_upload_asset_posts_multipart_and_returns_asset_id(png_file):
-    transport = FakeTransport(
-        lambda method, url, headers, body: ajax_ok({"assetId": "7788", "format": "png", "width": 64, "height": 64})
-    )
+    """老后端（无 /cos-upload，返回 HTTP 404）自动回退老 multipart 上传。"""
+
+    def handler(method, url, headers, body):
+        if url.endswith("/app/gen/assets/cos-upload"):
+            return ajax_error(404, "Not Found", status=404)
+        return ajax_ok({"assetId": "7788", "format": "png", "width": 64, "height": 64})
+
+    transport = FakeTransport(handler)
     client = make_client(transport)
     asset = client.upload_asset(png_file)
 
@@ -42,6 +50,87 @@ def test_upload_asset_posts_multipart_and_returns_asset_id(png_file):
     assert headers["Content-Type"].startswith("multipart/form-data; boundary=")
     assert b'name="file"; filename="input.png"' in body
     assert asset["assetId"] == "7788"
+    assert client._cos_upload_mode is False
+
+    # 第二次上传直接走老通道，不再探测 cos-upload
+    transport.requests.clear()
+    client.upload_asset(png_file)
+    assert len(transport.requests) == 1
+    assert transport.last[1] == "http://platform.test/app/gen/assets"
+
+
+@pytest.mark.parametrize("redirect_status", [302, 303])
+def test_post_form_upload_never_sends_authorization_orders_file_last_and_ignores_redirect(
+    tmp_path, monkeypatch, redirect_status
+):
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    received: list[tuple[str, dict, bytes]] = []
+    redirect_hits: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            if self.path == "/redirect-target":
+                redirect_hits.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"redirected")
+                return
+            received.append((self.path, dict(self.headers.items()), raw))
+            self.send_response(redirect_status)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/redirect-target")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        fields = {
+            "key": "gen-input/202612/1/2.png",
+            "Content-Type": "image/png",
+            "success_action_status": "200",
+            "policy": "eyJleHBpcmF0aW9uIjoidGVzdCJ9",
+            "q-signature": "deadbeef",
+        }
+        data = b"\x89PNG\r\n\x1a\n" + b"payload-bytes" * 32
+        resp = UrllibTransport().post_form_upload(
+            url, fields, "file", "input.png", "image/png", data, 10.0
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    assert resp.status == redirect_status
+    assert len(received) == 1, "客户端必须只发 1 次请求，不跟随 302/303"
+    assert redirect_hits == []
+
+    _path, headers, body = received[0]
+    lower_headers = {k.lower(): v for k, v in headers.items()}
+    assert "authorization" not in lower_headers
+    assert "cookie" not in lower_headers
+    content_type = lower_headers["content-type"]
+    assert content_type.startswith("multipart/form-data; boundary=")
+    boundary = content_type.split("boundary=", 1)[1].encode()
+
+    raw_parts = body.split(b"--" + boundary)
+    parts = [p for p in raw_parts[1:-1] if p not in (b"\r\n", b"--\r\n")]
+    assert len(parts) == len(fields) + 1
+    for part, (name, value) in zip(parts[:-1], fields.items()):
+        assert f'name="{name}"\r\n'.encode() in part
+        assert not name.encode() == b"file"
+        assert part.endswith(f"\r\n\r\n{value}\r\n".encode())
+    last = parts[-1]
+    assert b'name="file"; filename="input.png"\r\n' in last
+    assert b"Content-Type: image/png\r\n\r\n" in last
+    assert last.endswith(b"\r\n\r\n" + data + b"\r\n")
 
 
 def test_upload_asset_rejects_oversized_file(tmp_path, monkeypatch):

@@ -9,10 +9,13 @@ HTTP/body 401 raises PlatformUnauthorizedError so callers can trigger re-login.
 from __future__ import annotations
 
 import json
+import logging
 import mimetypes
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -22,10 +25,93 @@ from backend.http_tls import create_ssl_context
 from backend.platform.trace import trace_failure, trace_success
 from src.utils.diagnostics import logged_urlopen, record_job_failure, record_network_error
 
+_logger = logging.getLogger(__name__)
+
 _DEFAULT_TIMEOUT_SECONDS = 30.0
 _IMAGE_GENERATION_TIMEOUT_SECONDS = 1500.0  # sync endpoint can hold minutes
 # 与 image_input.MAX_IMAGE_BYTES 同值同语义（服务端 GenAssetService 也是 10MB）
 _MAX_ASSET_BYTES = 10 * 1024 * 1024
+
+
+class _CosCapabilityUnavailable(Exception):
+    """COS apply endpoint is missing (HTTP 404) or disabled (business code 404)."""
+
+
+class _CosTransientUploadError(Exception):
+    """COS form POST hit a network error/timeout or HTTP 5xx; eligible for one retry then fallback."""
+
+    def __init__(self, cos_key: str, detail: str) -> None:
+        self.cos_key = cos_key
+        self.detail = detail
+        super().__init__(detail)
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Return 3xx responses directly instead of following redirects."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _encode_multipart_form(
+    fields: dict[str, str], file_field: str, filename: str, content_type: str, data: bytes
+) -> tuple[bytes, str]:
+    """Encode COS POST form: fields in dict order first, file part last with filename + Content-Type."""
+    boundary = uuid4().hex
+    safe_name = str(filename).replace("\r", "").replace("\n", "").replace('"', "_") or "image"
+    chunks: list[bytes] = []
+    for name, value in fields.items():
+        safe_field = str(name).replace("\r", "").replace("\n", "").replace('"', "_")
+        text_value = str(value).replace("\r", "").replace("\n", "")
+        chunks.append(
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="{safe_field}"\r\n'
+                f"\r\n"
+                f"{text_value}\r\n"
+            ).encode("utf-8")
+        )
+    chunks.append(
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{file_field}"; filename="{safe_name}"\r\n'
+            f"Content-Type: {content_type}\r\n\r\n"
+        ).encode("utf-8")
+        + data
+        + b"\r\n"
+    )
+    chunks.append(f"--{boundary}--\r\n".encode("ascii"))
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def _cos_error_summary(response: HttpResponse) -> tuple[str, str]:
+    """Extract COS XML <Code>/<Message> (truncated to 200 chars) without touching request fields/policy."""
+    text = response.body[:65536].decode("utf-8", errors="replace")
+    code = ""
+    message = ""
+    stripped = text.lstrip()
+    if stripped.startswith("<"):
+        try:
+            root = ET.fromstring(stripped)
+            for child in root.iter():
+                tag = child.tag.rsplit("}", 1)[-1] if isinstance(child.tag, str) else ""
+                value = (child.text or "").strip()
+                if tag == "Code" and value and not code:
+                    code = value
+                elif tag == "Message" and value and not message:
+                    message = value
+        except ET.ParseError:
+            pass
+    if not code:
+        match = re.search(r"<Code>\s*([^<]+?)\s*</Code>", text)
+        code = match.group(1) if match else f"HTTP_{response.status}"
+    if not message:
+        match = re.search(r"<Message>\s*([^<]+?)\s*</Message>", text)
+        if match:
+            message = match.group(1)
+        elif not code.startswith("HTTP_"):
+            message = text.strip()[:200]
+    return code[:200], message[:200]
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +139,40 @@ class UrllibTransport:
                 return HttpResponse(response.status, dict(response.headers.items()), response.read())
         except urllib.error.HTTPError as error:
             return HttpResponse(error.code, dict(error.headers.items()) if error.headers else {}, error.read())
+
+    def post_form_upload(
+        self,
+        url: str,
+        fields: dict[str, str],
+        file_field: str,
+        filename: str,
+        content_type: str,
+        data: bytes,
+        timeout: float,
+    ) -> HttpResponse:
+        """POST multipart form to COS with credentials in fields and NO Authorization header.
+
+        Redirects are never followed (3xx returned as-is). Body/fields (policy, q-signature)
+        are never written to logs; only the query-free bucket URL is recorded on network errors.
+        """
+        body, form_content_type = _encode_multipart_form(fields, file_field, filename, content_type, data)
+        headers = {
+            "Content-Type": form_content_type,
+            "Content-Length": str(len(body)),
+        }
+        opener = urllib.request.build_opener(
+            _NoRedirectHandler(),
+            urllib.request.HTTPSHandler(context=create_ssl_context()),
+        )
+        request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                return HttpResponse(response.status, dict(response.headers.items()), response.read())
+        except urllib.error.HTTPError as error:
+            return HttpResponse(error.code, dict(error.headers.items()) if error.headers else {}, error.read())
+        except urllib.error.URLError as error:
+            record_network_error("POST", url.split("?", 1)[0], error)
+            raise
 
 
 class PlatformError(RuntimeError):
@@ -93,6 +213,8 @@ class PlatformClient:
         self._token = token
         self._transport = transport or UrllibTransport()
         self._timeout = timeout
+        # None=未探测；True=后端支持 COS 直传；False=本实例内固定走老 multipart 上传
+        self._cos_upload_mode: bool | None = None
 
     @property
     def base_url(self) -> str:
@@ -111,7 +233,12 @@ class PlatformClient:
     # ---- assets ----
 
     def upload_asset(self, path: Path) -> dict[str, Any]:
-        """Upload a local image and return the AppGenAsset record (assetId as str)."""
+        """Upload a local image and return the AppGenAsset record (assetId as str).
+
+        Prefers COS direct upload when the server supports it; falls back to legacy
+        server multipart strictly per the adaptive fallback matrix (never to bypass
+        401/parameter/format/size/confirm validation errors).
+        """
         file_path = Path(path)
         size = file_path.stat().st_size
         if size <= 0:
@@ -119,6 +246,28 @@ class PlatformClient:
         if size >= _MAX_ASSET_BYTES:
             # 与另两处统一用 ">="：恰好等于上限的图不应通过客户端预检、却被服务端拒绝
             raise ValueError("Upload asset must be smaller than 10 MB")
+        if self._cos_upload_mode is False:
+            return self._upload_asset_multipart_legacy(file_path)
+        for attempt in range(2):
+            try:
+                result = self._try_cos_upload(file_path, size)
+            except _CosCapabilityUnavailable:
+                self._cos_upload_mode = False
+                _logger.info("COS 直传不可用（接口 404 或未开启），本实例后续直接使用 multipart 上传")
+                return self._upload_asset_multipart_legacy(file_path)
+            except _CosTransientUploadError as error:
+                if attempt == 0:
+                    _logger.warning("COS 直传失败（key=%s），重新申请签名重试一次：%s", error.cos_key, error.detail)
+                    continue
+                # 不置 _cos_upload_mode=False：仅本次回退，下次上传仍优先 COS
+                _logger.warning("COS 直传重试仍失败，本次回退服务器上传（保留 COS 能力缓存）：%s", error.detail)
+                return self._upload_asset_multipart_legacy(file_path)
+            self._cos_upload_mode = True
+            return result
+        return self._upload_asset_multipart_legacy(file_path)
+
+    def _upload_asset_multipart_legacy(self, path: Path) -> dict[str, Any]:
+        file_path = Path(path)
         content_type = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
         boundary = uuid4().hex
         head = (
@@ -134,6 +283,117 @@ class PlatformClient:
         if not isinstance(asset_id, str) or not asset_id:
             raise PlatformResponseError("Platform asset response has no assetId")
         return data
+
+    def _try_cos_upload(self, file_path: Path, size: int) -> dict[str, Any]:
+        content_type = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
+        try:
+            apply_data = self._apply_cos_upload(file_path, size, content_type)
+        except PlatformError as error:
+            if not isinstance(error, PlatformUnauthorizedError) and (
+                error.status == 404 or str(error.code) == "404"
+            ):
+                raise _CosCapabilityUnavailable(str(error)) from error
+            raise
+
+        asset_id = apply_data.get("assetId")
+        if isinstance(asset_id, int) and not isinstance(asset_id, bool):
+            asset_id = str(asset_id)
+        upload_url = apply_data.get("uploadUrl")
+        fields = apply_data.get("fields")
+        cos_content_type = apply_data.get("contentType")
+        if not isinstance(asset_id, str) or not asset_id:
+            raise PlatformResponseError("COS apply response has no assetId")
+        if (
+            not isinstance(upload_url, str)
+            or not upload_url
+            or urllib.parse.urlsplit(upload_url).scheme not in {"http", "https"}
+        ):
+            raise PlatformResponseError("COS apply response has invalid uploadUrl")
+        if (
+            not isinstance(fields, dict)
+            or not fields
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in fields.items())
+        ):
+            raise PlatformResponseError("COS apply response has invalid fields")
+        if not isinstance(cos_content_type, str) or not cos_content_type:
+            cos_content_type = content_type
+
+        self._cos_upload_mode = True
+        cos_key = fields.get("key", "")
+        upload_timeout = max(self._timeout, 120.0)
+        raw = file_path.read_bytes()
+        try:
+            post_form = getattr(self._transport, "post_form_upload", None)
+            if callable(post_form):
+                response = post_form(
+                    upload_url, fields, "file", file_path.name, cos_content_type, raw, upload_timeout
+                )
+            else:
+                # 测试替身只有 request() 时的鸭子类型回退：headers 只有 Content-Type，绝不带 Authorization
+                form_body, form_content_type = _encode_multipart_form(
+                    fields, "file", file_path.name, cos_content_type, raw
+                )
+                response = self._transport.request(
+                    "POST", upload_url, {"Content-Type": form_content_type}, form_body, upload_timeout
+                )
+        except urllib.error.HTTPError as error:
+            response = HttpResponse(
+                error.code, dict(error.headers.items()) if error.headers else {}, error.read()
+            )
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            raise _CosTransientUploadError(
+                cos_key, f"COS 表单上传网络异常 {type(error).__name__}: {error}"
+            ) from error
+
+        if not (200 <= response.status < 300):
+            code, message = _cos_error_summary(response)
+            summary = f"COS 表单上传失败 HTTP {response.status}: {code} {message}".strip()
+            if response.status >= 500:
+                raise _CosTransientUploadError(cos_key, summary)
+            # 4xx/3xx（如策略拒收、签名不符、重定向）绝不回退绕过
+            raise PlatformError(response.status, code, summary)
+
+        data = self._request(
+            "POST",
+            f"/app/gen/assets/{urllib.parse.quote(asset_id, safe='')}/cos-complete",
+            body=b"{}",
+            headers=self._headers(),
+            timeout=self._timeout,
+        )
+        confirmed_id = data.get("assetId")
+        if isinstance(confirmed_id, int) and not isinstance(confirmed_id, bool):
+            confirmed_id = str(confirmed_id)
+            data = {**data, "assetId": confirmed_id}
+        if not isinstance(confirmed_id, str) or not confirmed_id:
+            raise PlatformResponseError("COS complete response has no assetId")
+        return data
+
+    def _apply_cos_upload(self, file_path: Path, size: int, content_type: str) -> dict[str, Any]:
+        path = "/app/gen/assets/cos-upload"
+        body = self._json_body({"byteSize": size, "contentType": content_type, "fileName": file_path.name})
+        try:
+            response = self._transport.request("POST", self._url(path), self._headers(), body, self._timeout)
+            if response.status == 404:
+                raise _CosCapabilityUnavailable("COS apply returned HTTP 404")
+            data = self._json_body_response(response)
+            if data.get("code") != 200:
+                raise self._ajax_error(response, data)
+            payload = data.get("data")
+            if not isinstance(payload, dict) or not payload:
+                raise PlatformResponseError("Platform COS apply response has no data object")
+        except Exception as error:
+            trace_failure("POST", path, type(error).__name__, str(error), secret=self._token)
+            record_network_error(
+                "POST",
+                self._url(path),
+                error,
+                secrets=(self._token,),
+                code=getattr(error, "code", None),
+                http_status=getattr(error, "status", None),
+            )
+            raise
+        trace_success("POST", path, response.status, data.get("code"), payload, secret=self._token)
+        return payload
 
     # ---- video jobs ----
 
