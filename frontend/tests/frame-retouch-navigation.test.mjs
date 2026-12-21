@@ -380,3 +380,13 @@ test('W/E/V switch frame tools and ignore text entry, modifiers, other steps and
     else globalThis.Element = previousElement;
   }
 });
+
+test('frame hiding becomes available after extraction without enabling retouch', () => {
+  const state = editor(2, false, false);
+  assert.equal(state.frameVisibilityEnabled.value, false);
+  state.currentProject.value.steps[1] = { completed: true };
+  assert.equal(state.frameVisibilityEnabled.value, true);
+  assert.equal(state.frameRetouchEnabled.value, false);
+  state.currentStep.value = 1;
+  assert.equal(state.frameVisibilityEnabled.value, false);
+});

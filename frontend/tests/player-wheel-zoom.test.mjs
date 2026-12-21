@@ -22,7 +22,7 @@ async function player(editing, step = editing ? 3 : 1) {
   const props = {editing};
   const setup = new Function('ref','computed','watch','onMounted','onUnmounted','storeToRefs','usePlayerStore',
     'useI18n','defineProps','withDefaults','defineEmits','ZoomIn','ZoomOut','Scan',
-    `${javascript}\nreturn {containerRef, canvasRef, handleWheel, handleKeydown, handleKeyup, handleMouseDown, handleMouseMove, handleMouseUp, zoomControls};`);
+    `${javascript}\nreturn {containerRef, canvasRef, rightCanvasRef, handleWheel, handleKeydown, handleKeyup, handleMouseDown, handleMouseMove, handleMouseUp, zoomControls};`);
   const bindings = setup(ref,computed,()=>{},()=>{},()=>{},storeToRefs,()=>store,()=>({t:k=>k}),
     ()=>props, p=>p,()=>()=>{},null,null,null);
   bindings.containerRef.value = {getBoundingClientRect:()=>({left:100,top:50,width:800,height:600})};
@@ -231,3 +231,19 @@ for (const editing of [false, true]) {
     }
   });
 }
+
+
+test('comparison fits both images in half the viewport and anchors wheel zoom to either pane', async () => {
+  const {store, wheel, canvasRef, rightCanvasRef, zoomControls} = await player(false, 2);
+  store.frames = [{filename:'a.png', path:'left', comparisonPaths:['left', 'right']}];
+  canvasRef.value = {width:500,height:400};
+  rightCanvasRef.value = {width:800,height:400};
+  const reset = zoomControls.find(control=>control.action==='reset').handler;
+  for (const x of [300, 700]) {
+    reset();
+    assert.equal(store.zoom, (400-32)/800);
+    wheel(-1, x + 40, 350);
+    assert.ok(Math.abs(store.panX + 4) < 1e-9);
+    assert.equal(store.panY, 0);
+  }
+});

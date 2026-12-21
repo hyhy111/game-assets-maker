@@ -681,6 +681,10 @@ def test_full_rembg_pipeline(api, test_assets, asset_catalog):
     )
     assert wait_for_task(api, step1, timeout=20)["status"] == "completed"
 
+    extracted = api.get_frames(project["id"], 1, use_cache=False)["frames"]
+    expected = [frame["filename"] for frame in extracted]
+    if len(expected) > 1:
+        api.set_frame_hidden(project["id"], expected.pop(1), True)
     wait_for_model(api)
     step2 = api.start_processing(
         project["id"],
@@ -710,6 +714,10 @@ def test_full_rembg_pipeline(api, test_assets, asset_catalog):
 
     frames = api.get_frames(project["id"], 3, page=1, page_size=10)
     assert frames["total"] > 0
+    assert [frame["filename"] for frame in frames["frames"]] == expected
+    assert frames["timeline_total"] == len(extracted)
+    output = Path(project["path"]) / "output" / "02_no_bg"
+    assert sorted(frame.name for frame in output.glob("*.png")) == expected
 
 
 def test_frontend_build(repo_root):

@@ -105,6 +105,13 @@ class FrameAPI:
         # Step 2/3 share a project-level non-destructive visibility list.
         all_frame_files = sorted(cache_frames or frames_dir.glob("*.png"))
         hidden_frames = set(get_hidden_frame_names(project_path)) if step in {2, 3} else set()
+        if hidden_frames:
+            # Cutout batches omit hidden inputs. Keep their original timeline slots and thumbnails.
+            missing = hidden_frames.difference(frame.name for frame in all_frame_files)
+            if missing:
+                originals = (project_path / "output" / "01_frames").glob("frame_*.png")
+                all_frame_files.extend(frame for frame in originals if frame.name in missing)
+                all_frame_files.sort(key=lambda frame: frame.name)
         frame_files = []
         hidden_previews = []
         for timeline_index, frame in enumerate(all_frame_files):

@@ -10,26 +10,56 @@
     </div>
 
     <div class="space-y-2">
-      <span class="block text-sm font-medium text-gray-300">{{ t('step2.model') }}</span>
+      <span class="block text-sm font-medium text-gray-300">{{ t('step2.method') }}</span>
       <div
-        class="grid grid-cols-3 gap-1 rounded-xl bg-black/15 p-1"
+        class="flex gap-1 rounded-xl bg-black/15 p-1"
         role="group"
-        :aria-label="t('step2.model')"
+        :aria-label="t('step2.method')"
       >
         <button
           v-for="option in modelOptions"
           :key="option.value"
           type="button"
-          class="rounded-lg px-2 py-2 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-30"
+          class="relative flex-auto whitespace-nowrap rounded-lg px-1 py-2 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-30"
           :class="selectedModel === option.value
             ? 'bg-primary/20 text-primary-200 shadow-sm'
             : 'text-gray-400 hover:bg-white/[0.05] hover:text-gray-200'"
-          :disabled="isProcessing || aiSplitState.running"
+          :disabled="isProcessing || batchBusy"
           :aria-pressed="selectedModel === option.value"
           :data-test="`background-model-${option.value}`"
           @click="setModel(option.value)"
         >
           {{ option.label }}
+          <span
+            v-if="option.value === 'ai-layer-split' && isAiModel && cloudModelName"
+            :key="modelCue"
+            class="pointer-events-none absolute bottom-full right-1/4 flex w-max translate-x-[3px] items-start gap-1 font-normal text-primary"
+            :class="{ 'model-cue': modelCue > 0 }"
+          >
+            <span
+              class="-mt-0.5 max-w-24 truncate"
+              data-test="cloud-model-name"
+            >{{ cloudModelName }}</span>
+            <svg
+              class="h-7 w-[34px] shrink-0"
+              viewBox="0 0 34 28"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1.7"
+              aria-hidden="true"
+            >
+              <path
+                pathLength="1"
+                d="M31 26 C29 14 18 4.5 3 6"
+              />
+              <path
+                pathLength="1"
+                d="M11 1.5 Q7 4.5 2.5 6 Q6.5 8 10 12"
+              />
+            </svg>
+          </span>
         </button>
       </div>
     </div>
@@ -52,19 +82,7 @@
     <!-- Canvas Background Color Selector -->
     <div class="space-y-2">
       <label class="block text-sm font-medium text-gray-300">{{ t('step2.previewBgColor') }}</label>
-      <div class="flex gap-2">
-        <button
-          v-for="(colorValue, colorKey) in playerStore.canvasBgColors"
-          :key="colorKey"
-          :class="[
-            'w-8 h-8 rounded-lg border-2 transition-all',
-            playerStore.canvasBgColor === colorKey ? 'border-primary scale-110' : 'border-dark-border hover:border-gray-500'
-          ]"
-          :style="{ backgroundColor: colorValue }"
-          :aria-label="colorKey"
-          @click="playerStore.setCanvasBgColor(colorKey)"
-        />
-      </div>
+      <PreviewColors />
       <p class="text-xs text-gray-500">
         {{ t('step2.previewBgHint') }}
       </p>
@@ -283,16 +301,34 @@
       </p>
     </div>
 
+    <p
+      v-if="stepStatus?.count && stepStatus.source_matches === false && !isProcessing && !batchBusy"
+      class="text-xs text-warning-400"
+    >
+      {{ t('step2.outdatedCutout') }}
+    </p>
+
     <!-- Action buttons -->
     <div
       v-if="!isAiModel"
       class="space-y-3 pt-4"
     >
+      <LayerResultTools
+        v-if="!isProcessing && localResult && aiResults.length"
+        :current="localResult"
+        :results="comparisonResults"
+      />
       <p
         v-if="isStepCompleted && !isProcessing"
         class="text-xs text-gray-400"
       >
         {{ t(projectStore.isStepCompleted(3) ? 'step2.replaceWithPostProcess' : 'step2.replaceResult') }}
+      </p>
+      <p
+        v-if="hiddenFrames?.length && visibleFrameCount && !isProcessing && !visibilityUpdating"
+        class="text-xs text-gray-300"
+      >
+        {{ t('step2.visibleInputCount', { count: visibleFrameCount }) }}
       </p>
       <Button
         block
@@ -305,7 +341,7 @@
         {{ isStepCompleted ? t('step2.reProcess') : t('step2.startProcessing') }}
       </Button>
       <p
-        v-if="step1Completed && !canProcess && !isProcessing"
+        v-if="step1Completed && !canProcess && !isProcessing && !inputBlocked"
         class="text-center text-xs text-gray-500"
       >
         {{ t('modelStatus.step2Blocked') }}
@@ -326,89 +362,41 @@
     </div>
 
     <div
-      v-if="isAiModel && aiSplitOpen"
+      v-if="isAiModel"
       class="space-y-3 pt-4 border-t border-dark-border"
       data-test="ai-split-panel"
     >
       <div
         v-if="aiResults.length"
-        class="space-y-2 rounded-lg bg-dark-bg p-3"
+        class="space-y-2"
       >
-        <label class="block text-sm font-medium text-gray-300">{{ t('step2.aiSplit.history') }}</label>
-        <select
-          :value="selectedAiResult"
-          class="w-full rounded-lg border border-dark-border bg-dark-surface px-2 py-2 text-sm text-gray-100"
+        <span class="block text-sm font-medium text-gray-300">{{ t('step2.aiSplit.history') }}</span>
+        <Select
+          :model-value="selectedAiResult"
+          :options="historyOptions"
+          :disabled="batchBusy"
+          :aria-label="t('step2.aiSplit.history')"
           data-test="ai-result-history"
-          @change="onAiHistoryChange"
-        >
-          <option
-            v-for="result in aiResults"
-            :key="result.result_id"
-            :value="result.result_id"
-          >
-            {{ result.name ? result.name + ' · ' : '' }}{{ result.result_id }} · {{ formatAiResultTime(result.created_at) }} · {{ result.frame_count }} {{ t('step2.aiSplit.frames') }}<template v-if="!result.source_matches">
-              · {{ t('step2.aiSplit.previousResult') }}
-            </template>
-          </option>
-        </select>
-        <LayerResultTools
-          v-if="selectedAiResultRecord && projectStore.currentProject"
-          :key="selectedAiResultRecord.path"
-          :project-path="projectStore.currentProject.path"
-          :current="selectedAiResultRecord"
-          :results="aiResults"
-          :frame="aiPreviewFrame"
-          @rename="selectedAiResultRecord.name = $event"
-          @preview="previewCalibrationFrame"
+          @update:model-value="selectAiResult(String($event))"
         />
-        <Button
-          variant="secondary"
-          :disabled="!selectedAiResult || aiSplitState.running"
-          data-test="ai-result-restore"
-          @click="restoreSelectedAiResult"
-        >
-          {{ t('step2.aiSplit.restore') }}
-        </Button>
-        <div
-          v-if="selectedAiResultRecord"
-          class="grid grid-cols-2 gap-2"
-        >
-          <select
-            v-model="aiPreviewFrame"
-            :aria-label="t('step2.aiSplit.previewFrame')"
-            class="rounded-lg border border-dark-border bg-dark-surface px-2 py-1.5 text-xs text-gray-100"
-          >
-            <option
-              v-for="filename in selectedAiResultRecord.frames"
-              :key="filename"
-              :value="filename"
-            >
-              {{ filename }}
-            </option>
-          </select>
-          <select
-            v-model="aiLayerKind"
-            :aria-label="t('step2.aiSplit.previewLayer')"
-            class="rounded-lg border border-dark-border bg-dark-surface px-2 py-1.5 text-xs text-gray-100"
-          >
-            <option value="foreground">
-              {{ t('step2.aiSplit.composite') }}
-            </option>
-            <option value="layer">
-              {{ t('step2.aiSplit.foregroundLayer') }}
-            </option>
-            <option value="base">
-              {{ t('step2.aiSplit.baseLayer') }}
-            </option>
-          </select>
-          <img
-            v-if="aiLayerUrl"
-            :src="aiLayerUrl"
-            :alt="t('step2.aiSplit.previewLayer')"
-            class="col-span-2 max-h-48 w-full rounded-lg bg-black/20 object-contain"
-            data-test="ai-layer-preview"
-          >
-        </div>
+        <LayerResultTools
+          v-if="selectedAiResultRecord && !batchBusy"
+          :key="selectedAiResultRecord.path"
+          :current="selectedAiResultRecord"
+          :results="comparisonResults"
+        />
+      </div>
+
+      <div class="space-y-2">
+        <span class="block text-sm font-medium text-gray-300">{{ t('aiCreation.generationSource') }}</span>
+        <Select
+          :model-value="generationSource"
+          :options="sourceOptions"
+          :disabled="batchBusy"
+          :aria-label="t('aiCreation.generationSource')"
+          data-test="ai-split-source"
+          @update:model-value="selectSource"
+        />
       </div>
 
       <template v-if="!batchBusy">
@@ -422,25 +410,21 @@
             {{ t('step2.aiSplit.unfinished', { id: batch.batch_id, done: batch.completed_count, total: batch.completed_count + batch.remaining.length }) }}
           </p>
           <p
-            class="line-clamp-2 break-words text-gray-400"
-            :title="batch.prompt"
-          >
-            {{ batch.prompt }}
-          </p>
-          <p
             v-if="batch.unknown_frame"
             class="break-all text-warning-400"
           >
             {{ t('step2.aiSplit.unknown', { frame: batch.unknown_frame }) }}
           </p>
           <template v-else>
-            <p>{{ t('step2.aiSplit.remaining', { count: paidFrames(batch), credits: paidFrames(batch) * (isPlatformSource ? (platformSplit.quote ?? prechargeCredits) : prechargeCredits) }) }}</p>
+            <p v-if="paidFrames(batch)">
+              {{ costLabel(paidFrames(batch)) }}
+            </p>
             <Button
               :disabled="resumeBatchDisabled(batch)"
               data-test="ai-resume"
               @click="resumeBatch(batch)"
             >
-              {{ t(batch.remaining.length ? 'step2.aiSplit.resume' : 'step2.aiSplit.publishOnly') }}
+              {{ t(!batch.remaining.length ? 'step2.aiSplit.publishOnly' : isKeySource && paidFrames(batch) ? 'step2.aiSplit.resumeKey' : 'step2.aiSplit.resume') }}
             </Button>
           </template>
         </div>
@@ -451,133 +435,46 @@
           {{ t('step2.aiSplit.fresh') }}
         </p>
       </template>
-      <div class="space-y-2" data-test="ai-split-source-group">
-        <span class="block text-xs font-medium text-gray-300">{{ t('aiCreation.generationSource') }}</span>
-        <div
-          class="grid grid-cols-2 gap-1 rounded-xl bg-black/15 p-1"
-          role="group"
-          :aria-label="t('aiCreation.generationSource')"
-        >
-          <button
-            v-for="option in aiSplitSourceOptions"
-            :key="option.value"
-            type="button"
-            class="rounded-lg px-2 py-2 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-            :class="aiSplitSource === option.value
-              ? 'bg-primary/20 text-primary-200 shadow-sm'
-              : 'text-gray-400 hover:bg-white/[0.05] hover:text-gray-200'"
-            :disabled="aiSplitState.running || batchBusy"
-            :aria-pressed="aiSplitSource === option.value"
-            :data-test="`ai-split-source-${option.value}`"
-            @click="selectAiSplitSource(option.value)"
-          >
-            {{ option.label }}
-          </button>
-        </div>
-      </div>
-      <template v-if="!isPlatformSource">
+      <template v-if="!batchBusy && (aiSplitFrames.length || !sourceFrames.length)">
         <p
+          v-if="!isKeySource && platformLoginRequired"
+          class="flex items-center justify-between gap-2 text-xs text-gray-300"
+          data-test="ai-split-platform-login-box"
+        >
+          {{ t('step2.aiSplit.platformLoginHint') }}
+          <Button
+            size="sm"
+            variant="secondary"
+            data-test="ai-split-go-login"
+            @click="goToPlatformLogin"
+          >
+            {{ t('step2.aiSplit.goLogin') }}
+          </Button>
+        </p>
+        <button
+          v-else-if="isKeySource && showCustomKeyRequired"
+          type="button"
+          class="text-xs text-primary-200 hover:underline"
+          data-test="ai-split-configure-key"
+          @click="router.push('/ai-creation/settings')"
+        >
+          {{ t('aiCreation.configureApiKey') }}
+        </button>
+        <p
+          v-else-if="aiSplitFrames.length"
           class="text-sm text-gray-300"
           data-test="ai-split-estimate"
         >
-          {{ t('step2.aiSplit.estimate', { count: aiSplitFrames.length, credits: aiSplitFrames.length * prechargeCredits }) }}
-        </p>
-        <p class="text-xs text-gray-500" data-test="ai-split-custom-key-note">
-          {{ t('step2.aiSplit.customKeyNote') }}
-        </p>
-        <div
-          v-if="showCustomKeyRequired"
-          class="space-y-2 rounded-lg border border-warning-400/30 bg-warning-400/5 p-2.5"
-          data-test="ai-split-key-required-box"
-        >
-          <p class="text-xs text-warning-400" data-test="ai-split-key-required-hint">
-            {{ t('step2.aiSplit.keyRequired') }}
-          </p>
-          <Button size="sm" variant="secondary" data-test="ai-split-go-settings" @click="goToApiKeySettings">
-            {{ t('step2.aiSplit.goSettingsKey') }}
-          </Button>
-        </div>
-      </template>
-      <template v-else>
-        <div
-          v-if="platformLoginRequired"
-          class="space-y-2 rounded-lg border border-warning-400/30 bg-warning-400/5 p-2.5"
-          data-test="ai-split-platform-login-box"
-        >
-          <p class="text-xs text-warning-400" data-test="ai-split-platform-login-hint">
-            {{ t('step2.aiSplit.platformLoginHint') }}
-          </p>
-          <Button size="sm" variant="secondary" data-test="ai-split-go-login" @click="goToPlatformLogin">
-            {{ t('step2.aiSplit.goLogin') }}
-          </Button>
-        </div>
-        <template v-else>
-        <div class="grid grid-cols-2 gap-2">
-          <div class="space-y-1">
-            <label class="block text-xs text-gray-400">{{ t('step2.model') }}</label>
-            <select
-              :value="platformSplit.selectedModel"
-              class="w-full rounded-lg border border-dark-border bg-dark-surface px-2 py-2 text-xs text-gray-100"
-              :disabled="aiSplitState.running || platformSplit.models.length === 0"
-              data-test="ai-split-platform-model"
-              @change="platformSplit.setModel(($event.target as HTMLSelectElement).value)"
-            >
-              <option
-                v-for="item in platformSplit.models"
-                :key="item.model"
-                :value="item.model"
-              >
-                {{ item.displayName || item.model }}
-              </option>
-            </select>
-          </div>
-          <div class="space-y-1">
-            <label class="block text-xs text-gray-400">{{ t('step2.aiSplit.sizeLabel') }}</label>
-            <select
-              :value="platformSplit.size"
-              class="w-full rounded-lg border border-dark-border bg-dark-surface px-2 py-2 text-xs text-gray-100"
-              :disabled="aiSplitState.running || platformSplit.models.length === 0"
-              data-test="ai-split-platform-size"
-              @change="platformSplit.setSize(($event.target as HTMLSelectElement).value)"
-            >
-              <option
-                v-for="sizeOption in platformSplit.sizesForCurrentModel()"
-                :key="sizeOption"
-                :value="sizeOption"
-              >
-                {{ sizeLabelText(sizeOption) }}
-              </option>
-            </select>
-          </div>
-        </div>
-        <p
-          class="text-sm text-gray-300"
-          data-test="ai-split-platform-estimate"
-        >
-          {{ t('step2.aiSplit.estimate', { count: aiSplitFrames.length, credits: platformSplit.quote === null ? '-' : aiSplitFrames.length * platformSplit.quote }) }}
+          {{ costLabel(aiSplitFrames.length) }}
         </p>
         <p
-          class="text-xs text-gray-400"
-          data-test="ai-split-platform-billing-notice"
+          v-if="aiSplitDisabledHint"
+          class="text-xs text-warning-400"
+          data-test="ai-split-disabled-hint"
         >
-          {{ platformSplit.billingNotice }}
+          {{ aiSplitDisabledHint }}
         </p>
-        </template>
       </template>
-      <p
-        v-if="aiSplitDisabledHint"
-        class="text-xs text-warning-400"
-        data-test="ai-split-disabled-hint"
-      >
-        {{ aiSplitDisabledHint }}
-      </p>
-      <textarea
-        v-model="aiSplitPrompt"
-        rows="3"
-        class="w-full px-3 py-2 bg-dark-surface border border-dark-border rounded-lg text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-        :disabled="aiSplitState.running"
-        data-test="ai-split-prompt"
-      />
       <div
         v-if="aiSplitState.running"
         class="space-y-2"
@@ -602,7 +499,7 @@
         v-else-if="aiSplitState.completed"
         class="p-2 text-xs text-success-500 bg-success-500/10 border border-success-500/30 rounded-lg"
       >
-        {{ t('step2.aiSplit.published', { result: selectedAiResult }) }}
+        {{ t('step2.aiSplit.published') }}
       </div>
       <div
         v-else-if="aiSplitState.cancelled"
@@ -613,11 +510,12 @@
       <div class="flex gap-2">
         <Button
           :loading="batchBusy"
-          :disabled="batchBusy || aiSplitDisabled || !aiSplitPrompt.trim() || aiSplitFrames.length === 0"
+          block
+          :disabled="batchBusy || aiSplitDisabled"
           data-test="ai-split-confirm"
           @click="startAiSplit()"
         >
-          {{ t('step2.aiSplit.confirm') }}
+          {{ t(isKeySource ? 'step2.aiSplit.confirmKey' : 'step2.aiSplit.confirm') }}
         </Button>
         <Button
           v-if="aiSplitState.running"
@@ -632,16 +530,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { Wand2, CheckCircle, X, RotateCcw, Square } from 'lucide-vue-next';
 import { api } from '@/api';
 import LayerResultTools from './LayerResultTools.vue';
+import PreviewColors from './PreviewColors.vue';
 import { useProjectStore } from '@/stores/project';
 import { useProcessStore, step2Defaults } from '@/stores/process';
 import { usePlayerStore } from '@/stores/player';
 import Button from '@/components/common/Button.vue';
+import Select from '@/components/common/Select.vue';
 import Switch from '@/components/common/Switch.vue';
 import Input from '@/components/common/Input.vue';
 import ModelStatusCard from '@/components/editor/ModelStatusCard.vue';
@@ -649,15 +549,17 @@ import GpuRuntimeCard from '@/components/editor/GpuRuntimeCard.vue';
 import { useConfigStore } from '@/stores/config';
 import { useAuthStore } from '@/stores/auth';
 import { useRoute, useRouter } from 'vue-router';
-import { LAYER_SPLIT_PRECHARGE_CREDITS, useLayerSplit } from '@/composables/useLayerSplit';
+import { useLayerSplit } from '@/composables/useLayerSplit';
 import {
   buildLayerSplitFramePayload,
-  sizeLabelText,
   usePlatformLayerSplit,
 } from '@/composables/usePlatformLayerSplit';
-import type { Frame, LayerResultRecord, PendingLayerBatch } from '@/types';
+import type { ComparisonResult, Frame, LayerResultRecord, PendingLayerBatch } from '@/types';
 import { backgroundModelName, canStartStep2, isBiRefNet } from '@/model-status';
+import { isSeedream55Model } from '@/seedream-ui';
 
+const props = defineProps<{ hiddenFrames?: string[]; visibilityUpdating?: boolean; visibleFrameCount?: number }>();
+const emit = defineEmits<{ cloudBusy: [busy: boolean] }>();
 const projectStore = useProjectStore();
 const processStore = useProcessStore();
 const { t } = useI18n();
@@ -671,15 +573,20 @@ const step1Completed = computed(() => projectStore.isStepCompleted(1));
 const stepStatus = computed(() => projectStore.currentProject?.steps?.['2']);
 const configStore = useConfigStore();
 const modelOptions = computed(() => [
-  ...(configStore.config?.background_models ?? ['u2net', 'birefnet-comfy'])
-    .reverse()
+  ...[...(configStore.config?.background_models ?? ['u2net', 'birefnet-comfy'])]
+    .sort((a, b) => Number(a === 'u2net') - Number(b === 'u2net'))
     .map(value => ({ value, label: backgroundModelName(value) })),
   { value: 'ai-layer-split', label: t('step2.aiSplit.title') },
 ]);
 const isAiModel = computed(() => selectedModel.value === 'ai-layer-split');
+const modelCue = ref(0);
 
 async function setModel(value: string | number) {
   if (!modelOptions.value.some(option => option.value === value)) return;
+  if (value === 'ai-layer-split') {
+    modelCue.value++;
+    if (isAiModel.value) return;
+  }
   s2Params.value.model = value as typeof selectedModel.value;
   const project = projectStore.currentProject;
   if (!project) return;
@@ -687,7 +594,8 @@ async function setModel(value: string | number) {
   await projectStore.loadProject(project.id);
 }
 
-const canProcess = computed(() => !isAiModel.value && !isProcessing.value && visibleParamsValid.value
+const inputBlocked = computed(() => props.visibilityUpdating || props.visibleFrameCount === 0);
+const canProcess = computed(() => !isAiModel.value && !isProcessing.value && !inputBlocked.value && visibleParamsValid.value
   && canStartStep2(step1Completed.value, modelStatus.value, selectedModel.value));
 const shouldShowModelStatus = computed(() => !isProcessing.value && modelStatus.value.phase !== 'ready');
 
@@ -779,13 +687,9 @@ function resetAlphaMattingParams() {
   s2Params.value.alpha_matting_foreground_threshold = 240;
 }
 
-// AI layer split (Seedream 5.5): per-frame base + foreground layers.
-type AiSplitSource = 'api-key' | 'forfuner-ai';
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
-// 拆层来源独立于创作页草稿：Step 2 默认自定义 API Key，绝不通过 aiCreation.setGenerationSource 改创作页模型。
-const aiSplitSource = ref<AiSplitSource>('api-key');
 const customKeyRejected = ref(false);
 const platformNeedsLogin = ref(false);
 const activeBatchId = ref('');
@@ -798,15 +702,11 @@ let localFrames = new Set<string>();
 function paidFrames(batch: PendingLayerBatch) {
   return batch.remaining.length - batch.local_frames.length;
 }
-const isPlatformSource = computed(() => aiSplitSource.value === 'forfuner-ai');
-const aiSplitSourceOptions = computed(() => [
-  { value: 'api-key' as AiSplitSource, label: t('aiCreation.customApiKey') },
-  { value: 'forfuner-ai' as AiSplitSource, label: t('aiCreation.forfunerAI') },
-]);
 const platformSplit = usePlatformLayerSplit({
   fetchCapabilities: () => api.seedream.layerSplitCapabilities(),
   quoteSplit: (body) => api.seedream.quoteLayerSplit(body),
 });
+let batchPlatform: ReturnType<typeof platformSplit.frameRequestExtra> = null;
 const platformLoginRequired = computed(
   () => !authStore.isLoggedIn || platformSplit.unauthorized || platformNeedsLogin.value,
 );
@@ -851,23 +751,20 @@ const { state: aiSplitState, run: runAiSplit, cancel: cancelAiSplit } = useLayer
       local_only: localFrames.has(request.image_path),
     };
     let payload: Parameters<typeof api.seedream.processLayerFrame>[0];
-    if (isPlatformSource.value) {
-      // 平台源绝不静默回退自定义 Key：来源参数缺失或登录态无效时直接中止，不发请求。
+    if (batchPlatform) {
       if (platformLoginRequired.value) throw new Error(t('step2.aiSplit.platformLoginHint'));
-      const extra = platformSplit.frameRequestExtra();
-      if (!extra || extra.source !== 'forfuner-ai') throw new Error(platformSplit.unavailableText);
-      payload = buildLayerSplitFramePayload(base, extra);
+      payload = buildLayerSplitFramePayload(base, batchPlatform);
     } else {
       payload = buildLayerSplitFramePayload(base, null);
     }
     const result = await api.seedream.processLayerFrame(payload);
     if (!result.success) {
       const code = result.error?.code;
-      if (!isPlatformSource.value && code === 'API_KEY_NOT_CONFIGURED') {
+      if (!batchPlatform && code === 'API_KEY_NOT_CONFIGURED') {
         customKeyRejected.value = true;
         return { ...result, error: { ...result.error, message: t('step2.aiSplit.keyRequired') } };
       }
-      if (isPlatformSource.value && (code === 'UNAUTHORIZED' || code === 'PLATFORM_NOT_CONFIGURED')) {
+      if (batchPlatform && (code === 'UNAUTHORIZED' || code === 'PLATFORM_NOT_CONFIGURED')) {
         platformNeedsLogin.value = true;
         return { ...result, error: { ...result.error, message: t('step2.aiSplit.platformLoginHint') } };
       }
@@ -875,19 +772,26 @@ const { state: aiSplitState, run: runAiSplit, cancel: cancelAiSplit } = useLayer
     return result;
   },
 });
-const aiSplitOpen = ref(false);
-const aiSplitFrames = ref<Frame[]>([]);
-const aiSplitResolution = ref('');
-const aiSplitPrompt = ref(t('step2.aiSplit.defaultPrompt'));
+const sourceFrames = ref<Frame[]>([]);
+const aiSplitFrames = computed(() => {
+  const hidden = new Set(props.hiddenFrames);
+  return sourceFrames.value.filter(frame => !hidden.has(frame.filename));
+});
 const aiResults = ref<LayerResultRecord[]>([]);
+const localResult = ref<ComparisonResult | null>(null);
+const comparisonResults = computed(() => localResult.value ? [localResult.value, ...aiResults.value] : aiResults.value);
 const selectedAiResult = ref('');
-const aiPreviewFrame = ref('');
-const aiLayerKind = ref('foreground');
-const aiLayerUrl = ref('');
 const selectedAiResultRecord = computed(() => (
   aiResults.value.find(result => result.result_id === selectedAiResult.value)
 ));
-const prechargeCredits = LAYER_SPLIT_PRECHARGE_CREDITS;
+const historyOptions = computed(() => aiResults.value.map(result => ({
+  value: result.result_id,
+  label: [
+    result.name || formatAiResultTime(result.created_at) || result.result_id,
+    `${result.frame_count} ${t('step2.aiSplit.frames')}`,
+    result.source_matches ? '' : t('step2.aiSplit.previousResult'),
+  ].filter(Boolean).join(' · '),
+})));
 
 function formatAiResultTime(value: string) {
   const date = new Date(value);
@@ -896,88 +800,82 @@ function formatAiResultTime(value: string) {
 
 const customKeyConfigured = computed(() => configStore.config?.seedance?.api_key_configured === true);
 const showCustomKeyRequired = computed(() => !customKeyConfigured.value || customKeyRejected.value);
-const aiSplitDisabled = computed(() => (isPlatformSource.value
-  ? platformLoginRequired.value || !platformSplit.canStart || !!platformCreditBlockMessage(aiSplitFrames.value.length)
-  : showCustomKeyRequired.value));
-const aiSplitDisabledHint = computed(() => {
-  if (isPlatformSource.value) {
-    if (platformSplit.state.loading || platformLoginRequired.value) return '';
-    if (platformSplit.unavailable) return platformSplit.unavailableText;
-    if (platformSplit.state.error) return platformSplit.state.error;
-    const creditHint = platformCreditBlockMessage(aiSplitFrames.value.length);
-    if (creditHint) return creditHint;
-    if (!platformSplit.canStart) return platformSplit.state.message || '';
-    return '';
+const sourceOptions = computed(() => [
+  { value: 'forfuner-ai', label: t('aiCreation.forfunerAI') },
+  { value: 'api-key', label: t('aiCreation.customApiKey') },
+]);
+const manualSource = ref<'forfuner-ai' | 'api-key'>();
+const generationSource = computed(() => {
+  if (manualSource.value) return manualSource.value;
+  const preferKey = authStore.status === 'guest' || creditShortfall(aiSplitFrames.value.length) > 0;
+  return preferKey && !showCustomKeyRequired.value ? 'api-key' : 'forfuner-ai';
+});
+const isKeySource = computed(() => generationSource.value === 'api-key');
+
+function selectSource(value: string | number) {
+  if (batchBusy.value || (value !== 'forfuner-ai' && value !== 'api-key')) return;
+  manualSource.value = value;
+}
+
+const cloudModelName = computed(() => {
+  const model = platformSplit.selectedModel;
+  if (!model || isKeySource.value || isSeedream55Model(model)) {
+    return t('seedream.models.seedream55');
   }
-  if (showCustomKeyRequired.value) return t('step2.aiSplit.keyRequired');
-  return '';
+  return platformSplit.models.find(item => item.model === model)?.displayName;
 });
 
-function selectAiSplitSource(source: AiSplitSource) {
-  if (aiSplitState.running || batchBusy.value) return;
-  aiSplitSource.value = source;
-  customKeyRejected.value = false;
-  platformNeedsLogin.value = false;
-  if (source === 'forfuner-ai') {
-    if (authStore.isLoggedIn) void platformSplit.refreshCapabilities();
-  } else {
-    platformSplit.reset();
-  }
+function creditShortfall(count: number) {
+  if (!count || platformLoginRequired.value || platformSplit.state.loading || !platformSplit.quote) return 0;
+  const available = platformUsableCredits.value;
+  return Math.max(0, platformSplit.state.shortfall, available === null ? 0 : platformSplit.quote * count - available);
 }
 
-async function goToApiKeySettings() {
-  await router.push('/ai-creation/settings');
+function costLabel(count: number) {
+  if (isKeySource.value) {
+    return showCustomKeyRequired.value ? t('step2.aiSplit.keyRequired') : t('step2.aiSplit.customKeyNote', { count });
+  }
+  if (platformLoginRequired.value) return t('step2.aiSplit.platformLoginHint');
+  if (platformSplit.unavailable || platformSplit.state.error) return t('step2.aiSplit.platformUnavailable');
+  if (!platformSplit.quote) return t('step2.aiSplit.quoting');
+  return t('step2.aiSplit.estimate', { count, credits: platformSplit.quote * count });
 }
+
+function canSubmit(count: number) {
+  if (inputBlocked.value) return false;
+  if (count === 0) return true;
+  if (isKeySource.value) return !showCustomKeyRequired.value;
+  return !platformLoginRequired.value && platformSplit.canStart && !platformCreditBlockMessage(count);
+}
+
+const aiSplitDisabled = computed(() => !aiSplitFrames.value.length || !canSubmit(aiSplitFrames.value.length));
+const aiSplitDisabledHint = computed(() => {
+  const count = aiSplitFrames.value.length;
+  if (platformLoginRequired.value || !count) return '';
+  if (isKeySource.value) {
+    return manualSource.value ? '' : t('step2.aiSplit.keyFallback', { shortfall: creditShortfall(count) });
+  }
+  return platformCreditBlockMessage(count);
+});
 
 async function goToPlatformLogin() {
   await router.push({ path: '/login', query: { redirect: route.fullPath || '/editor' } });
 }
 
-function onAiHistoryChange(event: Event) {
-  void selectAiResult((event.target as HTMLSelectElement).value);
-}
-
-function previewCalibrationFrame(name: string) {
-  aiLayerKind.value = 'foreground';
-  aiPreviewFrame.value = name;
-  const index = playerStore.frames.findIndex(frame => frame.filename === name);
-  if (index >= 0) {
-    playerStore.pause();
-    void playerStore.goToFrame(index);
-  }
-}
-
-let previewRequest = 0;
-async function updateAiLayerPreview() {
-  const request = ++previewRequest;
-  const result = selectedAiResultRecord.value;
-  const project = projectStore.currentProject;
-  const filename = aiPreviewFrame.value;
-  if (!result || !project || !filename) {
-    aiLayerUrl.value = '';
-    return;
-  }
-  const stem = filename.replace(/\.png$/i, '');
-  const path = aiLayerKind.value === 'base'
-    ? `${project.path}/output/02_layers/batches/${result.batch_id}/${stem}/layer-00.png`
-    : aiLayerKind.value === 'layer'
-      ? `${result.path}/layers/${stem}/layer-01.png`
-      : `${result.path}/${filename}`;
-  const url = await api.frame.getFrameUrl(path);
-  if (request === previewRequest) aiLayerUrl.value = url;
-}
-
 async function loadAiResults(selectLatest = false) {
   const project = projectStore.currentProject;
   if (!project) return;
+  const cloud = isAiModel.value;
   const response = await api.seedream.listLayerResults(project.path);
+  if (projectStore.currentProject?.path !== project.path || isAiModel.value !== cloud) return;
   if (!response.success) {
-    aiSplitState.error = response.error.message;
+    if (cloud) aiSplitState.error = response.error.message;
     return;
   }
-  if (projectStore.currentProject?.path !== project.path) return;
-  pendingBatches.value = response.data.pending_batches ?? [];
+  localResult.value = response.data.local_result ?? null;
   aiResults.value = response.data.results;
+  if (!cloud) return;
+  pendingBatches.value = response.data.pending_batches ?? [];
   const active = s2Params.value.active_layer_result;
   const latest = aiResults.value[aiResults.value.length - 1]?.result_id;
   const selected = selectLatest
@@ -1003,20 +901,7 @@ async function selectAiResult(resultId: string) {
   await projectStore.loadProject(project.id);
 }
 
-async function restoreSelectedAiResult() {
-  const project = projectStore.currentProject;
-  if (!project || !selectedAiResult.value) return;
-  const response = await api.seedream.restoreLayerResult(project.path, selectedAiResult.value);
-  if (!response.success) {
-    aiSplitState.error = response.error.message;
-    return;
-  }
-  await loadAiResults(true);
-  await projectStore.loadProject(project.id);
-}
-
 async function openAiSplit() {
-  aiSplitOpen.value = true;
   customKeyRejected.value = false;
   try {
     const fresh = await api.config.getConfig();
@@ -1026,7 +911,7 @@ async function openAiSplit() {
   }
   const project = projectStore.currentProject;
   if (!project) return;
-  aiSplitFrames.value = [];
+  sourceFrames.value = [];
   const frames: Frame[] = [];
   let page = 1;
   let totalPages = 1;
@@ -1041,24 +926,13 @@ async function openAiSplit() {
     totalPages = result.total_pages;
     page += 1;
   }
-  aiSplitFrames.value = frames;
-  aiSplitResolution.value = '';
-  const firstUrl = frames.find((frame) => frame.url)?.url;
-  if (firstUrl) {
-    const probe = new Image();
-    probe.onload = () => {
-      aiSplitResolution.value = `${probe.naturalWidth}x${probe.naturalHeight}`;
-    };
-    probe.src = firstUrl;
-  }
+  if (projectStore.currentProject?.path !== project.path) return;
+  sourceFrames.value = frames;
   await loadAiResults();
 }
 
 function resumeBatchDisabled(batch: PendingLayerBatch): boolean {
-  if (!aiSplitFrames.value.length) return true;
-  if (paidFrames(batch) <= 0) return false;
-  if (!isPlatformSource.value) return showCustomKeyRequired.value;
-  return platformLoginRequired.value || !platformSplit.canStart || !!platformCreditBlockMessage(paidFrames(batch));
+  return !aiSplitFrames.value.length || !canSubmit(paidFrames(batch));
 }
 
 async function resumeBatch(batch: PendingLayerBatch) {
@@ -1068,18 +942,20 @@ async function resumeBatch(batch: PendingLayerBatch) {
 
 async function startAiSplit(batch?: PendingLayerBatch) {
   const project = projectStore.currentProject;
-  if (!project || !aiSplitFrames.value.length || batchBusy.value) return;
+  if (!project || !aiSplitFrames.value.length || batchBusy.value || inputBlocked.value) return;
+  const input = aiSplitFrames.value;
   const remaining = new Set(batch?.remaining);
   const frames = batch
-    ? aiSplitFrames.value.filter(frame => remaining.has(frame.filename))
-    : aiSplitFrames.value;
+    ? input.filter(frame => remaining.has(frame.filename))
+    : input;
   if (batch && (frames.length !== batch.remaining.length || frames.length + batch.completed_count !== aiSplitFrames.value.length)) {
     aiSplitState.error = t('step2.aiSplit.incomplete');
     return;
   }
   const nextLocalFrames = new Set(frames.filter(frame => batch?.local_frames.includes(frame.filename)).map(frame => frame.path));
   const payCount = frames.filter(frame => !nextLocalFrames.has(frame.path)).length;
-  if (payCount > 0 && !isPlatformSource.value) {
+  const useKey = payCount > 0 && isKeySource.value;
+  if (useKey) {
     // 自定义 Key：开跑前读一次真实配置，防止 store 缓存过期导致跑到第一帧才报英文错。
     let verifiedConfigured: boolean | null = null;
     try {
@@ -1098,7 +974,9 @@ async function startAiSplit(batch?: PendingLayerBatch) {
       return;
     }
   }
-  if (payCount > 0 && isPlatformSource.value) {
+  if (batchBusy.value || inputBlocked.value || (payCount > 0 && useKey !== isKeySource.value) || input !== aiSplitFrames.value) return;
+  batchPlatform = null;
+  if (payCount > 0 && !useKey) {
     if (platformLoginRequired.value) {
       aiSplitState.error = t('step2.aiSplit.platformLoginHint');
       return;
@@ -1106,17 +984,20 @@ async function startAiSplit(batch?: PendingLayerBatch) {
     const creditHint = platformCreditBlockMessage(payCount);
     if (!platformSplit.canStart || creditHint) {
       aiSplitState.error = creditHint || platformSplit.state.error
-        || (platformSplit.unavailable ? platformSplit.unavailableText : t('step2.aiSplit.platformInsufficientGeneric'));
+        || (platformSplit.unavailable ? t('step2.aiSplit.platformUnavailable') : t('step2.aiSplit.platformInsufficientGeneric'));
       return;
     }
+    batchPlatform = platformSplit.frameRequestExtra();
+    if (!batchPlatform) return;
   }
   playerStore.pause();
   batchBusy.value = true;
+  emit('cloudBusy', true);
   batchProjectPath = project.path;
   firstResumePath = batch ? frames[0]?.path : undefined;
   localFrames = nextLocalFrames;
-  Object.assign(aiSplitState, { completed: false, cancelled: false, error: null });
-  const prompt = batch?.prompt ?? aiSplitPrompt.value.trim();
+  Object.assign(aiSplitState, { total: 0, completed: false, cancelled: false, error: null });
+  const prompt = batch?.prompt ?? t('step2.aiSplit.defaultPrompt');
   try {
     if (batch) {
       activeBatchId.value = batch.batch_id;
@@ -1163,25 +1044,73 @@ async function startAiSplit(batch?: PendingLayerBatch) {
       pendingBatches.value = [];
     } finally {
       batchBusy.value = false;
+      emit('cloudBusy', false);
+      if (batchPlatform && aiSplitState.total && authStore.isLoggedIn) void platformSplit.refreshCapabilities();
     }
   }
 }
 
-watch(selectedAiResultRecord, (result) => {
-  aiPreviewFrame.value = result?.available_frames?.[0] ?? result?.frames[0] ?? '';
-  void updateAiLayerPreview();
+onBeforeUnmount(() => {
+  cancelAiSplit();
+  platformSplit.reset();
+  emit('cloudBusy', false);
+});
+
+watch(() => props.hiddenFrames, (next, previous) => {
+  if (isAiModel.value && !batchBusy.value && next?.join() !== previous?.join()) {
+    aiSplitState.completed = false;
+    void loadAiResults();
+  }
+});
+
+watch(() => !isAiModel.value && !isProcessing.value && stepStatus.value?.count
+  ? projectStore.currentProject?.path : undefined, (path) => {
+  localResult.value = null;
+  if (path) void loadAiResults();
 }, { immediate: true });
-watch([aiPreviewFrame, aiLayerKind], () => void updateAiLayerPreview());
 
 watch(isAiModel, (enabled) => {
   if (enabled) void openAiSplit();
 }, { immediate: true });
 
-watch([isAiModel, isPlatformSource, () => authStore.isLoggedIn], ([ai, platform, loggedIn]) => {
-  if (ai && platform && loggedIn) void platformSplit.refreshCapabilities();
+watch([isAiModel, () => authStore.isLoggedIn], ([ai, loggedIn]) => {
+  platformNeedsLogin.value = false;
+  platformSplit.reset();
+  if (ai && loggedIn) void platformSplit.refreshCapabilities();
 }, { immediate: true });
 
 watch(() => configStore.config?.seedance?.api_key_configured, (configured) => {
   if (configured === true) customKeyRejected.value = false;
 });
 </script>
+
+<style scoped>
+@media (prefers-reduced-motion: no-preference) {
+  .model-cue path {
+    stroke-dasharray: 1;
+    animation: draw-arrow 310ms ease-out both;
+  }
+
+  .model-cue path + path {
+    animation-delay: 245ms;
+    animation-duration: 145ms;
+  }
+
+  .model-cue > span {
+    transform-origin: right center;
+    animation: highlight-model 490ms 260ms ease-out both;
+  }
+}
+
+@keyframes draw-arrow {
+  from { stroke-dashoffset: 1; opacity: 0; }
+  10% { opacity: 1; }
+  to { stroke-dashoffset: 0; opacity: 1; }
+}
+
+@keyframes highlight-model {
+  0% { opacity: 0.65; transform: translateX(3px); }
+  40% { color: theme('colors.primary.200'); transform: translateY(-2px) scale(1.06); }
+  100% { opacity: 1; transform: none; }
+}
+</style>

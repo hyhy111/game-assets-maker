@@ -269,7 +269,8 @@ function mapToSource(frame: number): number {
   if (processStore.currentStep === 1) return frame;
   const start = s1Params.value?.start_frame ?? 0;
   const interval = Math.max(1, s1Params.value?.frame_interval ?? 1);
-  const timelineFrame = timelineFrameForVisibleIndex(playerStore.frames, frame);
+  const timelineFrame = playerStore.frames[frame]?.sourceTimelineIndex
+    ?? timelineFrameForVisibleIndex(playerStore.frames, frame);
   return sourceFrameFromTimelineFrame(timelineFrame, start, interval, s1Params.value.frame_overrides);
 }
 

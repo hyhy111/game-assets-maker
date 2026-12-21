@@ -8,6 +8,8 @@
         <component
           :is="currentStepComponent"
           v-if="projectStore.currentProject && paramsLoaded"
+          v-bind="currentStep === 2 ? { hiddenFrames, visibilityUpdating, visibleFrameCount: playerStore.comparison?.original.length ?? playerStore.frames.length } : {}"
+          @cloud-busy="cloudBusy = $event"
           @reset-post-processing="openPostProcessingReset()"
           @undo-post-processing="openPostProcessingReset('last')"
         />
@@ -26,6 +28,13 @@
 
         <!-- Player container -->
         <div class="flex flex-1 min-h-0 flex-col bg-black rounded-xl overflow-hidden border border-dark-border">
+          <LayerComparison
+            v-if="currentStep === 2 && playerStore.comparison"
+            :current="playerStore.comparison.current"
+            :results="playerStore.comparison.results"
+            :start="playerStore.comparison.original[playerStore.comparison.index]?.filename ?? ''"
+            @close="playerStore.closeComparison()"
+          />
           <div
             v-if="frameRetouchEnabled"
             ref="frameToolbar"
@@ -114,7 +123,7 @@
         <!-- Player controls -->
         <PlayerControls
           v-if="playerStore.frames.length > 0"
-          :timeline-frame-count="timelineFrameCount"
+          :timeline-frame-count="playerStore.comparison ? playerStore.frames.length : timelineFrameCount"
           :active-base-frame="framePicker?.baseFrame"
           :preview-frame-index="previewFrameIndex"
           class="mt-4 rounded-xl"
@@ -127,7 +136,7 @@
           :filenames="hiddenFrames"
           :previews="hiddenFramePreviews"
           :can-hide="!!playerStore.currentFrame"
-          :busy="visibilityUpdating || navigationPending || processStore.isProcessing"
+          :busy="visibilityUpdating || navigationPending || processStore.isProcessing || cloudBusy"
           :error="frameVisibilityError"
           @hide="hideCurrentFrame"
           @restore="restoreHiddenFrame"
@@ -267,6 +276,7 @@ import type { HiddenFramePreview, HiddenFramesResponse } from '@/types';
 import { trapModalTab } from '@/modal-focus';
 import Header from '@/components/layout/Header.vue';
 import StepNavigator from '@/components/layout/StepNavigator.vue';
+import LayerComparison from './LayerComparison.vue';
 import FramePlayer from '@/components/player/FramePlayer.vue';
 import FramePicker from '@/components/player/FramePicker.vue';
 import HiddenFramesPanel from '@/components/player/HiddenFramesPanel.vue';
@@ -379,6 +389,7 @@ const frameVisibilityError = ref('');
 const previewLoadFailed = ref(false);
 const timelineFrameCount = ref(0);
 const visibilityUpdating = ref(false);
+const cloudBusy = ref(false);
 let frameLoadRequestId = 0;
 const frameEditor = ref<{ projectId: string; filename: string; imageUrl: string; originalImageUrl: string; initialRestoreUnsupported: boolean; revision: string; step: number } | null>(null);
 const frameEditorLoading = ref(false);
@@ -462,8 +473,11 @@ async function resolveFrameNavigation(choice: 'save' | 'discard' | 'stay') {
 }
 
 playerStore.setNavigationGuard(beforeFrameNavigation);
-processStore.setNavigationGuard(beforeFrameNavigation);
-onBeforeRouteLeave(beforeFrameNavigation);
+function beforeStepNavigation() {
+  return !cloudBusy.value && beforeFrameNavigation();
+}
+processStore.setNavigationGuard(beforeStepNavigation);
+onBeforeRouteLeave(beforeStepNavigation);
 
 function beforeUnload(event: BeforeUnloadEvent) {
   if (!frameEditorRef.value?.dirty) return;
@@ -487,6 +501,11 @@ function onToolShortcut(event: KeyboardEvent) {
     || processStore.isProcessing || frameEditorRef.value?.busy) return;
   if (event.target instanceof Element
     && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')) return;
+  if (event.key === 'Escape' && playerStore.comparison) {
+    event.preventDefault();
+    playerStore.closeComparison();
+    return;
+  }
   const key = event.key.toLowerCase();
   if (key === 'v') {
     if (frameEditorLoading.value || frameEditorSaving.value || navigationPending.value) return;
@@ -588,8 +607,9 @@ const currentStepComponent = computed(() => {
 });
 
 const frameVisibilityEnabled = computed(() => (
-  (currentStep.value === 2 || currentStep.value === 3)
-  && (projectStore.isStepCompleted(2) || projectStore.isStepCompleted(currentStep.value))
+  !playerStore.comparison && (currentStep.value === 2 || currentStep.value === 3)
+  && (projectStore.isStepCompleted(2) || projectStore.isStepCompleted(currentStep.value)
+    || (currentStep.value === 2 && projectStore.isStepCompleted(1)))
 ));
 
 const frameRetouchEnabled = computed(() => currentStep.value === 3
@@ -634,7 +654,8 @@ async function loadFramesForStep(step: number) {
   // Determine which step's frames to show
   // Show the output of the current step if completed, otherwise show the previous step's output
   let sourceStep = step;
-  const hasAiHistory = project.steps?.['2']?.result_model === 'ai-layer-split' && (project.steps?.['2']?.count ?? 0) > 0;
+  const hasAiHistory = project.steps?.['2']?.result_model === 'ai-layer-split'
+    && project.steps['2'].source_matches !== false && (project.steps['2'].count ?? 0) > 0;
   if (step === 2 && !projectStore.isStepCompleted(2) && !hasAiHistory) {
     sourceStep = 1; // Show input frames (step 1 output) if step 2 results not ready
   } else if (step === 3 && !projectStore.isStepCompleted(3)) {
@@ -660,12 +681,19 @@ async function loadFramesForStep(step: number) {
     if (!isCurrentRequest()) return false;
     if (response.success) {
       hiddenFramePreviews.value = response.hidden_previews ?? [];
-      const frames = [...response.frames];
+      let frames = [...response.frames];
       for (let page = 2; page <= response.total_pages; page++) {
         const next = await api.frame.getFrames(project.id, sourceStep, page, 500, !(step === 2 && sourceStep === 1));
         if (!isCurrentRequest()) return false;
         if (!next.success) throw new Error('Failed to load frame page');
         frames.push(...next.frames);
+      }
+      if (step === 2 && sourceStep === 1 && nextHiddenFrames.length) {
+        const hidden = new Set(nextHiddenFrames);
+        hiddenFramePreviews.value = frames.flatMap((frame, index) => hidden.has(frame.filename)
+          ? [{ filename: frame.filename, timeline_index: frame.timeline_index ?? index, url: frame.url ?? '' }]
+          : []);
+        frames = frames.filter(frame => !hidden.has(frame.filename));
       }
       playerStore.loadFrames(frames);
       timelineFrameCount.value = response.timeline_total ?? response.total;
@@ -725,7 +753,7 @@ async function updateFrameVisibility(
   const step = currentStep.value;
   const isCurrentView = () => currentProject.value?.id === project?.id && currentStep.value === step;
   if (!project || !frameVisibilityEnabled.value || processStore.isProcessing || !await beforeFrameNavigation()
-    || !isCurrentView() || visibilityUpdating.value || processStore.isProcessing) return;
+    || !isCurrentView() || visibilityUpdating.value || processStore.isProcessing || cloudBusy.value) return;
 
   const index = playerStore.currentIndex;
   const preferredFilename = restoredFilename ?? playerStore.currentFrame?.filename;
@@ -738,6 +766,16 @@ async function updateFrameVisibility(
     if (!result.success) throw new Error('Failed to save frame visibility');
     if (!isCurrentView()) return;
     hiddenFrames.value = result.hidden_frames;
+    if (project.steps?.['2']?.count) {
+      // Both local and cloud results can omit frames that have just been restored.
+      const refreshed = await projectStore.loadProject(project.id);
+      if (!isCurrentView()) return;
+      if (step === 3 && refreshed && !projectStore.isStepCompleted(2)) {
+        visibilityUpdating.value = false;
+        processStore.goToStep(2);
+        return;
+      }
+    }
     if (!await loadFramesForStep(currentStep.value)) throw new Error('Failed to refresh frame visibility');
     const preferredIndex = playerStore.frames.findIndex(frame => frame.filename === preferredFilename);
     nextIndex = preferredIndex >= 0 ? preferredIndex : Math.min(index, playerStore.frames.length - 1);

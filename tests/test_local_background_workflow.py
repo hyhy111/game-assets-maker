@@ -52,6 +52,75 @@ def run(process, step, params):
     return process.get_task_status(task)["status"]
 
 
+@pytest.mark.parametrize("model", ["u2net", "birefnet-comfy", "birefnet-lite-onnx"])
+def test_cutout_uses_visible_inputs_and_restoring_an_omitted_frame_requires_reprocessing(
+    process, project, tmp_path, monkeypatch, model
+):
+    output = project / "output"
+    frames = FrameAPI(projects_root=tmp_path)
+    projects = ProjectAPI(projects_root=tmp_path)
+    originals = [output / "01_frames" / f"frame_{i:06}.png" for i in range(3)]
+    for original in originals:
+        Image.new("RGB", (16, 16), "green").save(original)
+    frames.set_frame_hidden(PROJECT_ID, FRAME)
+    process.get_step_params(PROJECT_ID, 2)
+    assert frames.get_hidden_frames(PROJECT_ID) == [FRAME]
+    seen = []
+
+    def remove(path):
+        seen.append(str(path))
+        return Image.new("RGBA", (16, 16), "blue")
+
+    monkeypatch.setattr("backend.core.birefnet.remove_background", remove)
+    monkeypatch.setattr("backend.core.birefnet_onnx.remove_background", remove)
+    monkeypatch.setattr(
+        "backend.core.smart_remove_background.remove_background_single_rembg",
+        lambda path, **kwargs: (remove(path), None),
+    )
+    assert run(process, 2, {"model": model}) == "completed"
+    assert seen == [str(originals[0]), str(originals[2])]
+    assert list(process.tasks.values())[-1].total == 2
+    assert sorted(p.name for p in (output / "02_no_bg").glob("*.png")) == [originals[0].name, originals[2].name]
+    assert run(process, 3, {"enabled": False}) == "completed"
+    for step in (2, 3):
+        preview = frames.get_frames(PROJECT_ID, step)
+        assert preview["timeline_total"] == 3
+        assert [f["timeline_index"] for f in preview["frames"]] == [0, 2]
+        assert preview["hidden_previews"][0]["filename"] == FRAME
+    frames.set_frame_hidden(PROJECT_ID, originals[0].name)
+    frames.set_frame_hidden(PROJECT_ID, originals[0].name, False)
+    assert projects._get_step_status(project)["3"]["completed"]
+    frames.restore_hidden_frames(PROJECT_ID)
+    status = projects._get_step_status(project)
+    assert not status["2"]["completed"] and not status["3"]["completed"]
+    assert BatchTrimAPI(projects_root=tmp_path)._get_source_dir(PROJECT_ID) is None
+    frames.set_frame_hidden(PROJECT_ID, FRAME)
+    assert projects._get_step_status(project)["3"]["completed"]
+    frames.restore_hidden_frames(PROJECT_ID)
+    assert run(process, 2, {"model": model}) == "completed"
+    assert seen[2:] == list(map(str, originals))
+    assert projects._get_step_status(project)["2"]["completed"]
+
+
+def test_visibility_change_and_empty_selection_preserve_published_local_results(process, project, tmp_path, monkeypatch):
+    frames = FrameAPI(projects_root=tmp_path)
+    published = [project / "output" / folder / FRAME for folder in ("02_no_bg", "03_hole_punched")]
+    before = [p.read_bytes() for p in published]
+    calls = []
+
+    def change_selection(path):
+        calls.append(path.name)
+        frames.set_frame_hidden(PROJECT_ID, FRAME)
+        return Image.new("RGBA", (16, 16), "yellow")
+
+    monkeypatch.setattr("backend.core.birefnet.remove_background", change_selection)
+    assert run(process, 2, {"model": "birefnet-comfy"}) == "failed"
+    assert run(process, 2, {"model": "birefnet-comfy"}) == "failed"
+    assert calls == [FRAME]
+    assert [p.read_bytes() for p in published] == before
+    assert frames.get_hidden_frames(PROJECT_ID) == [FRAME]
+
+
 def test_successful_model_switch_publishes_only_the_new_sequence(process, project, tmp_path, monkeypatch):
     output = project / "output"
     assert process.get_step_params(PROJECT_ID, 2)["model"] == "u2net"

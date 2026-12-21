@@ -874,17 +874,22 @@ export interface PendingLayerBatch {
   unknown_frame: string | null;
 }
 
-export interface LayerResultRecord {
+export interface ComparisonResult {
   name?: string;
+  local_model?: string;
   available_frames?: string[];
   result_id: string;
+  frame_count: number;
+  frames: string[];
+  source_fingerprint: string | null;
+  path: string;
+}
+
+export interface LayerResultRecord extends ComparisonResult {
   batch_id: string;
   created_at: string;
   status: 'complete';
-  frame_count: number;
-  frames: string[];
   source_fingerprint: string;
-  path: string;
   source_matches: boolean;
   restored_from?: string;
 }

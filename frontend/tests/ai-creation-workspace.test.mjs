@@ -182,3 +182,34 @@ test('homepage presents one AI Creation pipeline entry', async () => {
   assert.doesNotMatch(manager, /projectManager\.aiImageGeneration/);
   assert.doesNotMatch(manager, /projectManager\.aiVideoGeneration/);
 });
+
+test('image and video mode toggle animates the sliding indicator and composer transition', async () => {
+  const [imageToggleHtml, videoToggleHtml, workspaceSource, modeSwitchSource] = await Promise.all([
+    renderSfc('components/ai-creation/CreationModeSwitch.vue', { props: { creationMode: 'image' } }),
+    renderSfc('components/ai-creation/CreationModeSwitch.vue', { props: { creationMode: 'video' } }),
+    source('views/AICreationWorkspace.vue'),
+    source('components/ai-creation/CreationModeSwitch.vue'),
+  ]);
+
+  assert.match(imageToggleHtml, /<span(?=[^>]*data-test="creation-mode-indicator")[^>]*class="[^"]*translate-x-0/);
+  assert.match(videoToggleHtml, /<span(?=[^>]*data-test="creation-mode-indicator")[^>]*class="[^"]*translate-x-full/);
+  assert.match(modeSwitchSource, /transition-transform duration-200/);
+  assert.doesNotMatch(workspaceSource, /mode="out-in"/);
+  assert.match(workspaceSource, /transition: --creation-mode-position 200ms/);
+  assert.match(workspaceSource, /prefers-reduced-motion: no-preference/);
+});
+
+test('both modes render inside one persistent composer frame', async () => {
+  for (const [mode, kind] of [['image', 'seedream'], ['video', 'seedance']]) {
+    const html = await renderSfc('views/AICreationWorkspace.vue', { route: `/ai-creation?mode=${mode}` });
+    const frame = html.match(/<div [^>]*data-test="ai-creation-work-area"[^>]*>/);
+    assert.ok(frame);
+    assert.match(frame[0], /creation-frame/);
+    assert.ok(frame[0].includes(`data-mode="${mode}"`));
+    assert.match(frame[0], /border-\[#3b3b3b\] bg-\[#1f1f1f\]/);
+    assert.ok(html.indexOf(`data-test="${kind}-composer"`) > frame.index);
+    assert.doesNotMatch(html, /seedream-prompt-surface|seedance-prompt-surface/);
+    assert.match(html, /class="creation-prompt /);
+    assert.match(html, /class="creation-controls /);
+  }
+});

@@ -67,6 +67,7 @@ import type {
   LayerSplitSummary,
   LayerSplitBilling,
   LayerBatchRecord,
+  ComparisonResult,
   LayerResultRecord,
   PendingLayerBatch,
   SeedreamEraserResult,
@@ -682,7 +683,11 @@ export const seedreamApi = {
     return callApi('seedream_publish_layer_batch', 'seedreamPublishLayerBatch', request);
   },
 
-  async listLayerResults(projectPath: string): Promise<SeedreamDataResult<{ results: LayerResultRecord[]; pending_batches?: PendingLayerBatch[] }>> {
+  async listLayerResults(projectPath: string): Promise<SeedreamDataResult<{
+    results: LayerResultRecord[];
+    local_result?: ComparisonResult | null;
+    pending_batches?: PendingLayerBatch[];
+  }>> {
     return callApi('seedream_list_layer_results', 'seedreamListLayerResults', { project_path: projectPath });
   },
 

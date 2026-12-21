@@ -41,6 +41,14 @@
 }
 
 @layer components {
+  .creation-frame,
+  .seedream-prompt-surface,
+  .seedance-prompt-surface {
+    box-shadow:
+      0 1px 0 rgb(255 255 255 / 3%) inset,
+      0 18px 44px rgb(0 0 0 / 18%);
+  }
+
   .seedance-workspace {
     --seedance-bg: #171817;
     --seedance-surface: #202120;

@@ -10,13 +10,44 @@
     @mouseleave="handleMouseUp"
     @auxclick.prevent
   >
-    <!-- Canvas for frame display -->
-    <canvas
-      v-show="!editing && (!previewing || previewStatus === 'ready')"
-      ref="canvasRef"
-      class="absolute top-1/2 left-1/2 max-w-none max-h-none"
-      :style="canvasStyle"
-      @dragstart.prevent
+    <div class="absolute inset-0 flex">
+      <div class="relative min-w-0 flex-1 overflow-hidden">
+        <canvas
+          v-show="!editing && (!previewing || previewStatus === 'ready') && !missingLeft"
+          ref="canvasRef"
+          class="absolute top-1/2 left-1/2 max-w-none max-h-none"
+          :style="canvasStyle"
+          @dragstart.prevent
+        />
+        <div
+          v-if="missingLeft"
+          class="missing-frame"
+        >
+          <span>{{ t('step2.aiSplit.missingFrame') }}</span>
+        </div>
+      </div>
+      <div
+        v-if="comparing"
+        class="relative min-w-0 flex-1 overflow-hidden"
+      >
+        <canvas
+          v-show="!missingRight"
+          ref="rightCanvasRef"
+          class="absolute top-1/2 left-1/2 max-w-none max-h-none"
+          :style="canvasStyle"
+          @dragstart.prevent
+        />
+        <div
+          v-if="missingRight"
+          class="missing-frame"
+        >
+          <span>{{ t('step2.aiSplit.missingFrame') }}</span>
+        </div>
+      </div>
+    </div>
+    <div
+      v-if="comparing"
+      class="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-black/50 shadow-[1px_0_0_rgba(255,255,255,0.4)]"
     />
 
     <slot />
@@ -36,6 +67,10 @@
       <span>{{ previewFrameIndex ?? currentIndex }} / {{ endFrame }}</span>
       <span class="mx-2">|</span>
       <span>{{ Math.round(zoom * 100) }}%</span>
+      <span
+        v-if="comparing"
+        class="ml-2"
+      >{{ currentFrame?.filename }}</span>
     </div>
 
     <!-- A shared dark surface keeps controls legible over every preview background. -->
@@ -146,6 +181,11 @@ const previewStatus = ref<'loading' | 'ready' | 'error'>('loading');
 // Refs
 const containerRef = ref<HTMLDivElement>();
 const canvasRef = ref<HTMLCanvasElement>();
+const rightCanvasRef = ref<HTMLCanvasElement>();
+const comparing = computed(() => !!displayFrame.value?.comparisonPaths);
+const missingLeft = ref(false);
+const missingRight = ref(false);
+let fitComparison = false;
 const isDragging = ref(false);
 const dragStart = ref({ x: 0, y: 0 });
 const panStart = ref({ x: 0, y: 0 });
@@ -170,21 +210,23 @@ const zoomControls = [
 function resetCanvasView() {
   playerStore.resetView();
   const container = containerRef.value;
-  const canvas = canvasRef.value;
-  if (!container || !canvas || !canvas.width || !canvas.height) return;
+  const left = canvasRef.value;
+  const right = rightCanvasRef.value;
+  const imageWidth = Math.max(left?.width ?? 0, right?.width ?? 0);
+  const imageHeight = Math.max(left?.height ?? 0, right?.height ?? 0);
+  if (!container || !imageWidth || !imageHeight) return;
   const { width, height } = container.getBoundingClientRect();
   if (width <= 0 || height <= 0) return;
   // Measure the actual player viewport, excluding the retouch toolbar and playback controls.
   const padding = 32;
   const fitZoom = Math.min(1,
-    Math.max(1, width - padding) / canvas.width,
-    Math.max(1, height - padding) / canvas.height
+    Math.max(1, (comparing.value ? width / 2 : width) - padding) / imageWidth,
+    Math.max(1, height - padding) / imageHeight
   );
   playerStore.setZoom(fitZoom);
 }
 
-function drawCachedImage(img: HTMLImageElement) {
-  const canvas = canvasRef.value;
+function drawCachedImage(img: HTMLImageElement, canvas = canvasRef.value) {
   const ctx = canvas?.getContext('2d');
   if (!canvas || !ctx) return;
   if (canvas.width !== img.width) canvas.width = img.width;
@@ -202,6 +244,23 @@ let renderVersion = 0;
 async function renderFrame() {
   const version = ++renderVersion;
   if (!canvasRef.value) return;
+  const frame = displayFrame.value;
+  if (frame?.comparisonPaths) {
+    const [left, right] = await playerStore.loadComparisonPair(frame);
+    if (version !== renderVersion || frame !== displayFrame.value || !rightCanvasRef.value) return;
+    missingLeft.value = !left;
+    missingRight.value = !right;
+    if (left) drawCachedImage(left);
+    else canvasRef.value.width = canvasRef.value.height = 0;
+    if (right) drawCachedImage(right, rightCanvasRef.value);
+    else rightCanvasRef.value.width = rightCanvasRef.value.height = 0;
+    if (fitComparison && (left || right)) {
+      resetCanvasView();
+      fitComparison = false;
+    }
+    return;
+  }
+  missingLeft.value = missingRight.value = false;
   const canvas = canvasRef.value;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -217,7 +276,6 @@ async function renderFrame() {
     return;
   }
 
-  const frame = displayFrame.value;
   if (!frame) return;
   const framePath = frame.path;
 
@@ -262,8 +320,9 @@ async function preloadNearbyFrames(centerIndex: number, radius: number) {
   }
   const nearby = [];
   for (let offset = 1; offset <= radius; offset++) {
-    const idx = centerIndex + offset * frameInterval;
-    if (idx < 0 || idx >= frames.length) continue;
+    const next = centerIndex + offset * frameInterval;
+    const idx = comparing.value ? next % frames.length : next;
+    if (idx < 0 || idx >= frames.length || idx === centerIndex) break;
     const frame = frames[idx];
     if (frame) nearby.push(frame);
   }
@@ -307,6 +366,11 @@ function renderBase64Image(base64Data: string, intendedPath?: string, version = 
   }
 }
 
+watch(comparing, active => {
+  fitComparison = active;
+  if (canvasRef.value) canvasRef.value.width = 0;
+}, { immediate: true });
+
 // Watch for frame changes
 watch(
   [displayFrame, () => props.previewFrameIndex, currentImage],
@@ -319,7 +383,7 @@ watch(
 
 // Watch for playback start to aggressively preload upcoming frames
 watch(isPlaying, (playing) => {
-  if (playing) {
+  if (playing && !comparing.value) {
     const range = playerStore.frames.slice(startFrame.value, endFrame.value + 1);
     playerStore.preloadFrames(range, 3);
   }
@@ -331,7 +395,9 @@ function handleWheel(e: WheelEvent) {
   const container = containerRef.value;
   if (!container || !e.deltaY) return;
   const rect = container.getBoundingClientRect();
-  const pointX = e.clientX - rect.left - rect.width / 2;
+  const x = e.clientX - rect.left;
+  const center = comparing.value ? (x < rect.width / 2 ? 0.25 : 0.75) : 0.5;
+  const pointX = x - rect.width * center;
   const pointY = e.clientY - rect.top - rect.height / 2;
   const oldZoom = zoom.value;
   const delta = e.deltaY > 0 ? 0.9 : 1.1;
@@ -458,3 +524,13 @@ onUnmounted(() => {
   stopArrowRepeat();
 });
 </script>
+
+<style scoped>
+.missing-frame {
+  @apply pointer-events-none absolute inset-0 grid place-items-center;
+}
+
+.missing-frame span {
+  @apply rounded-md bg-black/75 px-3 py-1 text-sm text-white;
+}
+</style>

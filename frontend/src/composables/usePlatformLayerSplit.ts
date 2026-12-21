@@ -94,6 +94,7 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
   });
   let timer: ReturnType<typeof setTimeout> | null = null;
   let seq = 0;
+  let capabilityRequest = 0;
 
   function currentModelEntry(): PlatformLayerSplitModel | undefined {
     return state.models.find((m) => m.model === state.selectedModel);
@@ -156,11 +157,17 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
   }
 
   async function refreshCapabilities() {
+    const current = ++capabilityRequest;
+    seq += 1;
+    if (timer) clearTimeout(timer);
+    state.quote = null;
+    state.canSubmit = false;
     state.loading = true;
     state.error = '';
     state.errorCode = '';
     try {
       const raw = await deps.fetchCapabilities();
+      if (current !== capabilityRequest) return;
       if (isFailure(raw)) {
         state.models = [];
         state.selectedModel = '';
@@ -179,7 +186,8 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
       const list = Array.isArray(data.models) ? data.models : [];
       state.models = list
         .filter((m) => m && typeof m.model === 'string' && m.model.length > 0)
-        .map((m) => ({ ...m, sizes: Array.isArray(m.sizes) ? m.sizes.filter((s) => !!s) : [] }));
+        .map((m) => ({ ...m, sizes: Array.isArray(m.sizes) ? m.sizes.filter((s) => !!s) : [] }))
+        .filter((m) => m.sizes.length > 0);
       if (typeof data.maxImages === 'number') state.maxImages = data.maxImages;
       if (!state.models.some((m) => m.model === state.selectedModel)) {
         state.selectedModel = state.models[0]?.model ?? '';
@@ -188,6 +196,7 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
       state.loaded = true;
       scheduleQuote();
     } catch (err) {
+      if (current !== capabilityRequest) return;
       state.models = [];
       state.selectedModel = '';
       state.size = '';
@@ -198,7 +207,7 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
       state.errorCode = '';
       state.loaded = true;
     } finally {
-      state.loading = false;
+      if (current === capabilityRequest) state.loading = false;
     }
   }
 
@@ -217,6 +226,7 @@ export function usePlatformLayerSplit(deps: PlatformLayerSplitDeps, options: { d
 
   /** 切回自定义 Key 时取消未触发的报价定时器并使在途报价失效，清空平台报价缓存。 */
   function reset() {
+    capabilityRequest += 1;
     if (timer) clearTimeout(timer);
     timer = null;
     seq += 1;

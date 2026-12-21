@@ -35,12 +35,15 @@ test('Step 2 uses segmented model controls and shows only U2Net alpha-matting se
   const u2net = html.match(/<button[^>]*data-test="background-model-u2net"[^>]*>/)?.[0];
   const birefnet = html.match(/<button[^>]*data-test="background-model-birefnet-comfy"[^>]*>/)?.[0];
 
-  const modelGroup = html.match(/<div[^>]*role="group"[^>]*aria-label="抠图模型"[\s\S]*?<\/div>/)?.[0];
+  const modelGroup = html.match(/<div[^>]*role="group"[^>]*aria-label="抠图方式"[\s\S]*?<\/div>/)?.[0]
+    ?.replaceAll('<!---->', '');
 
   assert.ok(modelGroup, 'models use a segmented control group');
   assert.ok(u2net, 'U2Net has a segmented model button');
   assert.ok(birefnet, 'BiRefNet has a segmented model button');
   assert.ok(modelGroup.indexOf(birefnet) < modelGroup.indexOf(u2net), 'BiRefNet appears first');
+  assert.ok(modelGroup.indexOf(u2net) < modelGroup.indexOf('background-model-ai-layer-split'));
+  assert.doesNotMatch(html, /cloud-model-name/);
   assert.match(modelGroup, /data-test="background-model-birefnet-comfy"[^>]*>\s*BiRefNet\s*<\/button>/);
   assert.match(modelGroup, /data-test="background-model-u2net"[^>]*>\s*U²-Net\s*<\/button>/);
   assert.match(u2net, /aria-pressed="true"/);
@@ -53,6 +56,30 @@ test('Step 2 uses segmented model controls and shows only U2Net alpha-matting se
   assert.ok(resetButtonIndex < alphaSwitchIndex, 'reset button sits to the left of the Alpha Matting switch');
   for (const label of ['抠图微调', 'Alpha 对比度', 'Alpha 阈值', '最小前景面积', '填充内部孔洞', '边缘去色']) {
     assert.doesNotMatch(html, new RegExp(label));
+  }
+});
+
+test('local cutout waits for visibility saves and needs a visible frame', async () => {
+  const project = { id: 'hero/idle', steps: { '1': { completed: true, count: 3 } } };
+  for (const [visibleFrameCount, visibilityUpdating] of [[0, false], [2, true], [2, false]]) {
+    const bridge = createScriptedPyWebViewBridge({
+      preload_model: [{ resolve: model => ({ model, phase: 'ready' }) }],
+    });
+    let bindings;
+    const html = await renderSfc('views/Editor/Step2Background.vue', {
+      props: { visibleFrameCount, visibilityUpdating, hiddenFrames: ['frame_000001.png'] },
+      piniaState: { project: { currentProject: project } },
+      configureSetup(value) { bindings = value; },
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    if (visibleFrameCount && !visibilityUpdating) {
+      assert.match(html, /仅处理 2 个可见帧/);
+      assert.equal(bindings.canProcess.value, true);
+    } else {
+      assert.equal(bindings.canProcess.value, false);
+      await bindings.startProcessing();
+      assert.ok(!bridge.calls.some(call => call.method === 'start_processing'));
+    }
   }
 });
 
@@ -233,13 +260,15 @@ test('Windows offers Lite FP16 and U2-Net and rejects the removed model', async 
   let bindings;
   const html = await renderSfc('views/Editor/Step2Background.vue', {
     piniaState: {
-      config: { config: { background_models: ['u2net', 'birefnet-lite-onnx'], processing: { background_model: 'birefnet-lite-onnx' } } },
+      config: { config: { background_models: ['birefnet-lite-onnx', 'u2net'], processing: { background_model: 'birefnet-lite-onnx' } } },
       process: { s2Params: { model: 'birefnet-lite-onnx', defringe_enabled: false } },
     },
     configureSetup(value) { bindings = value; },
   });
   assert.match(html, /background-model-birefnet-lite-onnx/);
   assert.match(html, /background-model-u2net/);
+  assert.ok(html.indexOf('background-model-birefnet-lite-onnx') < html.indexOf('background-model-u2net'));
+  assert.ok(html.indexOf('background-model-u2net') < html.indexOf('background-model-ai-layer-split'));
   assert.doesNotMatch(html, /background-model-birefnet-standard-onnx|BiRefNet Standard FP16/);
   assert.doesNotMatch(html, /background-model-birefnet-comfy/);
   assert.match(html, /边缘去色/);
