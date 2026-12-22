@@ -72,7 +72,7 @@ async function mountStep2({ piniaState = {}, extraScript = {}, beforeRender, deb
 test('Step 2 defaults to custom API key even when creation draft uses ForFuner AI, and selector is independent', async () => {
   const { bridge, bindings, html } = await mountStep2({
     piniaState: {
-      auth: { status: 'authenticated', token: 'jwt-token' },
+      auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } },
       'ai-creation': { generationSource: 'forfuner-ai' },
     },
   });
@@ -182,7 +182,7 @@ test('platform single-frame insufficient credits shows server shortfall message 
     message: '当前模型和规格可用积分不足，还差 60 分', generalAvailable: 20, bonusAvailable: 0,
   };
   const { bridge, bindings } = await mountStep2({
-    piniaState: { auth: { status: 'authenticated', token: 'jwt-token' } },
+    piniaState: { auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } } },
     extraScript: {
       seedream_quote_layer_split: times(10, { success: true, data: insufficient }),
     },
@@ -201,7 +201,7 @@ test('platform single-frame insufficient credits shows server shortfall message 
 
 test('platform single-frame quote passes but multi-frame total exceeds usable credits -> batch insufficient prompt and block', async () => {
   const { bridge, bindings } = await mountStep2({
-    piniaState: { auth: { status: 'authenticated', token: 'jwt-token' } },
+    piniaState: { auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } } },
     extraScript: {
       seedream_quote_layer_split: times(10, {
         success: true,
@@ -229,7 +229,7 @@ test('platform single-frame quote passes but multi-frame total exceeds usable cr
 test('platform UNAUTHORIZED from quote preview prompts login and never falls back to configured custom key', async () => {
   const { bridge, bindings, html } = await mountStep2({
     piniaState: {
-      auth: { status: 'authenticated', token: 'expired-token' },
+      auth: { status: 'authenticated', token: 'expired-token', userInfo: { userId: 'user-1' } },
       config: { config: { seedance: { api_key_configured: true }, background_models: ['u2net'] } },
     },
     extraScript: {
@@ -272,7 +272,7 @@ test('platform source with sufficient credits runs frames with source/model/size
     },
   ];
   const { bridge, bindings } = await mountStep2({
-    piniaState: { auth: { status: 'authenticated', token: 'jwt-token' } },
+    piniaState: { auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } } },
     extraScript: {
       seedream_quote_layer_split: times(10, {
         success: true,
