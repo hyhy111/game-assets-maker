@@ -338,7 +338,13 @@ test('video model scope guards model selection while insufficient credits only g
   const resolutionAction = source.match(/:data-value="resolution"\s+@click="([^"]+)"/)?.[1];
   assert.ok(resolutionAction);
   new Function('form', 'resolution', 'selectResolution', resolutionAction)(page.workspace.videoDraft, '480p', state.selectResolution);
-  await page.tick();
+  // Wait for the new quote, including the debounce after duration normalization.
+  await t.waitFor(async () => {
+    await page.tick();
+    assert.ok(page.httpCalls.some(({ path, body }) =>
+      path.endsWith('/quote/video') && body.resolution === '480p' && body.duration === 4));
+    assert.equal(state.quoteLoading, false);
+  });
   assert.equal(page.workspace.videoDraft.model, videoId);
   assert.equal(page.workspace.videoDraft.duration, 4, 'all server-supported durations remain selectable');
   assert.equal(state.platformConfirmBlocked, true);
