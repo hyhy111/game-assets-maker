@@ -37,16 +37,41 @@ def _png_bytes(mode: str, size: tuple[int, int], color) -> bytes:
 class FakeLayerHttpTransport:
     """Serves platform HTTP endpoints in-process (no real socket)."""
 
-    def __init__(self, *, quote: int = 64, split_status: str = "SUCCEEDED"):
+    def __init__(self, *, quote: int = 64, split_status: str = "SUCCEEDED", cos_mode: bool = False):
         self.quote = quote
         self.split_status = split_status
+        self.cos_mode = cos_mode
         self.requests: list[tuple[str, str, dict | None]] = []
+        self.cos_form_headers: list[dict] = []
         self.bg_url = "https://ark-cdn.test/bg-layer.png"
         self.fg_url = "https://ark-cdn.test/fg-layer.png"
 
     def request(self, method, url, headers, body, timeout):
         payload = json.loads(body.decode("utf-8")) if body and headers.get("Content-Type") == "application/json" else None
         self.requests.append((method, url, payload))
+        if url.endswith("/app/gen/assets/cos-upload"):
+            if not self.cos_mode:
+                return ajax_error(404, "COS 直传未开启")
+            return ajax_ok({
+                "assetId": "8800123",
+                "uploadUrl": "https://cos-bucket.test/",
+                "contentType": "image/png",
+                "expireSeconds": 900,
+                "fields": {
+                    "key": "gen-input/202612/1/8800123.png",
+                    "Content-Type": "image/png",
+                    "success_action_status": "200",
+                    "policy": "pol",
+                    "q-signature": "sig",
+                },
+            })
+        if url == "https://cos-bucket.test/":
+            self.cos_form_headers.append(dict(headers))
+            from backend.platform.client import HttpResponse
+
+            return HttpResponse(200, {}, b"<PostResponse><ETag>\"abc\"</ETag></PostResponse>")
+        if url.endswith("/app/gen/assets/8800123/cos-complete"):
+            return ajax_ok({"assetId": "8800123", "storageType": "cos"})
         if url.endswith("/app/gen/assets"):
             return ajax_ok({"assetId": "8800123"})
         if url.endswith("/app/image/layer-splits/capabilities"):
@@ -155,6 +180,36 @@ def test_platform_split_layers_no_longer_unavailable_and_billed_by_quote(config_
     assert split_posts[0]["idemKey"]
     # 自定义 Key 的 Ark 客户端绝不能被平台源调用
     assert _CustomKeyArkClient.payloads == []
+
+
+def test_platform_split_layers_cos_direct_upload_keeps_str_asset_id(config_path, tmp_path, fake_download):
+    save_app_config({"seedance": {"api_key": "custom-key"}})
+    transport = FakeLayerHttpTransport(quote=64, cos_mode=True)
+    config = PlatformConfig(transport=transport)
+    config.set("http://platform.test", "jwt-token")
+    api = SeedreamAPI(platform_config=config)
+
+    result = api.split_layers({
+        "source": "forfuner-ai",
+        "model": "srv-model-x",
+        "size": "2K",
+        "prompt": "拆出人物",
+        "image_path": str(_frame(tmp_path)),
+        "out_dir": str(tmp_path / "out"),
+    })
+
+    assert result["success"] is True, result
+    urls = [(m, u) for m, u, _ in transport.requests]
+    assert ("POST", "http://platform.test/app/gen/assets/cos-upload") in urls
+    assert ("POST", "https://cos-bucket.test/") in urls
+    assert ("POST", "http://platform.test/app/gen/assets/8800123/cos-complete") in urls
+    assert ("POST", "http://platform.test/app/gen/assets") not in urls
+    # COS 直传请求绝不携带平台 JWT
+    assert all("Authorization" not in h for h in transport.cos_form_headers)
+    split_posts = [p for m, u, p in transport.requests if u.endswith("/app/image/layer-splits")]
+    assert len(split_posts) == 1
+    assert split_posts[0]["image"] == "8800123"
+    assert isinstance(split_posts[0]["image"], str)
 
 
 def test_platform_process_layer_frame_success_and_failure(config_path, tmp_path, fake_download):
