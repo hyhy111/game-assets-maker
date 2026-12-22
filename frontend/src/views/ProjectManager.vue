@@ -408,7 +408,7 @@
                   size="sm"
                   :disabled="selectedInRole(selectedGroup) === 0 || trimmingRole !== null"
                   :loading="trimmingRole === selectedGroup.role"
-                  @click="executeSelectedTrim(selectedGroup)"
+                  @click="openTrimOptions(selectedGroup)"
                 >
                   <Scissors
                     v-if="trimmingRole !== selectedGroup.role"
@@ -634,6 +634,16 @@
       </Dialog>
     </TransitionRoot>
 
+    <TrimExportDialog
+      v-if="showTrimOptions && trimRequest"
+      :role-name="trimRequest.role"
+      :project-ids="trimRequest.projectIds"
+      :mode="trimRequest.mode"
+      :busy="trimmingRole !== null"
+      @close="showTrimOptions = false"
+      @export="executeSelectedTrim"
+    />
+
     <!-- Keep every export outcome visible and recoverable. -->
     <TransitionRoot
       as="template"
@@ -671,6 +681,11 @@
                 class="w-full max-w-2xl rounded-xl border border-dark-border bg-dark-surface p-6 shadow-2xl"
                 data-test="trim-results-dialog"
               >
+                <TrimSteps
+                  v-if="trimRequest?.calibration"
+                  :step="3"
+                  class="mb-5"
+                />
                 <div class="flex items-start gap-3">
                   <span
                     class="grid h-10 w-10 flex-none place-items-center rounded-full"
@@ -750,7 +765,7 @@
                       class="mt-2 break-words text-sm"
                       :class="result.status === 'success' ? 'text-gray-300' : 'text-amber-200'"
                     >
-                      {{ formatTrimResultMessage(result, t, trimMode) }}
+                      {{ formatTrimResultMessage(result, t, trimRequest?.mode) }}
                     </p>
                     <code
                       v-if="result.outputPath && result.status !== 'error'"
@@ -1009,10 +1024,12 @@ import { useProjectStore } from '@/stores/project';
 import { usePlayerStore } from '@/stores/player';
 import { api } from '@/api';
 import { formatTrimResultMessage } from '@/utils/trim-result';
-import type { BatchTrimResult, Frame, Project, ProjectRenameResult } from '@/types';
+import type { BatchTrimResult, TrimCalibration, Frame, Project, ProjectRenameResult } from '@/types';
 import Button from '@/components/common/Button.vue';
 import Select from '@/components/common/Select.vue';
 import Header from '@/components/layout/Header.vue';
+import TrimExportDialog from '@/components/project-manager/TrimExportDialog.vue';
+import TrimSteps from '@/components/project-manager/TrimSteps.vue';
 import ProjectManagerHero from '@/components/project-manager/ProjectManagerHero.vue';
 import LibraryItemMenu from '@/components/project-manager/LibraryItemMenu.vue';
 import { logEvent } from '@/debug/request-log';
@@ -1059,7 +1076,13 @@ const trimmingRole = ref<string | null>(null);
 const showTrimResultsModal = ref(false);
 const trimResultsExpanded = ref(false);
 const trimResults = ref<BatchTrimResult[]>([]);
-const trimRequest = ref<{ role: string; projectIds: string[]; mode: 'global' | 'individual' } | null>(null);
+const showTrimOptions = ref(false);
+const trimRequest = ref<{
+  role: string;
+  projectIds: string[];
+  mode: 'global' | 'individual';
+  calibration?: TrimCalibration;
+} | null>(null);
 const trimGlobalCropBox = ref<BatchTrimResult['globalCropBox']>();
 const trimExecutionError = ref('');
 const trimDirectoryError = ref('');
@@ -1325,19 +1348,26 @@ function roleProjectCount(role: string) {
   return groupedProjects.value.find(group => group.role === role)?.projects.length ?? 0;
 }
 
-async function executeSelectedTrim(group: { role: string; projects: Project[] }) {
+function openTrimOptions(group: { role: string; projects: Project[] }) {
   const projectIds = group.projects
     .map(project => project.id)
     .filter(projectId => selectedProjectIds.value.has(projectId));
   if (projectIds.length === 0 || trimmingRole.value !== null) return;
 
   trimRequest.value = { role: group.role, projectIds, mode: trimMode.value };
+  showTrimOptions.value = true;
+}
+
+async function executeSelectedTrim(calibration?: TrimCalibration) {
+  const request = trimRequest.value;
+  if (!request || !showTrimOptions.value || trimmingRole.value !== null) return;
+  request.calibration = calibration;
   trimResults.value = [];
   trimResultsExpanded.value = false;
   trimOutputDirectories.value = [];
   trimGlobalCropBox.value = undefined;
   copiedOutputPath.value = '';
-  await runTrim(projectIds);
+  await runTrim(request.projectIds);
 }
 
 async function retryFailedTrim() {
@@ -1363,6 +1393,7 @@ async function runTrim(projectIds: string[]) {
       projectIds,
       mode: request.mode,
       outputDir: '',
+      ...(request.calibration ? { calibration: request.calibration } : {}),
       ...(trimGlobalCropBox.value ? { globalCropBox: trimGlobalCropBox.value } : {}),
     });
     replacements = failures(t('projectManager.trimMissingResult')).map(failure => results.find(result => result.projectId === failure.projectId) ?? failure);
@@ -1383,6 +1414,7 @@ async function runTrim(projectIds: string[]) {
   const merged = new Map(trimResults.value.map(result => [result.projectId, result]));
   for (const result of replacements) merged.set(result.projectId, result);
   trimResults.value = request.projectIds.map(projectId => merged.get(projectId)!);
+  showTrimOptions.value = false;
   showTrimResultsModal.value = true;
 }
 

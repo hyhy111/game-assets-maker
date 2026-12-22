@@ -108,7 +108,10 @@ class AgentWorkflowService:
 
         if self._batch_trim_api is None:
             with _cwd(self.root):
-                self._batch_trim_api = BatchTrimAPI(projects_root=self._storage_locations.projects_root)
+                self._batch_trim_api = BatchTrimAPI(
+                    projects_root=self._storage_locations.projects_root,
+                    video_cache=self._storage_locations.ai_video_cache_root,
+                )
         return self._batch_trim_api
 
     @property
@@ -307,6 +310,22 @@ class AgentWorkflowService:
                     "payload": payload,
                 }
             )
+        if operation.startswith("batch."):
+            from backend.agent_control.trim import calibration_options, inspect_trim
+
+            try:
+                with _cwd(self.root):
+                    if operation in {"batch.references", "batch.preview"}:
+                        return success_response(operation, inspect_trim(self.batch_trim_api.colors, operation, payload))
+                    if operation not in {"batch.trim", "batch.calibrate"}:
+                        raise ValueError("Unsupported batch operation")
+                    ids = payload["project_ids"]
+                    options = None
+                    if operation == "batch.calibrate":
+                        options = calibration_options(ids, payload.get("calibration"))
+                    return self._local_trim(ids, payload["mode"], options)
+            except (ValueError, OSError, TypeError, KeyError) as error:
+                return error_response(operation, "INPUT_INVALID", str(error))
         if operation == "roles.list":
             return success_response(operation, {"roles": self.project_api.get_roles()})
         projects = self.project_api.get_projects()
@@ -804,9 +823,18 @@ class AgentWorkflowService:
             },
         )
 
-    def batch_trim(self, project_ids: list[str], mode: str = "global") -> dict[str, Any]:
-        if self.ui_client.status().get("connected"):
-            return self.selection_operation("batch.trim", {"project_ids": project_ids, "mode": mode})
+    def batch_trim(
+        self, project_ids: list[str], mode: str = "global", calibration: dict | None = None
+    ) -> dict[str, Any]:
+        payload = {"project_ids": project_ids, "mode": mode}
+        if calibration is not None:
+            # Older applications must reject the operation instead of silently exporting original colors.
+            return self.selection_operation("batch.calibrate", {**payload, "calibration": calibration})
+        return self.selection_operation("batch.trim", payload)
+
+    def _local_trim(self, project_ids: list[str], mode: str, calibration: dict | None) -> dict[str, Any]:
+        from backend.agent_control.trim import normalize_trim_results
+
         if mode not in {"global", "individual"}:
             return error_response(
                 operation="batch-trim",
@@ -815,8 +843,10 @@ class AgentWorkflowService:
                 details={"mode": mode},
             )
 
-        with _cwd(self.root):
-            source_status = self.batch_trim_api.check_projects(project_ids)
+        params = {"projectIds": project_ids, "mode": mode}
+        if calibration is not None:
+            params["calibration"] = calibration
+        source_status = self.batch_trim_api.check_projects(project_ids)
 
         missing_sources = [item for item in source_status if item.get("status") == "unavailable"]
         if source_status and len(missing_sources) == len(source_status):
@@ -827,12 +857,8 @@ class AgentWorkflowService:
                 details={"projects": missing_sources},
             )
 
-        with _cwd(self.root):
-            raw_results = self.batch_trim_api.execute_trim({"projectIds": project_ids, "mode": mode})
-
-        from backend.agent_control.trim import normalize_trim_results
-
-        normalized = normalize_trim_results(raw_results, project_ids, mode)
+        raw_results = self.batch_trim_api.execute_trim(params)
+        normalized = normalize_trim_results(raw_results, project_ids, mode, calibration)
         if not normalized["final"]:
             return error_response(
                 "batch-trim", "BATCH_TRIM_PARTIAL", "Some selected animations could not be trimmed", normalized

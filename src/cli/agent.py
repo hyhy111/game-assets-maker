@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import sys
+import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -136,6 +138,23 @@ def _build_parser() -> argparse.ArgumentParser:
     batch_trim = subparsers.add_parser("batch-trim")
     batch_trim.add_argument("--projects", nargs="+", required=True)
     batch_trim.add_argument("--mode", choices=["global", "individual"], default="global")
+    reference = batch_trim.add_mutually_exclusive_group()
+    reference.add_argument(
+        "--list-references", action="store_true", help="List visible frames and video inputs without exporting"
+    )
+    reference.add_argument(
+        "--reference-frame", nargs=2, metavar=("PROJECT", "KEY"), help="Match a visible sequence frame"
+    )
+    reference.add_argument(
+        "--reference-seed", nargs=2, metavar=("PROJECT", "KEY"), help="Match a video input from --list-references"
+    )
+    batch_trim.add_argument("--strength", type=float, help="Color strength in (0, 1], default 1")
+    batch_trim.add_argument(
+        "--skip", action="append", metavar="PROJECT", help="Export this action in original colors (repeatable)"
+    )
+    batch_trim.add_argument(
+        "--preview", nargs=2, metavar=("PROJECT", "KEY"), help="Save before/after preview PNGs without exporting"
+    )
 
     ui_parser = subparsers.add_parser("ui")
     ui_subparsers = ui_parser.add_subparsers(dest="ui_command", required=True)
@@ -347,6 +366,42 @@ def _credit_quote_spec(args: argparse.Namespace) -> dict[str, Any]:
     return spec
 
 
+def _batch_trim(service: AgentWorkflowService, args: argparse.Namespace) -> dict[str, Any]:
+    reference = args.reference_frame or args.reference_seed
+    if not reference:
+        if args.strength is not None or args.skip or args.preview:
+            return error_response("batch-trim", "INPUT_INVALID", "Specify --reference-frame or --reference-seed")
+        if args.list_references:
+            return service.selection_operation("batch.references", {"project_ids": args.projects})
+        return service.batch_trim(project_ids=args.projects, mode=args.mode)
+
+    calibration = {
+        "reference": {
+            "kind": "frame" if args.reference_frame else "seed",
+            "projectId": reference[0],
+            "key": reference[1],
+        },
+        "strength": 1 if args.strength is None else args.strength,
+        "skipped": args.skip or [],
+    }
+    if not args.preview:
+        return service.batch_trim(project_ids=args.projects, mode=args.mode, calibration=calibration)
+
+    response = service.selection_operation(
+        "batch.preview", {"project_ids": args.projects, "calibration": calibration, "preview": args.preview}
+    )
+    if response["ok"]:
+        try:
+            directory = Path(tempfile.mkdtemp(prefix="gam-color-preview-"))
+            for label in ("original", "adjusted"):
+                path = directory / f"{label}.png"
+                path.write_bytes(base64.b64decode(response["data"][label].split(",", 1)[1], validate=True))
+                response["data"][label] = str(path)
+        except (OSError, ValueError, KeyError, IndexError) as error:
+            return error_response("batch.preview", "PREVIEW_FAILED", str(error))
+    return response
+
+
 def run(args: argparse.Namespace) -> dict[str, Any]:
     service = AgentWorkflowService()
     try:
@@ -401,7 +456,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         if args.command == "animations":
             return service.selection_operation("animations.list", {"role": args.role})
         if args.command == "batch-trim":
-            return service.batch_trim(project_ids=args.projects, mode=args.mode)
+            return _batch_trim(service, args)
 
         if args.command == "ui":
             if args.ui_command == "navigate":

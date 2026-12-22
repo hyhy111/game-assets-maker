@@ -104,6 +104,13 @@ test('Seedream batch board shows aspect ratio', async () => {
   assert.match(html, /16:9/);
 });
 
+test('Seedream batch board labels only transparent image requests as RGBA', async () => {
+  const batch = batchFixture();
+  assert.doesNotMatch(await renderBoard([batch]), /RGBA/);
+  batch.request.transparent_background = true;
+  assert.match(await renderBoard([batch]), />RGBA<\/span>/);
+});
+
 test('Seedream batch board shows count from attempts length', async () => {
   const html = await renderBoard([batchFixture()]);
   assert.match(html, /data-test="seedream-board-count-batch-1"/);

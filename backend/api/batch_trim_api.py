@@ -20,6 +20,8 @@ from backend.api.project_paths import (
     sanitize_segment,
     split_project_id,
 )
+from backend.api.trim_color import TRIM_IMAGE_EXTENSIONS, TrimColors
+from backend.core.color_calibration import ColorMapping
 from backend.core.step_sources import step2_source, step3_source_matches
 from src.utils.app_config import default_projects_root
 
@@ -44,9 +46,10 @@ def _imwrite_unicode(path: Path, image: Any) -> bool:
 class BatchTrimAPI:
     """Batch trimming API."""
 
-    def __init__(self, projects_root: Path | None = None):
+    def __init__(self, projects_root: Path | None = None, *, video_cache: Path | None = None):
         self._projects_root = projects_root if projects_root is not None else default_projects_root()
         self._output_root = self._projects_root / "global-output"
+        self.colors = TrimColors(self, video_cache)
         self._trim_lock = threading.Lock()
         self._active_trims = 0
 
@@ -94,7 +97,7 @@ class BatchTrimAPI:
         return sorted(
             filename
             for filename in os.listdir(dir_path)
-            if filename.lower().endswith((".png", ".jpg", ".jpeg")) and filename not in hidden_frames
+            if filename.lower().endswith(TRIM_IMAGE_EXTENSIONS) and filename not in hidden_frames
         )
 
     def _check_dir_has_images(self, project_id: str, dir_path: Path | None) -> int:
@@ -208,7 +211,7 @@ class BatchTrimAPI:
             frame_overrides = step1.get("frame_overrides") or {}
 
             all_source_files = sorted(
-                filename for filename in os.listdir(source_dir) if filename.lower().endswith((".png", ".jpg", ".jpeg"))
+                filename for filename in os.listdir(source_dir) if filename.lower().endswith(TRIM_IMAGE_EXTENSIONS)
             )
             source_slots = {filename: index for index, filename in enumerate(all_source_files)}
             exported_slots = [source_slots[name] for name in exported_source_files if name in source_slots]
@@ -304,7 +307,12 @@ class BatchTrimAPI:
                 result["status"] = "partial"
 
     def _process_project_global(
-        self, project_id: str, source_dir: Path, output_dir: Path, crop_box: tuple[int, int, int, int]
+        self,
+        project_id: str,
+        source_dir: Path,
+        output_dir: Path,
+        crop_box: tuple[int, int, int, int],
+        mapping: ColorMapping | None = None,
     ) -> dict[str, Any]:
         """Process one project with global bounds and track failed frames."""
         try:
@@ -330,6 +338,8 @@ class BatchTrimAPI:
                         failed_frames.append({"filename": filename, "reason": "无法读取图片"})
                         continue
 
+                    if mapping:
+                        img = mapping.apply(input_path, img)
                     # Clamp to image bounds.
                     h, w = img.shape[:2]
                     crop_left = max(0, left)
@@ -338,7 +348,8 @@ class BatchTrimAPI:
                     crop_bottom = min(h, bottom)
 
                     cropped = img[crop_top:crop_bottom, crop_left:crop_right]
-                    _imwrite_unicode(output_path, cropped)
+                    if not _imwrite_unicode(output_path, cropped):
+                        raise OSError("Unable to write trimmed image")
                     success_count += 1
                     exported_source_files.append(filename)
                 except Exception as e:
@@ -383,7 +394,9 @@ class BatchTrimAPI:
                 "failedFrames": [{"filename": "N/A", "reason": str(e)}],
             }
 
-    def _process_project_individual(self, project_id: str, source_dir: Path, output_dir: Path) -> dict[str, Any]:
+    def _process_project_individual(
+        self, project_id: str, source_dir: Path, output_dir: Path, mapping: ColorMapping | None = None
+    ) -> dict[str, Any]:
         """Process one project with per-frame cropping."""
         try:
             _, action, _ = self._get_project_info(project_id)
@@ -417,12 +430,15 @@ class BatchTrimAPI:
                         failed_frames.append({"filename": filename, "reason": "无法读取图片"})
                         continue
 
+                    if mapping:
+                        img = mapping.apply(input_path, img)
                     if original_size is None:
                         original_size = (img.shape[1], img.shape[0])
 
                     left, top, right, bottom = self._get_alpha_bbox(img)
                     cropped = img[top:bottom, left:right]
-                    _imwrite_unicode(output_path, cropped)
+                    if not _imwrite_unicode(output_path, cropped):
+                        raise OSError("Unable to write trimmed image")
 
                     # Compute offset.
                     crop_center_x = left + (right - left) / 2
@@ -551,6 +567,8 @@ class BatchTrimAPI:
             or retry_box[1] >= retry_box[3]
         ):
             raise ValueError("Invalid global crop bounds")
+        options = params.get("calibration")
+        mappings = self.colors.mappings(project_ids, options) if options is not None else {}
         role_output_roots = self._get_role_output_roots(project_ids)
 
         results = []
@@ -574,7 +592,7 @@ class BatchTrimAPI:
                 if source_dir:
                     role, action, _ = self._get_project_info(project_id)
                     result = self._process_project_global(
-                        project_id, source_dir, role_output_roots[role] / action, global_bbox
+                        project_id, source_dir, role_output_roots[role] / action, global_bbox, mappings.get(project_id)
                     )
                     results.append(result)
                 else:
@@ -599,7 +617,9 @@ class BatchTrimAPI:
                 source_dir = self._get_source_dir(project_id)
                 if source_dir:
                     role, action, _ = self._get_project_info(project_id)
-                    result = self._process_project_individual(project_id, source_dir, role_output_roots[role] / action)
+                    result = self._process_project_individual(
+                        project_id, source_dir, role_output_roots[role] / action, mappings.get(project_id)
+                    )
                     results.append(result)
                 else:
                     role, action, _ = self._get_project_info(project_id)

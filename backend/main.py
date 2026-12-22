@@ -596,7 +596,10 @@ class API:
         if self._batch_trim_api_instance is None:
             from backend.api.batch_trim_api import BatchTrimAPI
 
-            self._batch_trim_api_instance = BatchTrimAPI(projects_root=self._storage_locations.projects_root)
+            self._batch_trim_api_instance = BatchTrimAPI(
+                projects_root=self._storage_locations.projects_root,
+                video_cache=self._storage_locations.ai_video_cache_root,
+            )
         return self._batch_trim_api_instance
 
     @property
@@ -1256,6 +1259,12 @@ class API:
     def check_projects_for_trim(self, project_ids: list[str]) -> list[dict[str, Any]]:
         """Check whether multiple projects are available for trimming."""
         return self._batch_trim_api.check_projects(project_ids)
+
+    def get_trim_references(self, project_ids: list[str]) -> dict[str, Any]:
+        return self._batch_trim_api.colors.references(project_ids, self._assets_base_url)
+
+    def preview_trim_color(self, project_id: str, filename: str, options: dict[str, Any]) -> dict[str, str]:
+        return self._batch_trim_api.colors.preview(project_id, filename, options)
 
     @_project_write(multiple=True)
     def execute_batch_trim(self, params: dict[str, Any]) -> list[dict[str, Any]]:

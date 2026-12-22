@@ -590,6 +590,32 @@ def test_batch_trim_global_and_individual(api, test_assets, asset_catalog):
     assert (individual_audio_output / "_audio_timeline.json").exists()
 
 
+def test_trim_color_bridge_preserves_audio_and_offsets(api, test_assets, asset_catalog):
+    sample = asset_catalog[0]
+    action = sample["actions"][0]
+    project = _create_project(api, sample["role"], "matching", _video(test_assets, sample["role"], action))
+    _copy_trim_source(test_assets, sample["role"], action, project["id"])
+    _write_audio_timeline(Path(project["path"]))
+    ids = [project["id"]]
+    references = api.get_trim_references(ids)
+    assert not references["seeds"]
+    frames = references["actions"][0]["frames"]
+    calibration = {
+        "projectIds": ids,
+        "reference": {"kind": "frame", "projectId": ids[0], "key": frames[0]["key"]},
+        "strength": 0.85,
+    }
+    preview = api.preview_trim_color(ids[0], frames[1]["key"], calibration)
+    assert preview["adjusted"].startswith("data:image/png;base64,")
+    request = {"projectIds": ids, "mode": "individual"}
+    plain = api.execute_batch_trim(request)[0]
+    adjusted = api.execute_batch_trim({**request, "calibration": calibration})[0]
+    assert adjusted["status"] == "success" and adjusted["audioClipCount"] == 1
+    original, output = Path(plain["outputPath"]), Path(adjusted["outputPath"])
+    for filename in ("_frame_data.json", "_audio_timeline.json", next(original.glob("*.wav")).name):
+        assert (original / filename).read_bytes() == (output / filename).read_bytes()
+
+
 def test_hidden_frames_are_reversible_and_excluded_from_preview_and_export(api, test_assets, asset_catalog):
     sample = asset_catalog[0]
     action = sample["actions"][0]

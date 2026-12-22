@@ -33,6 +33,9 @@ import type {
   ProjectTrimStatus,
   BatchTrimResult,
   BatchTrimParams,
+  TrimReferences,
+  TrimCalibration,
+  TrimPreview,
   SeedanceCreateRequest,
   SeedanceRegenerationDraft,
   SeedanceTaskResult,
@@ -144,6 +147,8 @@ export interface PyWebViewWindow extends Window {
 
       // Batch Trim API
       check_projects_for_trim: (project_ids: string[]) => Promise<ProjectTrimStatus[]>;
+      get_trim_references: (projectIds: string[]) => Promise<TrimReferences>;
+      preview_trim_color: (projectId: string, filename: string, options: TrimCalibration) => Promise<TrimPreview>;
       execute_batch_trim: (params: BatchTrimParams) => Promise<BatchTrimResult[]>;
 
       // Seedance API

@@ -86,6 +86,9 @@ class AgentOperations:
             "roles.list",
             "animations.list",
             "batch.trim",
+            "batch.references",
+            "batch.preview",
+            "batch.calibrate",
             "credit.account",
             "credit.concurrency",
             "credit.quote",
@@ -193,6 +196,9 @@ class AgentOperations:
             "roles.list",
             "animations.list",
             "batch.trim",
+            "batch.references",
+            "batch.preview",
+            "batch.calibrate",
         }:
             if not isinstance(payload, dict):
                 return error_response(operation, "INPUT_INVALID", "Payload must be an object")
@@ -232,6 +238,15 @@ class AgentOperations:
             and self.api.storage_migration_state().get("restart_required") is True
         ):
             return error_response(operation, "RESTART_REQUIRED", "Restart the application after storage migration")
+        if operation in {"batch.references", "batch.preview"}:
+            from backend.agent_control.trim import inspect_trim
+
+            if self.api is None:
+                return error_response(operation, "UI_NOT_RUNNING", "No application API")
+            try:
+                return success_response(operation, inspect_trim(self.api._batch_trim_api.colors, operation, payload))
+            except (ValueError, OSError, TypeError, KeyError) as error:
+                return error_response(operation, "INPUT_INVALID", str(error))
         if operation in {"roles.list", "animations.list"}:
             if self.api is None:
                 return error_response(operation, "UI_NOT_RUNNING", "No application API")
@@ -315,12 +330,14 @@ class AgentOperations:
                 dispatch = True
         if dispatch:
             try:
-                if operation == "batch.trim":
-                    from backend.agent_control.trim import trim_projects
+                if operation in {"batch.trim", "batch.calibrate"}:
+                    from backend.agent_control.trim import calibration_options, trim_projects
 
-                    entry["applied"] = trim_projects(
-                        self.api, payload.get("project_ids"), payload.get("mode", "global")
-                    )
+                    ids = payload.get("project_ids")
+                    options = None
+                    if operation == "batch.calibrate":
+                        options = calibration_options(ids, payload.get("calibration"))
+                    entry["applied"] = trim_projects(self.api, ids, payload.get("mode", "global"), options)
                     request = {**request, "applied": entry["applied"]}
                 if operation == "draft.restore":
                     from backend.agent_control.drafts import restore_draft
@@ -431,7 +448,7 @@ class AgentOperations:
                         "local_id": (submitted or {}).get("task", {}).get("local_id"),
                     },
                 )
-            elif operation == "batch.trim" and entry.get("applied", {}).get("final") is False:
+            elif operation in {"batch.trim", "batch.calibrate"} and entry.get("applied", {}).get("final") is False:
                 entry["result"] = error_response(
                     operation,
                     "BATCH_TRIM_PARTIAL",

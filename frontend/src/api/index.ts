@@ -38,6 +38,9 @@ import type {
   ModelDownloadSource,
   ProjectTrimStatus,
   BatchTrimParams,
+  TrimReferences,
+  TrimCalibration,
+  TrimPreview,
   BatchTrimResult,
   SeedanceCreateRequest,
   SeedanceRegenerationDraft,
@@ -449,6 +452,14 @@ export const systemApi = {
 export const batchTrimApi = {
   async checkProjects(projectIds: string[]): Promise<ProjectTrimStatus[]> {
     return callApi<ProjectTrimStatus[]>('check_projects_for_trim', 'checkProjectsForTrim', projectIds);
+  },
+
+  async references(projectIds: string[]): Promise<TrimReferences> {
+    return callApi<TrimReferences>('get_trim_references', 'getTrimReferences', projectIds);
+  },
+
+  async previewColor(projectId: string, filename: string, options: TrimCalibration): Promise<TrimPreview> {
+    return callApi<TrimPreview>('preview_trim_color', 'previewTrimColor', projectId, filename, options);
   },
 
   async executeTrim(params: BatchTrimParams): Promise<BatchTrimResult[]> {

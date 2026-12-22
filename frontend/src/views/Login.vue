@@ -106,7 +106,7 @@ import Card from '@/components/common/Card.vue';
 import Input from '@/components/common/Input.vue';
 import Button from '@/components/common/Button.vue';
 import { useAuthStore } from '@/stores/auth';
-import { NETWORK_ERROR } from '@/api/http';
+import { formatAuthError } from '@/auth-error';
 import { loadCredentials } from '@/api/credentialVault';
 import { applyPrefill, hasPrefillableFields } from '@/login-prefill';
 import { logEvent } from '@/debug/request-log';
@@ -127,9 +127,7 @@ const submitError = ref('');
 // 代价（同一 Windows 账号下的其他人点一下即可登录）见 design.md D5。
 const remember = ref(true);
 
-const errorMessage = computed(() =>
-  submitError.value === NETWORK_ERROR ? t('auth.networkError') : submitError.value
-);
+const errorMessage = computed(() => formatAuthError(submitError.value));
 
 function validate(): boolean {
   errors.email = form.email

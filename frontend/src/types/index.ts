@@ -660,7 +660,31 @@ export interface BatchTrimResult {
   globalCropBox?: [number, number, number, number];
 }
 
+export interface TrimReference {
+  kind: 'seed' | 'frame';
+  projectId: string;
+  key: string;
+}
+
+export interface TrimReferences {
+  seeds: Array<{ projectId: string; key: string; actions: string[]; url: string; width: number; height: number }>;
+  actions: Array<{ projectId: string; name: string; frames: Array<{ key: string; url: string }> }>;
+}
+
+export interface TrimCalibration {
+  projectIds: string[];
+  reference: TrimReference;
+  strength: number;
+  skipped: string[];
+}
+
+export interface TrimPreview {
+  original: string;
+  adjusted: string;
+}
+
 export interface BatchTrimParams {
+  calibration?: TrimCalibration;
   projectIds: string[];
   mode: 'global' | 'individual';
   outputDir: string;
