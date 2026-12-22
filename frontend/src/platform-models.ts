@@ -13,6 +13,7 @@ import type { PlatformModelCapability } from '@/types';
 export interface ModelOption {
   value: string;
   label: string;
+  badge?: string;
   disabled?: boolean;
   reason?: string;
 }

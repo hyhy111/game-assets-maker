@@ -367,6 +367,36 @@ def test_incomplete_history_preview_only(ai_project, tmp_path, processing):
     _run_post(processing, "failed")
 
 
+def test_comparison_lists_last_local_output_separately_without_activating_it(ai_project, processing):
+    api = SeedreamAPI(client_factory=FakeClient)
+    request = {"project_path": str(ai_project)}
+    assert api.list_layer_results(request)["data"]["local_result"] is None
+    path = ai_project / "output/02_no_bg"
+    path.mkdir()
+    for index in (2, 0):
+        Image.new("RGBA", (40, 40), "green").save(path / f"frame_{index:06}.png")
+    processing.save_step_params(
+        PROJECT_ID, 2, {"model": "u2net", "result_model": "birefnet-comfy", "source_fingerprint": "old"}
+    )
+    local = api.list_layer_results(request)["data"]["local_result"]
+    assert local == {
+        "result_id": "local",
+        "local_model": "birefnet-comfy",
+        "frame_count": 2,
+        "frames": ["frame_000000.png", "frame_000002.png"],
+        "path": str(path),
+        "source_fingerprint": "old",
+    }
+    result = _publish_one_frame(api, ai_project)
+    config = ai_project / "cache/steps_config.json"
+    before = config.read_bytes()
+    data = api.list_layer_results(request)["data"]
+    assert data["local_result"] == local
+    assert [item["result_id"] for item in data["results"]] == [result["result_id"]]
+    assert not api.select_layer_result({**request, "result_id": "local"})["success"]
+    assert config.read_bytes() == before
+
+
 def test_legacy_local_output_not_reused_after_ai_selection(ai_project, tmp_path, processing):
     for folder in ("02_no_bg", "03_hole_punched"):
         path = ai_project / "output" / folder
@@ -417,3 +447,50 @@ def test_partial_ai_postprocessing_falls_back_to_original(ai_project, tmp_path, 
     assert BatchTrimAPI(projects_root=tmp_path)._get_source_dir(PROJECT_ID).name == result["result_id"]
     preview = FrameAPI(projects_root=tmp_path).get_frames(PROJECT_ID, 3)
     assert preview["frames"][0]["filename"] == "frame_000000.png"
+
+
+def test_hide_before_cloud_cutout_skips_payment_preserves_timeline_and_invalidates_on_restore(ai_project, tmp_path):
+    api = SeedreamAPI(client_factory=FakeClient)
+    frames = FrameAPI(projects_root=tmp_path)
+    projects = ProjectAPI(projects_root=tmp_path)
+    original = ai_project / "output" / "01_frames" / "frame_000000.png"
+    skipped = original.with_name("frame_000001.png")
+    skipped.write_bytes(original.read_bytes())
+    frames.set_frame_hidden(PROJECT_ID, skipped.name)
+    assert frames.get_frames(PROJECT_ID, 1, use_cache=False)["total"] == 2
+    assert not api.begin_layer_batch(
+        {"project_path": str(ai_project), "frame_paths": [str(original), str(skipped)], "prompt": "cutout"}
+    )["success"]
+    result = _publish_one_frame(api, ai_project)
+    assert result["frame_count"] == 1
+    assert not (ai_project / "output" / "02_layers" / "batches" / result["batch_id"] / skipped.stem).exists()
+    assert projects._get_step_status(ai_project)["2"]["completed"]
+    preview = frames.get_frames(PROJECT_ID, 2)
+    assert preview["total"] == 1 and preview["timeline_total"] == 2
+    assert preview["hidden_previews"][0]["filename"] == skipped.name
+    process = ProcessAPI(projects_root=tmp_path)
+    try:
+        task_id = process.start_processing(PROJECT_ID, 3, {"enabled": False})
+        process.tasks[task_id].future.result(timeout=5)
+        assert projects._get_step_status(ai_project)["3"]["completed"]
+    finally:
+        process.shutdown()
+    frames.restore_hidden_frames(PROJECT_ID)
+    steps = projects._get_step_status(ai_project)
+    assert not steps["2"]["completed"] and not steps["3"]["completed"]
+    assert skipped.read_bytes() == original.read_bytes()
+    frames.set_frame_hidden(PROJECT_ID, skipped.name)
+    assert projects._get_step_status(ai_project)["2"]["completed"]
+
+
+def test_visibility_change_stops_pending_cloud_requests(ai_project, tmp_path):
+    frames = FrameAPI(projects_root=tmp_path)
+    api = SeedreamAPI(client_factory=FakeClient)
+    frame = ai_project / "output" / "01_frames" / "frame_000000.png"
+    started = api.begin_layer_batch({"project_path": str(ai_project), "frame_paths": [str(frame)], "prompt": "cutout"})
+    request = {"project_path": str(ai_project), "batch_id": started["data"]["batch_id"], "image_path": str(frame)}
+    frames.set_frame_hidden(PROJECT_ID, frame.name)
+    assert not api.process_layer_frame(request)["success"]
+    assert not api.list_layer_results(request)["data"]["pending_batches"]
+    frames.restore_hidden_frames(PROJECT_ID)
+    assert api.list_layer_results(request)["data"]["pending_batches"][0]["remaining"] == [frame.name]

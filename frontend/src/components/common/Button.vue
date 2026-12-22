@@ -70,7 +70,7 @@ const buttonClasses = computed(() => {
   const variantClasses = {
     primary: 'bg-primary hover:bg-primary-600 text-dark-bg focus:ring-primary hover:shadow-lg hover:shadow-primary/25',
     secondary: 'bg-dark-surface border border-dark-border hover:bg-dark-border text-gray-200 focus:ring-gray-500',
-    danger: 'bg-danger hover:bg-danger-600 text-white focus:ring-danger hover:shadow-lg hover:shadow-danger/25',
+    danger: 'bg-danger-600 hover:bg-red-800 text-white focus:ring-danger hover:shadow-lg hover:shadow-danger/25',
     ghost: 'bg-transparent hover:bg-dark-surface text-gray-300 hover:text-white focus:ring-gray-500'
   };
 

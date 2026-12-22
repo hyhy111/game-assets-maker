@@ -1,5 +1,5 @@
 <template>
-  <div class="p-4 space-y-6">
+  <StepPanel>
     <div>
       <h2 class="text-lg font-semibold text-white mb-1">
         {{ t('step1.title') }}
@@ -67,8 +67,8 @@
               data-test="set-start-frame"
               @click="setStartToCurrent"
             >
-              <Circle
-                class="w-5 h-5 text-green-500 fill-green-500"
+              <ArrowRightFromLine
+                class="w-5 h-5 text-green-500"
                 aria-hidden="true"
               />
             </button>
@@ -97,8 +97,8 @@
               data-test="set-end-frame"
               @click="setEndToCurrent"
             >
-              <Circle
-                class="w-5 h-5 text-red-500 fill-red-500"
+              <ArrowLeftFromLine
+                class="w-5 h-5 text-red-500"
                 aria-hidden="true"
               />
             </button>
@@ -122,7 +122,7 @@
 
     <!-- Status -->
     <div
-      v-if="isStepCompleted"
+      v-if="isStepCompleted && !previewUnavailable"
       class="p-3 bg-success-500/10 border border-success-500/30 rounded-lg"
     >
       <div class="flex items-center gap-2 text-success-500">
@@ -134,11 +134,9 @@
       </p>
     </div>
 
-    <!-- Action buttons -->
-    <div class="space-y-3 pt-4">
+    <template #actions>
       <Button
         block
-        :loading="isProcessing"
         :tooltip="isStepCompleted ? t('buttonHints.reExtract') : t('buttonHints.extract')"
         @click="startProcessing"
       >
@@ -148,43 +146,32 @@
         />
         {{ isStepCompleted ? t('step1.reExtract') : t('step1.startExtraction') }}
       </Button>
-
-      <Button
-        v-if="isProcessing"
-        variant="danger"
-        block
-        @click="cancelProcessing"
-      >
-        <Square
-          class="mr-2 h-4 w-4"
-          aria-hidden="true"
-        />
-        {{ t('common.cancelProcessing') }}
-      </Button>
-    </div>
-  </div>
+    </template>
+  </StepPanel>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import { CheckCircle, Calculator, Circle, Layers, Square } from 'lucide-vue-next';
+import { CheckCircle, Calculator, ArrowRightFromLine, ArrowLeftFromLine, Layers } from 'lucide-vue-next';
 import { useProjectStore } from '@/stores/project';
 import { useProcessStore } from '@/stores/process';
 import { usePlayerStore } from '@/stores/player';
 import { api } from '@/api';
 import type { VideoInfo } from '@/types';
 import Button from '@/components/common/Button.vue';
+import StepPanel from './StepPanel.vue';
 import Input from '@/components/common/Input.vue';
 import { logEvent } from '@/debug/request-log';
 
+defineProps<{ previewUnavailable?: boolean }>();
 const projectStore = useProjectStore();
 const processStore = useProcessStore();
 const playerStore = usePlayerStore();
 const { t } = useI18n();
 
-const { s1Params, isProcessing } = storeToRefs(processStore);
+const { s1Params } = storeToRefs(processStore);
 const { currentIndex } = storeToRefs(playerStore);
 
 const isStepCompleted = computed(() => projectStore.isStepCompleted(1));
@@ -344,10 +331,6 @@ async function startProcessing() {
   };
 
   await processStore.startProcessing(projectStore.currentProject.id, 1, params);
-}
-
-async function cancelProcessing() {
-  await processStore.cancelProcessing();
 }
 
 function setStartToCurrent() {

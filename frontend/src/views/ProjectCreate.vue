@@ -21,7 +21,7 @@
         </h1>
       </div>
 
-      <Card class="space-y-6">
+      <Card class="space-y-6 !overflow-visible">
         <!-- Video file selection -->
         <div class="space-y-2">
           <label class="block text-sm font-medium text-gray-300">{{ t('projectCreate.videoFile') }}</label>
@@ -113,46 +113,62 @@
           </div>
         </div>
 
-        <!-- Role name -->
-        <div class="space-y-2 mt-6">
-          <label class="block text-sm font-medium text-gray-300">{{ t('projectCreate.roleName') }}</label>
-          <div
-            ref="roleMenuContainer"
-            class="relative"
-          >
-            <input
-              v-model="form.role"
-              type="text"
-              :placeholder="t('projectCreate.roleNamePlaceholder')"
-              class="w-full px-3 py-2 pr-10 bg-dark-surface border border-dark-border rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-              @input="projectStore.clearError()"
-              @focus="roleMenuOpen = true"
-              @keydown.enter="roleMenuOpen = false"
-            >
-            <button
-              type="button"
-              class="absolute inset-y-0 right-0 px-3 flex items-center text-gray-400 hover:text-white"
-              @click="roleMenuOpen = !roleMenuOpen"
-            >
-              <ChevronDown class="w-4 h-4" />
-            </button>
-
+        <Combobox
+          v-slot="{ open }"
+          :model-value="form.role"
+          nullable
+          @update:model-value="selectRole"
+        >
+          <div class="space-y-2 mt-6">
+            <ComboboxLabel class="block text-sm font-medium text-gray-300">
+              {{ t('projectCreate.roleName') }}
+            </ComboboxLabel>
             <div
-              v-if="roleMenuOpen && projectStore.roles.length > 0"
-              class="absolute z-50 w-full mt-1 py-1 bg-dark-surface border border-dark-border rounded-lg shadow-lg max-h-60 overflow-auto"
+              ref="roleMenuContainer"
+              class="relative"
+              @focusin="positionRoleMenu"
+              @pointerdown="positionRoleMenu"
             >
-              <button
-                v-for="role in projectStore.roles"
-                :key="role.name"
-                type="button"
-                class="w-full text-left px-3 py-2 text-sm text-gray-300 hover:bg-primary/20 hover:text-white"
-                @mousedown.prevent="selectRole(role.name)"
+              <ComboboxInput
+                :placeholder="t('projectCreate.roleNamePlaceholder')"
+                class="w-full px-3 py-2 pr-10 bg-dark-surface border border-dark-border rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+                @click="!open && roleMenuButton?.$el.click()"
+                @change="editRole"
+                @blur="roleQuery = ''"
+              />
+              <ComboboxButton
+                ref="roleMenuButton"
+                :aria-label="t('projectCreate.chooseRole')"
+                class="absolute inset-y-0 right-0 px-3 flex items-center text-gray-400 hover:text-white"
               >
-                {{ role.name }}
-              </button>
+                <ChevronDown class="w-4 h-4" />
+              </ComboboxButton>
+              <ComboboxOptions
+                v-if="roleOptions.length"
+                class="absolute z-50 w-full py-1 bg-dark-surface border border-dark-border rounded-lg shadow-lg overflow-auto"
+                :class="menuAbove ? 'bottom-full mb-1' : 'top-full mt-1'"
+                :style="{ maxHeight: menuHeight + 'px' }"
+              >
+                <ComboboxOption
+                  v-for="option in roleOptions"
+                  :key="option.name"
+                  v-slot="{ active, selected }"
+                  :value="option.name"
+                  as="template"
+                >
+                  <li
+                    class="px-3 py-2 text-sm cursor-pointer break-words"
+                    :class="[active ? 'bg-primary/20 text-white' : 'text-gray-300', selected && 'text-primary']"
+                  >
+                    {{ !option.name
+                      ? t('projectCreate.emptyRole')
+                      : option.create ? t('projectCreate.newRole', { name: option.name }) : option.name }}
+                  </li>
+                </ComboboxOption>
+              </ComboboxOptions>
             </div>
           </div>
-        </div>
+        </Combobox>
 
         <!-- Action name -->
         <div class="space-y-2 mt-6">
@@ -189,6 +205,7 @@
 
 <script setup lang="ts">
 import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue';
+import { Combobox, ComboboxButton, ComboboxInput, ComboboxLabel, ComboboxOption, ComboboxOptions } from '@headlessui/vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { ArrowLeft, FolderOpen, AlertCircle, AlertTriangle, ChevronDown } from 'lucide-vue-next';
@@ -215,27 +232,51 @@ const form = reactive({
 const videoInfo = ref<VideoInfo>({ success: false });
 const validation = ref<VideoValidation>({ success: false });
 const creating = ref(false);
-const roleMenuOpen = ref(false);
+const roleQuery = ref('');
 const roleMenuContainer = ref<HTMLElement | null>(null);
+const roleMenuButton = ref<InstanceType<typeof ComboboxButton> | null>(null);
+const menuAbove = ref(false);
+const menuHeight = ref(240);
+const roleOptions = computed(() => {
+  const query = roleQuery.value.trim().toLowerCase();
+  const options = projectStore.roles
+    .filter(role => role.name.toLowerCase().includes(query))
+    .map(role => ({ name: role.name, create: false }));
+  const name = form.role.trim();
+  // Tab and blur commit the active option. Keep an empty name an explicit choice.
+  if (!name && options.length) options.unshift({ name: '', create: false });
+  if (name && !projectStore.libraryFailed && !projectStore.roles.some(role => role.name.toLowerCase() === name.toLowerCase())) {
+    options.unshift({ name, create: true });
+  }
+  return options;
+});
+
+function positionRoleMenu() {
+  const rect = roleMenuContainer.value?.getBoundingClientRect();
+  if (!rect) return;
+  const below = window.innerHeight - rect.bottom;
+  menuAbove.value = below < 252 && rect.top > below;
+  menuHeight.value = Math.max(48, Math.min(240, Math.max(rect.top, below) - 12));
+}
+
+function editRole(event: Event) {
+  roleQuery.value = (event.target as HTMLInputElement).value;
+  form.role = roleQuery.value;
+  projectStore.clearError();
+}
 
 onMounted(async () => {
-  document.addEventListener('pointerdown', closeRoleMenuOnOutsidePointerDown);
-  const roleQuery = route.query.role;
-  if (typeof roleQuery === 'string') {
-    form.role = roleQuery;
-  }
+  window.addEventListener('resize', positionRoleMenu);
+  window.addEventListener('scroll', positionRoleMenu, { passive: true });
+  const role = route.query.role;
+  if (typeof role === 'string') form.role = role;
   await projectStore.loadProjects();
 });
 
 onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', closeRoleMenuOnOutsidePointerDown);
+  window.removeEventListener('resize', positionRoleMenu);
+  window.removeEventListener('scroll', positionRoleMenu);
 });
-
-function closeRoleMenuOnOutsidePointerDown(event: PointerEvent) {
-  if (!roleMenuContainer.value?.contains(event.target as Node)) {
-    roleMenuOpen.value = false;
-  }
-}
 
 const canCreate = computed(() => {
   return form.action.trim() &&
@@ -265,9 +306,9 @@ async function loadVideoInfo() {
   }
 }
 
-function selectRole(role: string) {
-  form.role = role;
-  roleMenuOpen.value = false;
+function selectRole(role: string | null) {
+  form.role = role ?? '';
+  roleQuery.value = '';
   projectStore.clearError();
 }
 

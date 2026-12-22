@@ -5,14 +5,17 @@
       @submit.prevent="submit"
     >
       <section
-        class="seedream-prompt-surface rounded-[24px] border border-[#3b3b3b] bg-[#1f1f1f] p-4 sm:p-5"
-        :class="referenceDragActive ? 'ring-2 ring-primary' : ''"
+        class="rounded-[24px] p-4 sm:p-5"
+        :class="[
+          !embedded && 'seedream-prompt-surface border border-[#3b3b3b] bg-[#1f1f1f]',
+          referenceDragActive && 'ring-2 ring-primary',
+        ]"
         data-test="seedream-composer"
         @dragover="onReferenceDragOver"
         @dragleave="referenceDragActive = false"
         @drop.prevent="onReferenceDrop"
       >
-        <div class="relative flex min-h-[282px] items-center gap-4 px-1 py-1">
+        <div class="creation-prompt relative flex min-h-[282px] items-center gap-4 px-1 py-1">
           <div
             class="shrink-0"
             data-test="seedream-reference-card"
@@ -111,76 +114,63 @@
           </button>
         </div>
 
-        <div class="mt-4 flex flex-wrap items-center gap-2 border-t border-[#343434] pt-4">
-          <div class="inline-flex h-10 items-center rounded-xl border border-[#414141] bg-[#2d2d2d] p-1">
-            <button
-              type="button"
-              class="inline-flex h-8 items-center rounded-lg px-3 text-sm transition-colors"
-              :class="creationMode === 'image' ? 'bg-primary text-dark-bg' : 'text-gray-400 hover:text-white'"
-              data-test="creation-mode-image"
-              :data-tooltip="t('aiCreation.imageMode')"
-              @click="emit('change-mode', 'image')"
-            >
-              <Image
-                class="mr-1.5 h-4 w-4"
-                aria-hidden="true"
-              />
-              {{ t('aiCreation.imageModeShort') }}
-            </button>
-            <button
-              type="button"
-              class="inline-flex h-8 items-center rounded-lg px-3 text-sm transition-colors"
-              :class="creationMode === 'video' ? 'bg-primary text-dark-bg' : 'text-gray-400 hover:text-white'"
-              data-test="creation-mode-video"
-              :data-tooltip="t('aiCreation.videoMode')"
-              @click="emit('change-mode', 'video')"
-            >
-              <Clapperboard
-                class="mr-1.5 h-4 w-4"
-                aria-hidden="true"
-              />
-              {{ t('aiCreation.videoModeShort') }}
-            </button>
-          </div>
+        <div class="creation-controls mt-4 flex flex-wrap items-center gap-2 border-t border-[#343434] pt-4">
+          <CreationModeSwitch
+            :creation-mode="creationMode"
+            @change-mode="emit('change-mode', $event)"
+          />
 
           <CreationModelSelect
             :model-value="form.model"
             :options="modelOptions"
             :label="t('seedream.create.model')"
             test-id="seedream-model"
+            @open="parametersOpen = false"
             @update:model-value="selectModel"
           />
 
-          <div class="relative">
+          <div
+            ref="parameterPanelContainer"
+            class="relative"
+          >
             <button
+              ref="parameterSummaryButton"
               type="button"
-              class="inline-flex h-10 items-center gap-2 rounded-xl border border-[#414141] bg-[#2d2d2d] px-3 text-sm text-gray-200 transition-colors hover:border-[#555] hover:bg-[#353535]"
-              :class="parametersOpen ? 'border-primary/50 bg-white/[0.06]' : ''"
+              class="inline-flex h-10 items-center overflow-hidden rounded-xl border px-3 text-sm transition-colors motion-reduce:!transition-none"
+              :class="transparentSelected
+                ? (parametersOpen
+                  ? 'seedream-parameter-checker border-primary/60 text-gray-100 ring-1 ring-primary/25'
+                  : 'seedream-parameter-checker border-primary/45 text-gray-100 hover:border-primary/65')
+                : (parametersOpen
+                  ? 'border-primary/50 bg-white/[0.06] text-gray-200'
+                  : 'border-[#414141] bg-[#2d2d2d] text-gray-200 hover:border-[#555] hover:bg-[#353535]')"
+              :style="parameterSummaryStyle"
               :aria-expanded="parametersOpen"
               data-test="seedream-parameter-summary"
               @click="parametersOpen = !parametersOpen"
               @keydown.escape.stop="parametersOpen = false"
             >
-              <SlidersHorizontal
-                :size="15"
-                class="text-gray-400"
-                aria-hidden="true"
-              />
-              <span>{{ form.ratio }}</span>
-              <span class="text-gray-600">·</span>
-              <span>{{ form.resolution }}</span>
-              <span class="text-gray-600">·</span>
-              <span>× {{ form.count }}</span>
               <span
-                v-if="showTransparentBackground && form.transparent_background"
-                class="text-primary-200"
-              >RGBA</span>
-              <ChevronDown
-                :size="14"
-                class="text-gray-500 transition-transform"
-                :class="parametersOpen ? 'rotate-180' : ''"
-                aria-hidden="true"
-              />
+                ref="parameterSummaryContent"
+                class="pointer-events-none inline-flex w-max items-center gap-2 whitespace-nowrap"
+              >
+                <SlidersHorizontal
+                  :size="15"
+                  :class="transparentSelected ? 'text-primary-200' : 'text-gray-400'"
+                  aria-hidden="true"
+                />
+                <span>{{ form.ratio }}</span>
+                <span :class="transparentSelected ? 'text-gray-400' : 'text-gray-600'">·</span>
+                <span>{{ form.resolution }}</span>
+                <span :class="transparentSelected ? 'text-gray-400' : 'text-gray-600'">·</span>
+                <span>× {{ form.count }}</span>
+                <ChevronDown
+                  :size="14"
+                  :class="[transparentSelected ? 'text-gray-300' : 'text-gray-500', parametersOpen ? 'rotate-180' : '']"
+                  class="transition-transform"
+                  aria-hidden="true"
+                />
+              </span>
             </button>
 
             <div
@@ -255,18 +245,45 @@
                   </button>
                 </div>
               </fieldset>
-              <label
+              <fieldset
                 v-if="showTransparentBackground"
-                class="mt-4 flex cursor-pointer items-center gap-2 text-sm text-gray-200"
+                class="mt-4"
+                data-test="seedream-background"
               >
-                <input
-                  v-model="form.transparent_background"
-                  type="checkbox"
-                  class="accent-primary"
-                  data-test="seedream-transparent-background"
-                >
-                {{ t('seedream.create.transparentBackground') }}
-              </label>
+                <legend class="mb-2 text-xs text-gray-500">
+                  {{ t('seedream.create.background') }}
+                </legend>
+                <div class="grid grid-cols-2 gap-1 rounded-xl bg-black/15 p-1">
+                  <button
+                    type="button"
+                    class="flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs transition-colors"
+                    :class="!form.transparent_background ? 'bg-primary/20 text-primary-200 shadow-sm' : 'text-gray-400 hover:bg-white/[0.05] hover:text-gray-200'"
+                    :aria-pressed="!form.transparent_background"
+                    data-test="seedream-background-standard"
+                    @click="form.transparent_background = false"
+                  >
+                    <span
+                      class="inline-block h-3.5 w-3.5 shrink-0 rounded border border-white/20 bg-[#3a3a3a]"
+                      aria-hidden="true"
+                    />
+                    <span>{{ t('seedream.create.standardBackground') }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs transition-colors"
+                    :class="form.transparent_background ? 'bg-primary/20 text-primary-200 shadow-sm' : 'text-gray-400 hover:bg-white/[0.05] hover:text-gray-200'"
+                    :aria-pressed="form.transparent_background"
+                    data-test="seedream-transparent-background"
+                    @click="form.transparent_background = true"
+                  >
+                    <span
+                      class="seedream-swatch-checker inline-block h-3.5 w-3.5 shrink-0 rounded border border-white/25"
+                      aria-hidden="true"
+                    />
+                    <span>{{ t('seedream.create.transparentBackground') }}</span>
+                  </button>
+                </div>
+              </fieldset>
             </div>
           </div>
 
@@ -339,6 +356,7 @@
               :options="generationSourceOptions"
               :label="t('aiCreation.generationSource')"
               test-id="seedream-generation-source"
+              @open="parametersOpen = false"
               @update:model-value="selectGenerationSource"
             />
             <button
@@ -364,7 +382,8 @@
       </section>
       <p
         v-if="referenceError"
-        class="mt-2 text-sm text-danger"
+        class="text-sm text-danger"
+        :class="embedded ? 'px-4 pb-4 sm:px-5 sm:pb-5' : 'mt-2'"
         role="alert"
       >
         {{ referenceError }}
@@ -458,13 +477,14 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ArrowUp, Check, ChevronDown, Copy, Trash2, RefreshCw, Image, Clapperboard, SlidersHorizontal } from 'lucide-vue-next';
+import { ArrowUp, Check, ChevronDown, Copy, Trash2, RefreshCw, SlidersHorizontal } from 'lucide-vue-next';
 import { Translation as I18nT, useI18n } from 'vue-i18n';
 import { hasImageDrop, readImageDrop, type SeedreamImageDragPayload } from '@/seedream-image-drag';
 import { useRoute, useRouter } from 'vue-router';
 import DraftClearConfirmation from '@/components/ai-creation/DraftClearConfirmation.vue';
 import GenerationAccessDialog from '@/components/ai-creation/GenerationAccessDialog.vue';
 import CreationModelSelect from '@/components/ai-creation/CreationModelSelect.vue';
+import CreationModeSwitch from '@/components/ai-creation/CreationModeSwitch.vue';
 import { useCreditUsageStore } from '@/stores/creditUsage';
 import Button from '@/components/common/Button.vue';
 import SeedreamBatchList from '@/components/seedream/SeedreamBatchList.vue';
@@ -491,6 +511,8 @@ import { useConfigStore } from '@/stores/config';
 import { useAuthStore } from '@/stores/auth';
 import { useAICreationStore, type CreationMode, type GenerationSource } from '@/stores/aiCreation';
 import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities';
+import { useOutsideDismiss } from '@/composables/useOutsideDismiss';
+import { useSmoothWidth } from '@/composables/useSmoothWidth';
 import { platformModelOptions, type ModelOption } from '@/platform-models';
 import type { SeedreamModel, SeedreamRatio, SeedreamResolution } from '@/types';
 
@@ -529,17 +551,21 @@ const allowedCounts = ALLOWED_COUNTS;
 // 未定价的模型如 Flash 根本不会出现）；直连源仍用客户端预设表。
 const platformImageModels = computed(() => workspace.capabilities?.image.models ?? []);
 const localImageModelOptions = (): ModelOption[] => [
-  ...(SEEDREAM_55_ENABLED ? [{ value: SEEDREAM_55, label: t('seedream.models.seedream55') }] : []),
+  ...(SEEDREAM_55_ENABLED ? [{ value: SEEDREAM_55, label: t('seedream.models.seedream55'), badge: t('seedream.models.transparentBadge') }] : []),
   { value: 'pro', label: t('seedream.models.pro') },
   { value: 'flash', label: t('seedream.models.flash') },
 ];
 const modelOptions = computed<ModelOption[]>(() => (
   platformGenerationSelected.value
-    ? platformModelOptions(platformImageModels.value).map(option => ({
-      ...option,
-      disabled: !creditUsage.canSelectModel('image', option.value),
-      reason: creditUsage.canSelectModel('image', option.value) ? '' : t(creditUsage.ready ? 'creditUsage.modelNotApplicable' : 'creditUsage.loading'),
-    }))
+    ? platformModelOptions(platformImageModels.value).map((option) => {
+      const supportsTransparent = platformImageModels.value.find(item => item.model === option.value)?.transparentBackground === true;
+      return {
+        ...option,
+        ...(supportsTransparent ? { badge: t('seedream.models.transparentBadge') } : {}),
+        disabled: !creditUsage.canSelectModel('image', option.value),
+        reason: creditUsage.canSelectModel('image', option.value) ? '' : t(creditUsage.ready ? 'creditUsage.modelNotApplicable' : 'creditUsage.loading'),
+      };
+    })
     : localImageModelOptions()
 ));
 
@@ -558,6 +584,7 @@ const showTransparentBackground = computed(() => (
     ? selectedPlatformModel.value?.transparentBackground === true
     : SEEDREAM_55_ENABLED && form.model === SEEDREAM_55
 ));
+const transparentSelected = computed(() => showTransparentBackground.value && form.transparent_background);
 // 降级（design D3）：平台源下拉取失败/未就绪时**阻断提交**并提示重试，
 // 绝不回退到客户端预设模型表——那会把"选中后必然失败"的组合重新放出来。
 const capabilitiesBlocked = computed(() => (
@@ -637,6 +664,11 @@ function scheduleQuoteRefresh() {
 }
 const submitting = ref(false);
 const parametersOpen = ref(false);
+const parameterPanelContainer = ref<HTMLElement | null>(null);
+const parameterSummaryButton = ref<HTMLElement | null>(null);
+const parameterSummaryContent = ref<HTMLElement | null>(null);
+useOutsideDismiss(parameterPanelContainer, parametersOpen);
+const { smoothStyle: parameterSummaryStyle } = useSmoothWidth(parameterSummaryButton, parameterSummaryContent);
 const confirmModal = ref(false);
 const confirmModalRoot = ref<HTMLElement | null>(null);
 let confirmTrigger: HTMLElement | null = null;
@@ -909,9 +941,25 @@ async function confirmSubmit() {
 </script>
 
 <style>
-.seedream-prompt-surface {
-  box-shadow:
-    0 1px 0 rgb(255 255 255 / 3%) inset,
-    0 18px 44px rgb(0 0 0 / 18%);
+.seedream-parameter-checker {
+  background-color: #262626;
+  background-image:
+    linear-gradient(45deg, #343434 25%, transparent 25%),
+    linear-gradient(-45deg, #343434 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #343434 75%),
+    linear-gradient(-45deg, transparent 75%, #343434 75%);
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+  background-size: 12px 12px;
+}
+
+.seedream-swatch-checker {
+  background-color: #2a2a2a;
+  background-image:
+    linear-gradient(45deg, #4b4b4b 25%, transparent 25%),
+    linear-gradient(-45deg, #4b4b4b 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #4b4b4b 75%),
+    linear-gradient(-45deg, transparent 75%, #4b4b4b 75%);
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+  background-size: 8px 8px;
 }
 </style>

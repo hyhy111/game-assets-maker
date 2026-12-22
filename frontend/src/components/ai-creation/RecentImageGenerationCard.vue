@@ -88,6 +88,11 @@
         <span class="rounded-md bg-black/20 px-2 py-1">{{ modelLabel }}</span>
         <span class="rounded-md bg-black/20 px-2 py-1">{{ batch.request.resolution }}</span>
         <span class="rounded-md bg-black/20 px-2 py-1">{{ batch.request.ratio }}</span>
+        <span
+          v-if="batch.request.transparent_background === true"
+          class="rounded-md bg-black/20 px-2 py-1"
+          :title="t('seedream.create.transparentBackground')"
+        >RGBA</span>
       </div>
       <dl class="mt-4 grid grid-cols-2 gap-3 border-t border-dark-border pt-4 text-xs">
         <div>

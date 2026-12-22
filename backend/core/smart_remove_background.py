@@ -273,15 +273,17 @@ def batch_remove_background(
     params: dict[str, Any] | None = None,
     progress_callback: Callable[[int, int], None] | None = None,
     *,
+    frame_paths: list[Path] | None = None,
     use_gpu: bool | None = None,
     cancel_event: threading.Event | None = None,
     fallback_callback: Callable[[dict], None] | None = None,
 ) -> dict:
     """
-    Step 2: Remove backgrounds from all frames with the selected local model.
+    Step 2: Remove backgrounds from the selected frames with the local model.
 
     Args:
         input_dir: Directory containing input frames
+        frame_paths: Ordered Step 2 inputs, defaulting to all PNGs for standalone callers
         output_dir: Directory to save processed frames
         params: Processing parameters (see remove_background_single_rembg for details)
         progress_callback: Called with (current, total) progress
@@ -300,7 +302,7 @@ def batch_remove_background(
         shutil.rmtree(output_path)
     output_path.mkdir(parents=True, exist_ok=True)
 
-    frames = sorted(input_path.glob("*.png"))
+    frames = sorted(input_path.glob("*.png")) if frame_paths is None else frame_paths
     total = len(frames)
 
     results = {

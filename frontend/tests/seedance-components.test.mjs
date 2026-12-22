@@ -442,6 +442,9 @@ test('Seedance settings uses the shared workspace without losing safe controls',
   assert.match(html, /启用日志/);
   assert.match(html, /type="checkbox" checked/);
   assert.match(html, /form="seedance-settings-form"/);
+  assert.match(html, /sticky top-\[65px\][\s\S]*保存更改/);
+  assert.match(html, /启用日志[\s\S]*保存后生效/);
+  assert.match(html, /开启需确认，关闭立即生效/);
   assert.match(html, /id="seedance-settings-form"/);
   assert.match(html, /清理动画预览帧/);
   assert.match(html, /按动画创建日期筛选/);

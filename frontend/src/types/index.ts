@@ -38,6 +38,10 @@ export interface CreateProjectData {
   frame_interval: number;
 }
 
+export type LibraryDeleteResult =
+  | { success: true }
+  | { success: false; code: 'missing' | 'permission' | 'busy' | 'invalid' | 'unsupported' | 'failed'; deletedCount: number };
+
 export interface ProjectRenameResult {
   projects: Project[];
   roles: RoleSummary[];
@@ -117,6 +121,7 @@ export interface Frame {
 
 export interface FramesResponse {
   success: boolean;
+  error?: string;
   frames: Frame[];
   total: number;
   /** 隐藏帧过滤前的完整时间轴长度。 */
@@ -660,7 +665,31 @@ export interface BatchTrimResult {
   globalCropBox?: [number, number, number, number];
 }
 
+export interface TrimReference {
+  kind: 'seed' | 'frame';
+  projectId: string;
+  key: string;
+}
+
+export interface TrimReferences {
+  seeds: Array<{ projectId: string; key: string; actions: string[]; url: string; width: number; height: number }>;
+  actions: Array<{ projectId: string; name: string; frames: Array<{ key: string; url: string }> }>;
+}
+
+export interface TrimCalibration {
+  projectIds: string[];
+  reference: TrimReference;
+  strength: number;
+  skipped: string[];
+}
+
+export interface TrimPreview {
+  original: string;
+  adjusted: string;
+}
+
 export interface BatchTrimParams {
+  calibration?: TrimCalibration;
   projectIds: string[];
   mode: 'global' | 'individual';
   outputDir: string;
@@ -874,17 +903,22 @@ export interface PendingLayerBatch {
   unknown_frame: string | null;
 }
 
-export interface LayerResultRecord {
+export interface ComparisonResult {
   name?: string;
+  local_model?: string;
   available_frames?: string[];
   result_id: string;
+  frame_count: number;
+  frames: string[];
+  source_fingerprint: string | null;
+  path: string;
+}
+
+export interface LayerResultRecord extends ComparisonResult {
   batch_id: string;
   created_at: string;
   status: 'complete';
-  frame_count: number;
-  frames: string[];
   source_fingerprint: string;
-  path: string;
   source_matches: boolean;
   restored_from?: string;
 }

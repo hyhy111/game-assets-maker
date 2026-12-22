@@ -70,8 +70,9 @@
         <button
           v-else-if="!isLoggedIn"
           type="button"
-          class="control-tooltip control-tooltip--below rounded-lg p-2 text-[#ffbd5c] transition-colors hover:bg-dark-border hover:text-[#ffd08a]"
+          class="control-tooltip control-tooltip--below rounded-lg p-2 text-[#ffbd5c] transition-colors enabled:hover:bg-dark-border enabled:hover:text-[#ffd08a] disabled:opacity-40 disabled:cursor-not-allowed"
           :aria-label="t('header.login')"
+          :disabled="cloudBusy"
           @click="goLogin"
         >
           <CircleUserRound class="h-5 w-5" />
@@ -107,14 +108,15 @@
         </button>
 
         <button
-          :disabled="isProcessing"
+          :disabled="navigationBusy"
           :class="[
             'control-tooltip control-tooltip--below p-2 rounded-lg transition-colors',
-            isProcessing
+            navigationBusy
               ? 'text-gray-600 cursor-not-allowed'
               : 'hover:bg-dark-border text-gray-400 hover:text-white'
           ]"
-          :aria-label="isProcessing ? t('common.processing') : updateStore.hasUpdate ? t('updates.notification') : t('header.settings')"
+          :aria-label="updateStore.hasUpdate ? t('updates.notification') : t('header.settings')"
+          :data-tooltip="navigationBusy ? t('common.processing') : undefined"
           class="relative"
           @click="openSettings"
         >
@@ -129,14 +131,15 @@
         </button>
 
         <button
-          :disabled="isProcessing"
+          :disabled="navigationBusy"
           :class="[
             'control-tooltip control-tooltip--below control-tooltip--end p-2 rounded-lg transition-colors',
-            isProcessing
+            navigationBusy
               ? 'text-gray-600 cursor-not-allowed'
               : 'hover:bg-dark-border text-gray-400 hover:text-white'
           ]"
-          :aria-label="isProcessing ? t('common.processing') : t('header.backToProjects')"
+          :aria-label="t('header.backToProjects')"
+          :data-tooltip="navigationBusy ? t('common.processing') : undefined"
           @click="goHome"
         >
           <Home class="w-5 h-5" />
@@ -163,7 +166,8 @@ import { openSubscriptionPage } from '@/composables/useSubscriptionPage';
 import { decideActivationRefresh } from '@/window-activation';
 import CreditDetailPopover from './CreditDetailPopover.vue';
 
-defineProps<{
+const props = defineProps<{
+  cloudBusy?: boolean;
   minimal?: boolean;
   fullWidth?: boolean;
   pageAligned?: boolean;
@@ -181,6 +185,7 @@ const { t } = useI18n();
 
 const { currentProject } = storeToRefs(projectStore);
 const { isProcessing } = storeToRefs(processStore);
+const navigationBusy = computed(() => isProcessing.value || props.cloudBusy);
 const { isLoggedIn, userInfo, sessionExpired, restoring } = storeToRefs(authStore);
 const logoUrl = new URL('../../assets/logo-2.png', import.meta.url).href;
 
@@ -285,7 +290,7 @@ async function handleLogout() {
 }
 
 function openSettings() {
-  if (isProcessing.value) return;
+  if (navigationBusy.value) return;
   router.push('/video-generation/settings');
 }
 
@@ -299,7 +304,7 @@ async function openProjectFolder() {
 }
 
 async function goHome() {
-  if (isProcessing.value) {
+  if (navigationBusy.value) {
     return; // Prevent navigation during processing
   }
   const failure = await router.push('/');

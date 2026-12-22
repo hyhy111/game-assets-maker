@@ -1,7 +1,7 @@
 <template>
   <div
     ref="containerRef"
-    class="relative w-full h-full rounded-lg overflow-hidden select-none"
+    class="relative w-full h-full rounded-lg overflow-hidden select-none [container-type:size]"
     :style="{ backgroundColor: canvasBgColorValue }"
     @wheel="handleWheel"
     @mousedown="handleMouseDown"
@@ -10,13 +10,44 @@
     @mouseleave="handleMouseUp"
     @auxclick.prevent
   >
-    <!-- Canvas for frame display -->
-    <canvas
-      v-show="!editing && (!previewing || previewStatus === 'ready')"
-      ref="canvasRef"
-      class="absolute top-1/2 left-1/2 max-w-none max-h-none"
-      :style="canvasStyle"
-      @dragstart.prevent
+    <div class="absolute inset-0 flex">
+      <div class="relative min-w-0 flex-1 overflow-hidden">
+        <canvas
+          v-show="!editing && previewStatus !== 'error' && (!previewing || previewStatus === 'ready') && !missingLeft"
+          ref="canvasRef"
+          class="absolute top-1/2 left-1/2 max-w-none max-h-none"
+          :style="canvasStyle"
+          @dragstart.prevent
+        />
+        <div
+          v-if="missingLeft"
+          class="missing-frame"
+        >
+          <span>{{ t('step2.aiSplit.missingFrame') }}</span>
+        </div>
+      </div>
+      <div
+        v-if="comparing"
+        class="relative min-w-0 flex-1 overflow-hidden"
+      >
+        <canvas
+          v-show="!missingRight"
+          ref="rightCanvasRef"
+          class="absolute top-1/2 left-1/2 max-w-none max-h-none"
+          :style="canvasStyle"
+          @dragstart.prevent
+        />
+        <div
+          v-if="missingRight"
+          class="missing-frame"
+        >
+          <span>{{ t('step2.aiSplit.missingFrame') }}</span>
+        </div>
+      </div>
+    </div>
+    <div
+      v-if="comparing"
+      class="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-black/50 shadow-[1px_0_0_rgba(255,255,255,0.4)]"
     />
 
     <slot />
@@ -31,16 +62,41 @@
       </p>
     </div>
 
+    <div
+      v-else-if="!editing && !comparing && previewStatus === 'error'"
+      class="absolute inset-0 grid place-items-center"
+      @mousedown.stop
+    >
+      <div class="rounded-lg bg-black/80 p-4 text-center text-sm text-gray-200">
+        <p role="alert">
+          {{ t('framePreview.unreadable') }}
+        </p>
+        <Button
+          class="mt-3"
+          size="sm"
+          data-test="retry-frame-image"
+          @click="renderFrame"
+        >
+          {{ t('framePreview.retry') }}
+        </Button>
+      </div>
+    </div>
+
     <!-- Info overlay -->
     <div class="pointer-events-none absolute top-4 left-4 z-10 px-3 py-1.5 bg-black/60 rounded-lg text-xs text-gray-300">
       <span>{{ previewFrameIndex ?? currentIndex }} / {{ endFrame }}</span>
       <span class="mx-2">|</span>
       <span>{{ Math.round(zoom * 100) }}%</span>
+      <span
+        v-if="comparing"
+        class="ml-2"
+      >{{ currentFrame?.filename }}</span>
     </div>
 
     <!-- A shared dark surface keeps controls legible over every preview background. -->
     <div
-      class="absolute bottom-4 right-4 z-20 flex flex-col gap-2 rounded-xl border border-white/20 bg-black/80 p-1.5 shadow-lg backdrop-blur-sm"
+      class="player-tools absolute bottom-4 right-4 z-20 grid gap-2 rounded-xl border border-white/20 bg-black/80 p-1.5 shadow-lg backdrop-blur-sm"
+      :class="{ 'with-retouch': retouchEnabled }"
       @mousedown.stop
       @wheel.stop
     >
@@ -146,6 +202,11 @@ const previewStatus = ref<'loading' | 'ready' | 'error'>('loading');
 // Refs
 const containerRef = ref<HTMLDivElement>();
 const canvasRef = ref<HTMLCanvasElement>();
+const rightCanvasRef = ref<HTMLCanvasElement>();
+const comparing = computed(() => !!displayFrame.value?.comparisonPaths);
+const missingLeft = ref(false);
+const missingRight = ref(false);
+let fitComparison = false;
 const isDragging = ref(false);
 const dragStart = ref({ x: 0, y: 0 });
 const panStart = ref({ x: 0, y: 0 });
@@ -170,29 +231,31 @@ const zoomControls = [
 function resetCanvasView() {
   playerStore.resetView();
   const container = containerRef.value;
-  const canvas = canvasRef.value;
-  if (!container || !canvas || !canvas.width || !canvas.height) return;
+  const left = canvasRef.value;
+  const right = rightCanvasRef.value;
+  const imageWidth = Math.max(left?.width ?? 0, right?.width ?? 0);
+  const imageHeight = Math.max(left?.height ?? 0, right?.height ?? 0);
+  if (!container || !imageWidth || !imageHeight) return;
   const { width, height } = container.getBoundingClientRect();
   if (width <= 0 || height <= 0) return;
   // Measure the actual player viewport, excluding the retouch toolbar and playback controls.
   const padding = 32;
   const fitZoom = Math.min(1,
-    Math.max(1, width - padding) / canvas.width,
-    Math.max(1, height - padding) / canvas.height
+    Math.max(1, (comparing.value ? width / 2 : width) - padding) / imageWidth,
+    Math.max(1, height - padding) / imageHeight
   );
   playerStore.setZoom(fitZoom);
 }
 
-function drawCachedImage(img: HTMLImageElement) {
-  const canvas = canvasRef.value;
+function drawCachedImage(img: HTMLImageElement, canvas = canvasRef.value) {
   const ctx = canvas?.getContext('2d');
   if (!canvas || !ctx) return;
   if (canvas.width !== img.width) canvas.width = img.width;
   if (canvas.height !== img.height) canvas.height = img.height;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0);
+  previewStatus.value = 'ready';
   if (previewing.value) {
-    previewStatus.value = 'ready';
     emit('previewReady', props.previewFrameIndex);
   }
 }
@@ -202,12 +265,29 @@ let renderVersion = 0;
 async function renderFrame() {
   const version = ++renderVersion;
   if (!canvasRef.value) return;
+  const frame = displayFrame.value;
+  previewStatus.value = 'loading';
+  if (frame?.comparisonPaths) {
+    const [left, right] = await playerStore.loadComparisonPair(frame);
+    if (version !== renderVersion || frame !== displayFrame.value || !rightCanvasRef.value) return;
+    missingLeft.value = !left;
+    missingRight.value = !right;
+    if (left) drawCachedImage(left);
+    else canvasRef.value.width = canvasRef.value.height = 0;
+    if (right) drawCachedImage(right, rightCanvasRef.value);
+    else rightCanvasRef.value.width = rightCanvasRef.value.height = 0;
+    if (fitComparison && (left || right)) {
+      resetCanvasView();
+      fitComparison = false;
+    }
+    return;
+  }
+  missingLeft.value = missingRight.value = false;
   const canvas = canvasRef.value;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
   if (previewing.value) {
-    previewStatus.value = 'loading';
     emit('previewReady', undefined);
   }
 
@@ -217,7 +297,6 @@ async function renderFrame() {
     return;
   }
 
-  const frame = displayFrame.value;
   if (!frame) return;
   const framePath = frame.path;
 
@@ -249,7 +328,7 @@ async function renderFrame() {
       if (version === renderVersion) void loadFrameViaBase64(version);
     };
     img.src = frameUrl;
-  } else if (previewing.value) void loadFrameViaBase64(version);
+  } else void loadFrameViaBase64(version);
 }
 
 // Preload surrounding frames so manual stepping is smooth
@@ -262,8 +341,9 @@ async function preloadNearbyFrames(centerIndex: number, radius: number) {
   }
   const nearby = [];
   for (let offset = 1; offset <= radius; offset++) {
-    const idx = centerIndex + offset * frameInterval;
-    if (idx < 0 || idx >= frames.length) continue;
+    const next = centerIndex + offset * frameInterval;
+    const idx = comparing.value ? next % frames.length : next;
+    if (idx < 0 || idx >= frames.length || idx === centerIndex) break;
     const frame = frames[idx];
     if (frame) nearby.push(frame);
   }
@@ -275,13 +355,17 @@ async function preloadNearbyFrames(centerIndex: number, radius: number) {
 // Fallback: Load frame via base64
 async function loadFrameViaBase64(version: number) {
   const framePath = displayFrame.value?.path;
-  if (!framePath || !canvasRef.value) return;
+  if (!canvasRef.value || version !== renderVersion) return;
+  if (!framePath) {
+    previewStatus.value = 'error';
+    return;
+  }
 
   try {
-    const imageData = await api.frame.getFrameImage(framePath);
+    const imageData = await api.frame.getFrameImage(framePath, true);
     renderBase64Image(imageData, framePath, version);
   } catch (e) {
-    if (version === renderVersion && previewing.value) previewStatus.value = 'error';
+    if (version === renderVersion) previewStatus.value = 'error';
     logEvent(['Failed to load frame via base64:', e].join(' '), 'error');
   }
 }
@@ -296,7 +380,7 @@ function renderBase64Image(base64Data: string, intendedPath?: string, version = 
   };
   img.onerror = () => {
     if (version !== renderVersion || (intendedPath && displayFrame.value?.path !== intendedPath)) return;
-    if (previewing.value) previewStatus.value = 'error';
+    previewStatus.value = 'error';
     logEvent('Failed to render base64 image', 'error');
   };
   // Ensure proper data URI format
@@ -306,6 +390,11 @@ function renderBase64Image(base64Data: string, intendedPath?: string, version = 
     img.src = `data:image/png;base64,${base64Data}`;
   }
 }
+
+watch(comparing, active => {
+  fitComparison = active;
+  if (canvasRef.value) canvasRef.value.width = 0;
+}, { immediate: true });
 
 // Watch for frame changes
 watch(
@@ -319,7 +408,7 @@ watch(
 
 // Watch for playback start to aggressively preload upcoming frames
 watch(isPlaying, (playing) => {
-  if (playing) {
+  if (playing && !comparing.value) {
     const range = playerStore.frames.slice(startFrame.value, endFrame.value + 1);
     playerStore.preloadFrames(range, 3);
   }
@@ -331,7 +420,9 @@ function handleWheel(e: WheelEvent) {
   const container = containerRef.value;
   if (!container || !e.deltaY) return;
   const rect = container.getBoundingClientRect();
-  const pointX = e.clientX - rect.left - rect.width / 2;
+  const x = e.clientX - rect.left;
+  const center = comparing.value ? (x < rect.width / 2 ? 0.25 : 0.75) : 0.5;
+  const pointX = x - rect.width * center;
   const pointY = e.clientY - rect.top - rect.height / 2;
   const oldZoom = zoom.value;
   const delta = e.deltaY > 0 ? 0.9 : 1.1;
@@ -458,3 +549,30 @@ onUnmounted(() => {
   stopArrowRepeat();
 });
 </script>
+
+<style scoped>
+/* Reflow the tools when the editing bar or frame list reduces the canvas height. */
+@container (height < 326px) {
+  .player-tools.with-retouch {
+    grid-template-columns: repeat(2, auto);
+  }
+}
+
+@container (height < 182px) {
+  .player-tools {
+    grid-auto-flow: column;
+  }
+
+  .player-tools.with-retouch {
+    grid-template-columns: none;
+  }
+}
+
+.missing-frame {
+  @apply pointer-events-none absolute inset-0 grid place-items-center;
+}
+
+.missing-frame span {
+  @apply rounded-md bg-black/75 px-3 py-1 text-sm text-white;
+}
+</style>

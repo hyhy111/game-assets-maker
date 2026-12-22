@@ -5,7 +5,7 @@
       :key="step.id"
       :disabled="!canAccessStep(step.id)"
       :class="[
-        'flex items-center gap-2 px-4 py-2 rounded-lg transition-all duration-200',
+        'flex items-center gap-2 px-2 py-2 rounded-lg text-sm xl:px-4 xl:text-base transition-all duration-200',
         currentStep === step.id
           ? 'bg-primary text-dark-bg shadow-lg shadow-primary/25'
           : canAccessStep(step.id)
@@ -51,9 +51,9 @@
       </button>
       <button
         v-if="currentStep > 1"
-        :disabled="!canGoPrev || isProcessing"
+        :disabled="!canGoPrev || navigationBusy"
         :aria-label="t('steps.previous')"
-        :data-tooltip="isProcessing ? t('common.processing') : t('steps.previous')"
+        :data-tooltip="navigationBusy ? t('common.processing') : t('steps.previous')"
         class="step-action icon-button control-tooltip"
         @click="processStore.prevStep()"
       >
@@ -61,9 +61,9 @@
       </button>
       <button
         v-if="currentStep < 3"
-        :disabled="!canGoNext || isProcessing"
+        :disabled="!canGoNext || navigationBusy"
         :aria-label="t('steps.next')"
-        :data-tooltip="isProcessing ? t('common.processing') : t('steps.next')"
+        :data-tooltip="navigationBusy ? t('common.processing') : t('steps.next')"
         class="step-action icon-button control-tooltip"
         @click="processStore.nextStep()"
       >
@@ -71,13 +71,16 @@
       </button>
       <button
         v-if="currentStep === 3"
-        :disabled="isProcessing"
-        :aria-label="t('steps.finish')"
-        :data-tooltip="isProcessing ? t('common.processing') : t('buttonHints.finishEditing')"
-        class="step-action icon-button control-tooltip"
+        :disabled="navigationBusy"
+        :data-tooltip="navigationBusy ? t('common.processing') : t('buttonHints.finishEditing')"
+        class="step-action control-tooltip inline-flex items-center gap-1.5 whitespace-nowrap px-2 py-2 text-sm"
         @click="finishEditing"
       >
-        <Check class="h-5 w-5" />
+        <Check
+          class="h-5 w-5"
+          aria-hidden="true"
+        />
+        {{ t('steps.finish') }}
       </button>
     </div>
   </nav>
@@ -100,6 +103,9 @@ const { t } = useI18n();
 
 const { currentStep, canGoNext, canGoPrev, isProcessing } = storeToRefs(processStore);
 
+const props = defineProps<{ cloudBusy?: boolean }>();
+const navigationBusy = computed(() => isProcessing.value || props.cloudBusy);
+
 const steps = computed(() => [
   { id: 1, name: t('steps.frameExtraction') },
   { id: 2, name: t('steps.backgroundRemoval') },
@@ -112,7 +118,7 @@ const isStepCompleted = (stepId: number) => {
 
 const canAccessStep = (stepId: number) => {
   // Disable step switching during processing
-  if (isProcessing.value) {
+  if (navigationBusy.value) {
     return stepId === currentStep.value; // Only allow clicking current step (no-op)
   }
   // Step 1 is always accessible
@@ -140,7 +146,7 @@ const canAccessStep = (stepId: number) => {
 };
 
 async function finishEditing() {
-  if (isProcessing.value) return;
+  if (navigationBusy.value) return;
   const failure = await router.push('/');
   if (!failure) projectStore.setCurrentProject(null);
 }

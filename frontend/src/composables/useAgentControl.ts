@@ -48,7 +48,7 @@ export function useAgentControl() {
             useAICreationStore().setCurrentGeneration({ kind: 'image', localId: submitted.batch.local_id });
           }
           result = { ok: submitted?.success === true, data: submitted };
-        } else if (request.operation === 'batch.trim') {
+        } else if (request.operation === 'batch.trim' || request.operation === 'batch.calibrate') {
           if (!request.applied?.raw_results || !request.applied.project_ids || !request.applied.mode) throw new Error('INPUT_INVALID');
           useAgentBatchTrimStore().result = { raw_results: request.applied.raw_results,
             project_ids: request.applied.project_ids, mode: request.applied.mode };

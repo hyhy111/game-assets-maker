@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,34 @@ def source_frames(project: Path) -> list[Path]:
     return sorted((project / "output" / "01_frames").glob("frame_*.png"), key=lambda path: path.name)
 
 
+def hidden_frame_names(config: dict) -> list[str]:
+    hidden = config.get("hidden_frames", [])
+    if not isinstance(hidden, list):
+        return []
+    return list(dict.fromkeys(name for name in hidden if isinstance(name, str)))
+
+
+def hidden_source_names(project: Path, config: dict | None = None) -> set[str]:
+    return set(hidden_frame_names(_config(project) if config is None else config))
+
+
+@dataclass(frozen=True)
+class Step2Inputs:
+    originals: list[Path]
+    visible: list[Path]
+    skipped: list[str]
+
+
+def step2_inputs(project: Path, config: dict | None = None) -> Step2Inputs:
+    originals = source_frames(project)
+    hidden = hidden_source_names(project, config)
+    return Step2Inputs(
+        originals,
+        [frame for frame in originals if frame.name not in hidden],
+        [frame.name for frame in originals if frame.name in hidden],
+    )
+
+
 def frame_fingerprint(frames: list[dict[str, str]]) -> str:
     digest = hashlib.sha256()
     for frame in frames:
@@ -74,7 +103,13 @@ def layer_matches(directory: Path, metadata: dict, fingerprint: str | None) -> b
     names = metadata.get("frames")
     if not fingerprint or metadata.get("source_fingerprint") != fingerprint or not isinstance(names, list):
         return False
-    expected = [p.name for p in source_frames(directory.parents[2])]
+    project = directory.parents[2]
+    skipped = metadata.get("skipped_frames", [])
+    if not isinstance(skipped, list) or not all(isinstance(name, str) for name in skipped):
+        return False
+    if skipped and not hidden_source_names(project).issuperset(skipped):
+        return False
+    expected = [p.name for p in source_frames(project) if p.name not in skipped]
     return (
         metadata.get("status") == "complete"
         and metadata.get("result_id") == directory.name
@@ -82,6 +117,29 @@ def layer_matches(directory: Path, metadata: dict, fingerprint: str | None) -> b
         and names == expected
         and _complete_sequence(directory, expected)
     )
+
+
+def local_comparison_result(project: Path) -> dict[str, Any] | None:
+    """Read the last published local cutout without changing the active Step 2 source."""
+    directory = project / "output" / "02_no_bg"
+    if not directory.is_dir() or directory.is_symlink():
+        return None
+    frames = sorted(p.name for p in directory.glob("frame_*.png") if p.is_file() and not p.is_symlink())
+    if not frames:
+        return None
+    step2 = _config(project).get("step2", {})
+    model = step2.get("local_result_model", step2.get("result_model", "u2net"))
+    fingerprint = step2.get("local_fingerprint")
+    if step2.get("result_model") != AI_LAYER_MODEL:
+        fingerprint = step2.get("source_fingerprint")
+    return {
+        "result_id": "local",
+        "local_model": model if model != AI_LAYER_MODEL else "local",
+        "path": str(directory),
+        "frames": frames,
+        "frame_count": len(frames),
+        "source_fingerprint": fingerprint,
+    }
 
 
 def step2_source(project: Path, config: dict | None = None) -> dict[str, Any]:
@@ -109,12 +167,23 @@ def step2_source(project: Path, config: dict | None = None) -> dict[str, Any]:
         }
     output = project / "output" / "02_no_bg"
     saved_fingerprint = step2.get("local_fingerprint", step2.get("source_fingerprint"))
+    matches = saved_fingerprint is None or saved_fingerprint == fingerprint
+    skipped = step2.get("local_skipped_frames", [])
+    if skipped:
+        # Further hiding is reversible. Restoring an unprocessed frame needs a new cutout.
+        matches = (
+            matches
+            and isinstance(skipped, list)
+            and all(isinstance(name, str) for name in skipped)
+            and hidden_source_names(project, config).issuperset(skipped)
+            and _complete_sequence(output, [p.name for p in source_frames(project) if p.name not in skipped])
+        )
     return {
         "kind": "local",
         "result_id": None,
         "path": output,
         "source_fingerprint": saved_fingerprint,
-        "source_matches": saved_fingerprint is None or saved_fingerprint == fingerprint,
+        "source_matches": matches,
     }
 
 
@@ -132,7 +201,8 @@ def step3_source_matches(project: Path, current: dict | None = None) -> bool:
         and (
             current["kind"] != "ai"
             or _complete_sequence(
-                project / "output" / "03_hole_punched", [path.name for path in source_frames(project)]
+                project / "output" / "03_hole_punched",
+                sorted(path.name for path in current["path"].glob("frame_*.png")),
             )
         )
     )

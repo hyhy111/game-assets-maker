@@ -185,13 +185,31 @@ test('Step2Background.vue wires platform model/size/source into processLayerFram
   assert.match(vueSource, /buildLayerSplitFramePayload/);
   assert.match(vueSource, /api\.seedream\.layerSplitCapabilities\(\)/);
   assert.match(vueSource, /api\.seedream\.quoteLayerSplit\(body\)/);
-  // 平台面板明确展示服务端报价与退还文案，不使用“差额自动退还”
-  assert.match(vueSource, /data-test="ai-split-platform-billing-notice"/);
-  assert.match(vueSource, /data-test="ai-split-platform-model"/);
-  assert.match(vueSource, /data-test="ai-split-platform-size"/);
+  assert.match(vueSource, /data-test="ai-split-estimate"/);
+  assert.doesNotMatch(vueSource, /ai-split-platform-(model|size)|ai-split-source-group|ai-split-prompt/);
   assert.doesNotMatch(vueSource, /settleNote/);
 
   // useLayerSplit.ts 本身零改动（不含 source/model/size 硬编码逻辑）
   const useLayerSource = await readFile(new URL('../src/composables/useLayerSplit.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(useLayerSource, /forfuner-ai|quote_layer_split|layer_split_capabilities/);
+});
+
+test('automatic quoting skips unusable models and ignores stale capabilities after sign-out', async () => {
+  const { usePlatformLayerSplit } = await loadPlatformSplit();
+  let resolve;
+  const api = usePlatformLayerSplit({
+    fetchCapabilities: () => new Promise(done => { resolve = done; }),
+    quoteSplit: async () => ({ quote: 30, canSubmit: true }),
+  }, { debounceMs: 5 });
+  const first = api.refreshCapabilities();
+  api.reset();
+  resolve(CAPS);
+  await first;
+  assert.equal(api.selectedModel, '');
+  const second = api.refreshCapabilities();
+  resolve({ models: [{ model: 'disabled', sizes: [] }, ...CAPS.models] });
+  await second;
+  assert.equal(api.selectedModel, 'srv-55-a');
+  assert.equal(api.size, '1K');
+  api.reset();
 });

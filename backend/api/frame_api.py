@@ -105,6 +105,13 @@ class FrameAPI:
         # Step 2/3 share a project-level non-destructive visibility list.
         all_frame_files = sorted(cache_frames or frames_dir.glob("*.png"))
         hidden_frames = set(get_hidden_frame_names(project_path)) if step in {2, 3} else set()
+        if hidden_frames:
+            # Cutout batches omit hidden inputs. Keep their original timeline slots and thumbnails.
+            missing = hidden_frames.difference(frame.name for frame in all_frame_files)
+            if missing:
+                originals = (project_path / "output" / "01_frames").glob("frame_*.png")
+                all_frame_files.extend(frame for frame in originals if frame.name in missing)
+                all_frame_files.sort(key=lambda frame: frame.name)
         frame_files = []
         hidden_previews = []
         for timeline_index, frame in enumerate(all_frame_files):
@@ -332,17 +339,17 @@ class FrameAPI:
                     shutil.rmtree(previous_output)
         return {"success": True, "path": str(target), "revision": hashlib.sha256(payload).hexdigest()}
 
-    def get_frame_image(self, frame_path: str) -> str:
+    def get_frame_image(self, frame_path: str, strict: bool = False) -> str:
         """Get frame image as base64 encoded string"""
         try:
             with open(frame_path, "rb") as f:
                 data = f.read()
                 return base64.b64encode(data).decode("utf-8")
-        except FileNotFoundError:
-            # Silent fallback for deleted/temporarily missing frames during processing
-            return "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
         except Exception as e:
-            print(f"Error reading frame: {e}")
+            if strict:
+                raise
+            if not isinstance(e, FileNotFoundError):
+                print(f"Error reading frame: {e}")
             # Return 1x1 transparent pixel
             return "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 

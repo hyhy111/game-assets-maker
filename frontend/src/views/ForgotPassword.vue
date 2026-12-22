@@ -154,7 +154,7 @@ import Card from '@/components/common/Card.vue';
 import Input from '@/components/common/Input.vue';
 import Button from '@/components/common/Button.vue';
 import { useAuthStore } from '@/stores/auth';
-import { NETWORK_ERROR } from '@/api/http';
+import { formatAuthError } from '@/auth-error';
 
 const { t } = useI18n();
 const route = useRoute();
@@ -190,9 +190,7 @@ const sendingCode = ref(false);
 const countdown = ref(0);
 let countdownTimer: number | undefined;
 
-const errorMessage = computed(() =>
-  submitError.value === NETWORK_ERROR ? t('auth.networkError') : submitError.value
-);
+const errorMessage = computed(() => formatAuthError(submitError.value));
 
 async function refreshCaptcha() {
   if (!active || mountedRegion !== currentRegion.value) return;

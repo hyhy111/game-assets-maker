@@ -448,6 +448,19 @@ test('successful creations select their media list while later manual filtering 
   assert.equal(workspace.recentFilter, 'image');
 });
 
+test('image cards label transparent requests only, including before results arrive', async () => {
+  for (const status of ['generating', 'completed']) {
+    for (const transparent of [true, false, undefined]) {
+      const item = batch(1, { status, attempts: [attempt(0, status === 'generating' ? status : 'succeeded')] });
+      if (transparent !== undefined) item.request.transparent_background = transparent;
+      const html = await renderSfc('components/ai-creation/RecentImageGenerationCard.vue', {
+        props: { batch: item },
+      });
+      assert.equal(html.includes('>RGBA</span>'), transparent === true);
+    }
+  }
+});
+
 test('only active image and video cards receive the generation edge effect', async () => {
   for (const status of ['generating', 'completed', 'partially_complete', 'failed', 'unknown']) {
     const html = await renderSfc('components/ai-creation/RecentImageGenerationCard.vue', {

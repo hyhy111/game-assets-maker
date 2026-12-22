@@ -5,22 +5,31 @@
   >
     <div class="relative">
       <ListboxButton
-        class="flex h-10 items-center gap-2 rounded-xl border border-[#414141] bg-[#2d2d2d] px-3 text-sm text-gray-200 transition-colors hover:border-[#555] hover:bg-[#353535] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        ref="buttonRef"
+        class="flex h-10 items-center overflow-hidden rounded-xl border border-[#414141] bg-[#2d2d2d] px-3 text-sm text-gray-200 transition-colors hover:border-[#555] hover:bg-[#353535] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary motion-reduce:!transition-none"
+        :style="smoothStyle"
         :aria-label="label"
         :data-test="testId"
+        @pointerdown="notifyOpening(open)"
+        @keydown="onButtonKeydown($event, open)"
       >
-        <Sparkles
-          :size="15"
-          class="text-gray-400"
-          aria-hidden="true"
-        />
-        <span class="whitespace-nowrap">{{ selectedLabel }}</span>
-        <ChevronDown
-          :size="14"
-          class="text-[#777] transition-transform"
-          :class="open ? 'rotate-180' : ''"
-          aria-hidden="true"
-        />
+        <span
+          ref="contentRef"
+          class="pointer-events-none inline-flex w-max items-center gap-2 whitespace-nowrap"
+        >
+          <Sparkles
+            :size="15"
+            class="text-gray-400"
+            aria-hidden="true"
+          />
+          <span>{{ selectedLabel }}</span>
+          <ChevronDown
+            :size="14"
+            class="text-[#777] transition-transform"
+            :class="open ? 'rotate-180' : ''"
+            aria-hidden="true"
+          />
+        </span>
       </ListboxButton>
 
       <Transition
@@ -50,10 +59,20 @@
                   ? 'bg-[#303030] text-white'
                   : 'text-gray-400'"
             >
-              <span :class="option.disabled ? 'opacity-50' : ''">{{ option.label }}<small
-                v-if="option.reason"
-                class="block max-w-64 whitespace-normal text-gray-400"
-              >{{ option.reason }}</small></span>
+              <span :class="option.disabled ? 'opacity-50' : ''">
+                <span class="flex items-center gap-2">
+                  <span>{{ option.label }}</span>
+                  <span
+                    v-if="option.badge"
+                    class="rounded-md border border-primary/30 bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium leading-4 text-primary-200"
+                    data-test="model-option-badge"
+                  >{{ option.badge }}</span>
+                </span>
+                <small
+                  v-if="option.reason"
+                  class="block max-w-64 whitespace-normal text-gray-400"
+                >{{ option.reason }}</small>
+              </span>
               <Check
                 v-if="selected"
                 :size="14"
@@ -69,16 +88,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions } from '@headlessui/vue';
 import { Check, ChevronDown, Sparkles } from 'lucide-vue-next';
-
-interface ModelOption {
-  value: string;
-  label: string;
-  disabled?: boolean;
-  reason?: string;
-}
+import { useSmoothWidth, type SmoothWidthTarget } from '@/composables/useSmoothWidth';
+import type { ModelOption } from '@/platform-models';
 
 const props = defineProps<{
   modelValue: string;
@@ -91,7 +105,24 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [value: string];
+  open: [];
 }>();
+
+const OPENING_KEYS = new Set(['Enter', ' ', 'ArrowDown', 'ArrowUp']);
+
+function notifyOpening(currentlyOpen: boolean) {
+  if (!currentlyOpen) emit('open');
+}
+
+function onButtonKeydown(event: KeyboardEvent, currentlyOpen: boolean) {
+  if (!currentlyOpen && OPENING_KEYS.has(event.key)) {
+    emit('open');
+  }
+}
+
+const buttonRef = ref<SmoothWidthTarget>(null);
+const contentRef = ref<HTMLElement | null>(null);
+const { smoothStyle } = useSmoothWidth(buttonRef, contentRef);
 
 const selectedValue = computed({
   get: () => props.modelValue,

@@ -4,7 +4,35 @@ from pathlib import Path
 from typing import Any
 
 
-def trim_projects(api, project_ids: list[str], mode: str) -> dict[str, Any]:
+def inspect_trim(colors, operation: str, payload: dict) -> dict[str, Any]:
+    ids = payload.get("project_ids")
+    if operation == "batch.references":
+        return colors.references(ids, None)
+    preview = payload.get("preview")
+    if not isinstance(preview, list) or len(preview) != 2 or not all(isinstance(s, str) and s for s in preview):
+        raise ValueError("Preview requires a project ID and visible frame key")
+    project, key = preview
+    return colors.preview(project, key, calibration_options(ids, payload.get("calibration")))
+
+
+def calibration_options(project_ids: list[str], calibration: dict) -> dict:
+    if not isinstance(calibration, dict) or not isinstance(project_ids, list):
+        raise ValueError("Invalid calibration settings")
+    strength = calibration.get("strength", 1)
+    skipped = calibration.get("skipped", [])
+    if type(strength) not in (float, int) or not 0 < strength <= 1:
+        raise ValueError("Use a strength greater than 0 and at most 1")
+    if not isinstance(skipped, list) or all(project in skipped for project in project_ids):
+        raise ValueError("Select at least one animation to calibrate")
+    return {
+        "projectIds": project_ids,
+        "reference": calibration.get("reference"),
+        "strength": strength,
+        "skipped": skipped,
+    }
+
+
+def trim_projects(api, project_ids: list[str], mode: str, calibration: dict | None = None) -> dict[str, Any]:
     if (
         not isinstance(project_ids, list)
         or not project_ids
@@ -16,11 +44,14 @@ def trim_projects(api, project_ids: list[str], mode: str) -> dict[str, Any]:
     for project_id in project_ids:
         if not api.get_project(project_id):
             raise ValueError("PROJECT_NOT_FOUND")
-    raw = api.execute_batch_trim({"projectIds": project_ids, "mode": mode})
-    return normalize_trim_results(raw, project_ids, mode)
+    params = {"projectIds": project_ids, "mode": mode}
+    if calibration is not None:
+        params["calibration"] = calibration
+    raw = api.execute_batch_trim(params)
+    return normalize_trim_results(raw, project_ids, mode, calibration)
 
 
-def normalize_trim_results(raw, project_ids, mode):
+def normalize_trim_results(raw, project_ids, mode, calibration=None):
     results = []
     for item in raw:
         output = Path(item["outputPath"]).resolve() if item.get("outputPath") else None
@@ -53,6 +84,7 @@ def normalize_trim_results(raw, project_ids, mode):
         )
     return {
         "mode": mode,
+        **({"calibration": calibration} if calibration is not None else {}),
         "final": bool(results) and all(item["status"] == "success" for item in results),
         "results": results,
         "raw_results": raw,

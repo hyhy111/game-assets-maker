@@ -39,9 +39,11 @@ from backend.core.post_process_backup import clean_processing_backups, processin
 from backend.core.smart_remove_background import batch_remove_background
 from backend.core.step_sources import (
     AI_LAYER_MODEL,
+    Step2Inputs,
     current_frame_fingerprint,
     parameter_lock,
     source_identity,
+    step2_inputs,
     step2_source,
     step3_source_matches,
     write_config,
@@ -359,18 +361,21 @@ class ProcessAPI:
         self._emit_progress(task.task_id, task.progress, current, total, "running")
 
     def _run_step2(self, task: Task):
-        """Process all extracted frames before replacing the published sequence."""
+        """Process the visible extraction before replacing the published sequence."""
         project = self._get_project_path(task.project_id)
         input_dir = project / "output" / "01_frames"
         if not input_dir.is_dir():
             raise ValueError("Step 1 frames not found. Please run Step 1 first.")
+        inputs = step2_inputs(project)
+        if not inputs.visible:
+            raise ValueError("No visible Step 1 frames. Restore frames before processing.")
 
         def fallback(error):
             task.execution_device = "cpu"
             task.gpu_fallback = error
             self._emit_progress(task.task_id, task.progress, task.current, task.total)
 
-        saved = self._read_step_params(task.project_id, 2)
+        saved = self._read_step_params(task.project_id, 2, migrate=False)
         params = {**saved, **task.params}
         if task.params.get("model") != saved.get("model") and "defringe_enabled" not in task.params:
             params.update(
@@ -382,15 +387,16 @@ class ProcessAPI:
             result = batch_remove_background(
                 str(input_dir),
                 staging,
+                frame_paths=inputs.visible,
                 params=params,
                 progress_callback=lambda current, total: self._progress(task, current, total),
                 use_gpu=task.gpu_ready,
                 cancel_event=task.cancel_event,
                 fallback_callback=fallback,
             )
-            if not result["total"] or result["success"] != result["total"]:
+            if result["total"] != len(inputs.visible) or result["success"] != result["total"]:
                 raise RuntimeError(f"Background removal failed ({result['success']}/{result['total']} frames).")
-            self._publish_processed_frames(task, Path(staging), result.get("background_color"))
+            self._publish_processed_frames(task, Path(staging), result.get("background_color"), inputs=inputs)
 
     def _run_step3(self, task: Task):
         """Apply enabled operations to the current result, keeping Step 2 intact."""
@@ -472,6 +478,7 @@ class ProcessAPI:
         *,
         result_aligned: bool = False,
         input_source: dict | None = None,
+        inputs: Step2Inputs | None = None,
     ) -> None:
         """Replace the active result, restoring the old files if publishing fails."""
         project = self._get_project_path(task.project_id)
@@ -487,9 +494,14 @@ class ProcessAPI:
             config = self._load_processing_config(task.project_id)
             config.pop("step3_history", None)
             if step2:
+                if inputs is None or inputs != step2_inputs(project, config):
+                    raise ValueError("Step 1 frames or visibility changed during background removal.")
+                if sorted(p.name for p in staged.glob("*.png")) != [p.name for p in inputs.visible]:
+                    raise ValueError("Incomplete background removal output.")
                 config["step2"].update(task.params, processed=True)
                 config["step2"]["result_model"] = task.params.get("model", "u2net")
                 config["step2"]["source_fingerprint"] = current_frame_fingerprint(project)
+                config["step2"]["local_skipped_frames"] = inputs.skipped
                 for key in ("active_layer_result", "local_result_model", "local_fingerprint"):
                     config["step2"].pop(key, None)
                 config.setdefault("step3", {}).pop("source", None)
@@ -867,6 +879,7 @@ class ProcessAPI:
         project_path = self._get_project_path(project_id)
         config_path = self._get_steps_config_path(project_id)
 
+        config = {}
         if config_path.exists():
             try:
                 with open(config_path, encoding="utf-8") as f:
@@ -877,8 +890,8 @@ class ProcessAPI:
             except Exception as e:
                 print(f"Error reading steps config: {e}")
 
-        # Try to migrate from legacy files
-        config = self._migrate_legacy_params(project_path)
+        # Visibility may have been saved before the first parameter migration.
+        config = {**self._migrate_legacy_params(project_path), **config}
         if config:
             if migrate:
                 self._save_steps_config(project_id, config)

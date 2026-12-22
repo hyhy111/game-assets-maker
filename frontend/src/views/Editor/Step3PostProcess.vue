@@ -1,5 +1,5 @@
 <template>
-  <div class="p-4 space-y-6">
+  <StepPanel>
     <div>
       <h2 class="text-lg font-semibold text-white mb-1">
         {{ t('step3.title') }}
@@ -28,19 +28,7 @@
     <!-- Canvas Background Color Selector -->
     <div class="space-y-2">
       <label class="block text-sm font-medium text-gray-300">{{ t('step3.previewBgColor') }}</label>
-      <div class="flex gap-2">
-        <button
-          v-for="(colorValue, colorKey) in playerStore.canvasBgColors"
-          :key="colorKey"
-          :class="[
-            'w-8 h-8 rounded-lg border-2 transition-all',
-            playerStore.canvasBgColor === colorKey ? 'border-primary scale-110' : 'border-dark-border hover:border-gray-500'
-          ]"
-          :style="{ backgroundColor: colorValue }"
-          :aria-label="colorKey"
-          @click="playerStore.setCanvasBgColor(colorKey)"
-        />
-      </div>
+      <PreviewColors />
       <p class="text-xs text-gray-500">
         {{ t('step3.previewBgHint') }}
       </p>
@@ -76,9 +64,9 @@
           class="w-full h-2 bg-dark-border rounded-lg appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:bg-primary [&::-webkit-slider-thumb]:rounded-full"
         >
         <div class="flex justify-between text-xs text-gray-500 px-1">
-          <span :class="{ 'text-primary font-medium': s3Params.green_intensity === 1 }">{{ t('step3.vibrant') }}</span>
-          <span :class="{ 'text-primary font-medium': s3Params.green_intensity === 3 }">{{ t('step3.standard') }}</span>
-          <span :class="{ 'text-primary font-medium': s3Params.green_intensity === 5 }">{{ t('step3.dark') }}</span>
+          <span :class="{ 'text-primary font-medium': s3Params.green_intensity === 1 }">{{ t('step3.intensityLabels.1') }}</span>
+          <span :class="{ 'text-primary font-medium': s3Params.green_intensity === 3 }">{{ t('step3.intensityLabels.3') }}</span>
+          <span :class="{ 'text-primary font-medium': s3Params.green_intensity === 5 }">{{ t('step3.intensityLabels.5') }}</span>
         </div>
         <p class="text-xs text-gray-500">
           {{ intensityDescription }}
@@ -129,6 +117,7 @@
             min="0"
             max="500"
             class="w-20"
+            @blur="clampHoleSize"
             @keydown="onInputKeydown"
           />
         </div>
@@ -137,14 +126,14 @@
           :aria-label="t('step3.minHoleSize')"
           type="range"
           min="0"
-          max="100"
+          max="500"
           step="1"
           class="w-full h-2 bg-dark-border rounded-lg appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:bg-primary [&::-webkit-slider-thumb]:rounded-full"
         >
         <div class="flex justify-between text-xs text-gray-500">
           <span>0</span>
-          <span>50</span>
-          <span>100+</span>
+          <span>250</span>
+          <span>500</span>
         </div>
         <p class="text-xs text-gray-500">
           {{ t('step3.minHoleHint') }}
@@ -233,7 +222,7 @@
 
     <!-- Status -->
     <div
-      v-if="isStepCompleted"
+      v-if="isStepCompleted && !previewUnavailable"
       class="p-3 bg-success-500/10 border border-success-500/30 rounded-lg"
     >
       <div class="flex items-center gap-2 text-success-500">
@@ -245,34 +234,7 @@
       </p>
     </div>
 
-    <!-- Action buttons -->
-    <div class="space-y-3 pt-4">
-      <Button
-        block
-        :loading="isProcessing"
-        :disabled="!canProcess"
-        :tooltip="isStepCompleted ? t('buttonHints.rePostProcess') : t('buttonHints.postProcess')"
-        @click="startProcessing"
-      >
-        <SlidersHorizontal
-          class="h-5 w-5 mr-2"
-          aria-hidden="true"
-        />
-        {{ t('step3.startProcessing') }}
-      </Button>
-
-      <Button
-        v-if="isProcessing"
-        variant="danger"
-        block
-        @click="cancelProcessing"
-      >
-        <Square
-          class="mr-2 h-4 w-4"
-          aria-hidden="true"
-        />
-        {{ t('common.cancelProcessing') }}
-      </Button>
+    <div class="space-y-3">
       <Button
         variant="secondary"
         block
@@ -292,14 +254,29 @@
         {{ t('step3.resetAll') }}
       </Button>
     </div>
-  </div>
+
+    <template #actions>
+      <Button
+        block
+        :disabled="!canProcess"
+        :tooltip="isStepCompleted ? t('buttonHints.rePostProcess') : t('buttonHints.postProcess')"
+        @click="startProcessing"
+      >
+        <SlidersHorizontal
+          class="h-5 w-5 mr-2"
+          aria-hidden="true"
+        />
+        {{ t('step3.startProcessing') }}
+      </Button>
+    </template>
+  </StepPanel>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import { CheckCircle, SlidersHorizontal, Square } from 'lucide-vue-next';
+import { CheckCircle, SlidersHorizontal } from 'lucide-vue-next';
 import Switch from '@/components/common/Switch.vue';
 import Input from '@/components/common/Input.vue';
 import { backgroundModelName } from '@/model-status';
@@ -307,7 +284,10 @@ import { useProjectStore } from '@/stores/project';
 import { useProcessStore } from '@/stores/process';
 import { usePlayerStore } from '@/stores/player';
 import Button from '@/components/common/Button.vue';
+import PreviewColors from './PreviewColors.vue';
+import StepPanel from './StepPanel.vue';
 
+defineProps<{ previewUnavailable?: boolean }>();
 const projectStore = useProjectStore();
 const processStore = useProcessStore();
 const playerStore = usePlayerStore();
@@ -351,6 +331,11 @@ const canProcess = computed(() => {
 const intensityLabel = computed(() => t(`step3.intensityLabels.${s3Params.value.green_intensity}`));
 const intensityDescription = computed(() => t(`step3.intensityDescriptions.${s3Params.value.green_intensity}`));
 
+function clampHoleSize() {
+  const size = Math.round(Number(s3Params.value.min_hole_size));
+  s3Params.value.min_hole_size = Number.isFinite(size) ? Math.max(0, Math.min(500, size)) : 0;
+}
+
 async function startProcessing() {
   if (!projectStore.currentProject || !canProcess.value) return;
 
@@ -358,10 +343,6 @@ async function startProcessing() {
   playerStore.pause();
 
   await processStore.startProcessing(projectStore.currentProject.id, 3, { processed: true });
-}
-
-async function cancelProcessing() {
-  await processStore.cancelProcessing();
 }
 
 function onInputKeydown(event: KeyboardEvent) {

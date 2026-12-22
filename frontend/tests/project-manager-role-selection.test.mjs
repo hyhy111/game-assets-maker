@@ -150,3 +150,92 @@ test('leaving during a slow reload prevents the old page from restoring scroll l
   assert.equal(bindings.projectStore.libraryViewState.scrollY, 42);
   assert.equal(bindings.projectStore.libraryViewState.roleScrollTop, 17);
 });
+
+test('failed library read hides empty actions, preserves the last snapshot and supports reload', async () => {
+  createScriptedPyWebViewBridge({
+    get_projects: [{ reject: Error('offline') }, { resolve: [projects[0]] }],
+    storage_get_settings: [{ resolve: { success: true, settings: { projects_root: '/external/library' } } }],
+    get_roles: [{ reject: Error('role scan failed') }],
+  });
+  const { bindings } = await mountLibrary({ project: { projects, loading: false } });
+  await bindings.loadProjects();
+  const store = bindings.projectStore;
+  assert.equal(store.libraryFailed, true);
+  assert.deepEqual(store.projects, projects);
+  const { html } = await mountLibrary({ project: { ...store.$state, projects: [] } });
+  assert.match(html, /无法读取动画库/);
+  assert.match(html, /external\/library/);
+  assert.doesNotMatch(html, /还没有角色动画|import-local-video-empty/);
+  await bindings.loadProjects();
+  assert.equal(store.libraryFailed, false);
+  assert.deepEqual(store.projects, [projects[0]]);
+  assert.deepEqual(store.roles, [{ name: projects[0].role, projectCount: 1 }]);
+});
+
+test('trash failures and thrown errors keep the dialog target and allow an explicit retry', async () => {
+  const bridge = createScriptedPyWebViewBridge({
+    trash_library_item: [{ resolve: { success: false, code: 'failed', deletedCount: 0 } }, { reject: Error('locked') }, { resolve: { success: true } }],
+    get_projects: [{ resolve: projects }, { resolve: projects }],
+    get_roles: [{ resolve: [] }, { resolve: [] }],
+  });
+  const { bindings } = await mountLibrary({ project: { projects, loading: false } });
+  bindings.confirmDelete('project', projects[0].id, projects[0].name);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await bindings.deleteItem();
+    assert.equal(bindings.deleteTarget.value.id, projects[0].id);
+    assert.equal(bindings.deleteFailure.value.code, 'failed');
+    assert.equal(bindings.canDelete.value, true);
+  }
+  await bindings.deleteItem();
+  assert.equal(bindings.deleteTarget.value, null);
+  assert.deepEqual(bindings.projectStore.projects, [projects[1]]);
+  assert.equal(bridge.calls.filter(call => call.method === 'trash_library_item').length, 3);
+});
+
+test('partial role delete refreshes the count without closing or allowing duplicate submission', async () => {
+  const remaining = projects[0];
+  const bridge = createScriptedPyWebViewBridge({
+    get_projects: [{ resolve: [remaining] }],
+    get_roles: [{ resolve: [] }],
+  });
+  let attempts = 0;
+  const { bindings } = await mountLibrary({ project: {
+    projects: [remaining, { ...remaining, id: 'other' }], loading: false,
+  } });
+  bridge.window.pywebview.api = {
+    get_app_version: bridge.api.get_app_version,
+    get_projects: bridge.api.get_projects,
+    get_roles: bridge.api.get_roles,
+    trash_library_item: async () => {
+      attempts++;
+      return { success: false, code: 'permission', deletedCount: 1 };
+    },
+  };
+  bindings.confirmDelete('role', remaining.role, remaining.role);
+  const pending = bindings.deleteItem();
+  bindings.closeDelete();
+  await bindings.deleteItem();
+  await pending;
+  assert.equal(attempts, 1);
+  assert.equal(bindings.deleteFailure.value.deletedCount, 1);
+  assert.equal(bindings.roleProjectCount(remaining.role), 1);
+  assert.equal(bindings.canDelete.value, true);
+});
+
+
+test('a bridge without system trash support never receives a permanent delete call', async () => {
+  const bridge = createScriptedPyWebViewBridge({ get_projects: [{ resolve: projects }], get_roles: [{ resolve: [] }] });
+  bridge.window.pywebview.api = {
+    get_app_version: bridge.api.get_app_version,
+    get_projects: bridge.api.get_projects,
+    get_roles: bridge.api.get_roles,
+    delete_project: bridge.api.delete_project,
+    delete_role: bridge.api.delete_role,
+  };
+  const { bindings } = await mountLibrary({ project: { projects, loading: false } });
+  bindings.confirmDelete('project', projects[0].id, projects[0].name);
+  await bindings.deleteItem();
+  assert.equal(bindings.deleteFailure.value.code, 'unsupported');
+  assert.equal(bindings.canDelete.value, false);
+  assert.ok(bridge.calls.every(call => !call.method.startsWith('delete_')));
+});

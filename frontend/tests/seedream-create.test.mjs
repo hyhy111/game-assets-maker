@@ -60,7 +60,7 @@ test('AI creation model dropdown uses the prompt composer palette', async () => 
   assert.match(modelSelect, /ListboxOptions/);
   assert.match(modelSelect, /border-\[#3b3b3b\] bg-\[#1f1f1f\]/);
   assert.match(modelSelect, /bg-primary\/20 text-primary-200/);
-  assert.equal((create.match(/bg-primary\/20 text-primary-200 shadow-sm/g) ?? []).length, 3);
+  assert.equal((create.match(/bg-primary\/20 text-primary-200 shadow-sm/g) ?? []).length, 5);
 });
 
 test('Seedream create page renders count selector with options 1-4', async () => {
@@ -349,4 +349,60 @@ test('Seedream sends the transparency selection for the platform Seedream 5.5 up
   assert.equal(createRequest(form).transparent_background, true);
   form.model = 'doubao-seedream-5-0-pro-260628';
   assert.equal(createRequest(form).transparent_background, undefined);
+});
+
+test('Seedream 5.5 transparent background uses segmented selector and checker button background without RGBA text', async () => {
+  const checkerHtml = await renderSfc('views/SeedreamCreate.vue', {
+    route: '/image-generation/create',
+    piniaState: {
+      'ai-creation': {
+        activeMode: 'image',
+        imageInitialized: true,
+        imageDraft: {
+          prompt: 'wolf warrior',
+          model: SEEDREAM_55,
+          resolution: '2K',
+          ratio: '16:9',
+          count: 1,
+          reference_image: '',
+          transparent_background: true,
+        },
+        imagePreviewUrls: { reference: '' },
+        videoInitialized: true,
+      },
+    },
+  });
+  const summaryMatch = checkerHtml.match(/<button[^>]*data-test="seedream-parameter-summary"[\s\S]*?<\/button>/);
+  assert.ok(summaryMatch);
+  assert.match(summaryMatch[0], /seedream-parameter-checker/);
+  assert.doesNotMatch(summaryMatch[0], /RGBA|透明/);
+  assert.match(checkerHtml, /data-test="seedream-background"/);
+  assert.match(checkerHtml, /aria-pressed="false"[^>]*data-test="seedream-background-standard"/);
+  assert.match(checkerHtml, /aria-pressed="true"[^>]*data-test="seedream-transparent-background"/);
+  assert.doesNotMatch(checkerHtml, /<input[^>]*data-test="seedream-transparent-background"/);
+
+  const standardHtml = await renderSfc('views/SeedreamCreate.vue', {
+    route: '/image-generation/create',
+    piniaState: {
+      'ai-creation': {
+        activeMode: 'image',
+        imageInitialized: true,
+        imageDraft: {
+          prompt: 'wolf warrior',
+          model: SEEDREAM_55,
+          resolution: '2K',
+          ratio: '16:9',
+          count: 1,
+          reference_image: '',
+          transparent_background: false,
+        },
+        imagePreviewUrls: { reference: '' },
+        videoInitialized: true,
+      },
+    },
+  });
+  const standardSummary = standardHtml.match(/<button[^>]*data-test="seedream-parameter-summary"[\s\S]*?<\/button>/);
+  assert.ok(standardSummary);
+  assert.doesNotMatch(standardSummary[0], /seedream-parameter-checker/);
+  assert.match(standardHtml, /aria-pressed="true"[^>]*data-test="seedream-background-standard"/);
 });

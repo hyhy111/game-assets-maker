@@ -7,10 +7,11 @@
       @dragover.prevent
     >
       <section
-        class="seedance-prompt-surface rounded-[24px] border border-[#3b3b3b] bg-[#1f1f1f] p-4 sm:p-5"
+        class="rounded-[24px] p-4 sm:p-5"
+        :class="!embedded && 'seedance-prompt-surface border border-[#3b3b3b] bg-[#1f1f1f]'"
         data-test="seedance-composer"
       >
-        <div class="relative flex min-h-[282px] items-center gap-5 px-1 py-1">
+        <div class="creation-prompt relative flex min-h-[282px] items-center gap-5 px-1 py-1">
           <div
             class="relative flex shrink-0 items-center gap-3 sm:gap-4"
             data-test="seedance-frame-strip"
@@ -190,73 +191,58 @@
           </button>
         </div>
 
-        <div class="mt-4 flex flex-wrap items-center gap-2 border-t border-[#343434] pt-4">
-          <div class="inline-flex h-10 items-center rounded-xl border border-[#414141] bg-[#2d2d2d] p-1">
-            <button
-              type="button"
-              class="inline-flex h-8 items-center rounded-lg px-3 text-sm transition-colors"
-              :class="creationMode === 'image' ? 'bg-primary text-dark-bg' : 'text-gray-400 hover:text-white'"
-              data-test="creation-mode-image"
-              :data-tooltip="t('aiCreation.imageMode')"
-              @click="emit('change-mode', 'image')"
-            >
-              <Image
-                class="mr-1.5 h-4 w-4"
-                aria-hidden="true"
-              />
-              {{ t('aiCreation.imageModeShort') }}
-            </button>
-            <button
-              type="button"
-              class="inline-flex h-8 items-center rounded-lg px-3 text-sm transition-colors"
-              :class="creationMode === 'video' ? 'bg-primary text-dark-bg' : 'text-gray-400 hover:text-white'"
-              data-test="creation-mode-video"
-              :data-tooltip="t('aiCreation.videoMode')"
-              @click="emit('change-mode', 'video')"
-            >
-              <Clapperboard
-                class="mr-1.5 h-4 w-4"
-                aria-hidden="true"
-              />
-              {{ t('aiCreation.videoModeShort') }}
-            </button>
-          </div>
+        <div class="creation-controls mt-4 flex flex-wrap items-center gap-2 border-t border-[#343434] pt-4">
+          <CreationModeSwitch
+            :creation-mode="creationMode"
+            @change-mode="emit('change-mode', $event)"
+          />
 
           <CreationModelSelect
             :model-value="form.model"
             :options="modelOptions"
             :label="t('seedance.create.model')"
             test-id="seedance-model"
+            @open="parametersOpen = false"
             @update:model-value="selectModel"
           />
 
-          <div class="relative">
+          <div
+            ref="parameterPanelContainer"
+            class="relative"
+          >
             <button
+              ref="parameterSummaryButton"
               type="button"
-              class="inline-flex h-10 items-center gap-2 rounded-xl border border-[#414141] bg-[#2d2d2d] px-3 text-sm text-gray-200 transition-colors hover:border-[#555] hover:bg-[#353535]"
+              class="inline-flex h-10 items-center overflow-hidden rounded-xl border border-[#414141] bg-[#2d2d2d] px-3 text-sm text-gray-200 transition-colors hover:border-[#555] hover:bg-[#353535] motion-reduce:!transition-none"
               :class="parametersOpen ? 'border-primary/50 bg-white/[0.06]' : ''"
+              :style="parameterSummaryStyle"
               :aria-expanded="parametersOpen"
               :aria-label="t('seedance.create.summaryTitle')"
               data-test="seedance-parameter-summary"
               @click="parametersOpen = !parametersOpen"
               @keydown.escape.stop="parametersOpen = false"
             >
-              <SlidersHorizontal
-                :size="15"
-                class="text-gray-400"
-                aria-hidden="true"
-              />
-              <span>{{ form.ratio === 'adaptive' ? t('seedance.create.adaptive') : form.ratio }}</span>
-              <span class="text-gray-600">·</span>
-              <span>{{ form.resolution }}</span>
-              <span class="text-gray-600">·</span>
-              <span>{{ form.duration === -1 ? t('seedance.ui.smart') : `${form.duration}s` }}</span>
-              <ChevronDown
-                :size="14"
-                class="text-gray-500 transition-transform"
-                :class="parametersOpen ? 'rotate-180' : ''"
-                aria-hidden="true"
-              />
+              <span
+                ref="parameterSummaryContent"
+                class="pointer-events-none inline-flex w-max items-center gap-2 whitespace-nowrap"
+              >
+                <SlidersHorizontal
+                  :size="15"
+                  class="text-gray-400"
+                  aria-hidden="true"
+                />
+                <span>{{ form.ratio === 'adaptive' ? t('seedance.create.adaptive') : form.ratio }}</span>
+                <span class="text-gray-600">·</span>
+                <span>{{ form.resolution }}</span>
+                <span class="text-gray-600">·</span>
+                <span>{{ form.duration === -1 ? t('seedance.ui.smart') : `${form.duration}s` }}</span>
+                <ChevronDown
+                  :size="14"
+                  class="text-gray-500 transition-transform"
+                  :class="parametersOpen ? 'rotate-180' : ''"
+                  aria-hidden="true"
+                />
+              </span>
             </button>
 
             <div
@@ -464,6 +450,7 @@
               :options="generationSourceOptions"
               :label="t('aiCreation.generationSource')"
               test-id="seedance-generation-source"
+              @open="parametersOpen = false"
               @update:model-value="selectGenerationSource"
             />
             <button
@@ -489,7 +476,8 @@
       </section>
       <p
         v-if="dropError"
-        class="mt-2 text-sm text-danger"
+        class="text-sm text-danger"
+        :class="embedded ? 'px-4 pb-4 sm:px-5 sm:pb-5' : 'mt-2'"
         role="alert"
       >
         {{ dropError }}
@@ -643,12 +631,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions } from '@headlessui/vue';
-import { ArrowRight, ArrowUp, Check, ChevronDown, Copy, Trash2, RefreshCw, Image, Clapperboard, SlidersHorizontal } from 'lucide-vue-next';
+import { ArrowRight, ArrowUp, Check, ChevronDown, Copy, Trash2, RefreshCw, SlidersHorizontal } from 'lucide-vue-next';
 import { Translation as I18nT, useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import DraftClearConfirmation from '@/components/ai-creation/DraftClearConfirmation.vue';
 import GenerationAccessDialog from '@/components/ai-creation/GenerationAccessDialog.vue';
 import CreationModelSelect from '@/components/ai-creation/CreationModelSelect.vue';
+import CreationModeSwitch from '@/components/ai-creation/CreationModeSwitch.vue';
 import { useCreditUsageStore } from '@/stores/creditUsage';
 import Button from '@/components/common/Button.vue';
 import { api } from '@/api';
@@ -677,6 +666,8 @@ import { useConfigStore } from '@/stores/config';
 import { useAuthStore } from '@/stores/auth';
 import { defaultVideoDraft, useAICreationStore, type CreationMode, type GenerationSource } from '@/stores/aiCreation';
 import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities';
+import { useOutsideDismiss } from '@/composables/useOutsideDismiss';
+import { useSmoothWidth } from '@/composables/useSmoothWidth';
 import { platformModelOptions, type ModelOption } from '@/platform-models';
 import type { GenerationLayout, SeedanceModel, SeedanceResolution } from '@/types';
 
@@ -717,6 +708,11 @@ const paidConfirmModalRoot = ref<HTMLElement | null>(null);
 let pendingRequest: ReturnType<typeof createRequest> | null = null;
 let paidConfirmTrigger: HTMLElement | null = null;
 const parametersOpen = ref(false);
+const parameterPanelContainer = ref<HTMLElement | null>(null);
+const parameterSummaryButton = ref<HTMLElement | null>(null);
+const parameterSummaryContent = ref<HTMLElement | null>(null);
+useOutsideDismiss(parameterPanelContainer, parametersOpen);
+const { smoothStyle: parameterSummaryStyle } = useSmoothWidth(parameterSummaryButton, parameterSummaryContent);
 const submitting = ref(false);
 const draftLoadFailed = ref(false);
 const handoffLoadFailed = ref(false);
@@ -1308,12 +1304,6 @@ function onPaidConfirmKeydown(event: KeyboardEvent) {
 </script>
 
 <style scoped>
-.seedance-prompt-surface {
-  box-shadow:
-    0 1px 0 rgb(255 255 255 / 3%) inset,
-    0 18px 44px rgb(0 0 0 / 18%);
-}
-
 .error {
   @apply mt-1 text-sm text-danger;
 }

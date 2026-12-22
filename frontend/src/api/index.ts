@@ -13,6 +13,7 @@ import type {
   CreateProjectData,
   RoleSummary,
   ProjectRenameResult,
+  LibraryDeleteResult,
   PreviewCleanupSummary,
   LegacyMigrationRequest,
   LegacyMigrationResult,
@@ -39,6 +40,9 @@ import type {
   ModelDownloadSource,
   ProjectTrimStatus,
   BatchTrimParams,
+  TrimReferences,
+  TrimCalibration,
+  TrimPreview,
   BatchTrimResult,
   SeedanceCreateRequest,
   SeedanceRegenerationDraft,
@@ -68,6 +72,7 @@ import type {
   LayerSplitSummary,
   LayerSplitBilling,
   LayerBatchRecord,
+  ComparisonResult,
   LayerResultRecord,
   PendingLayerBatch,
   SeedreamEraserResult,
@@ -189,12 +194,11 @@ export const projectApi = {
     );
   },
 
-  async deleteProject(projectId: string): Promise<boolean> {
-    return callApi<boolean>('delete_project', 'deleteProject', projectId);
-  },
-
-  async deleteRole(role: string): Promise<boolean> {
-    return callApi<boolean>('delete_role', 'deleteRole', role);
+  async deleteLibraryItem(kind: 'project' | 'role', identifier: string): Promise<LibraryDeleteResult> {
+    const bridge = await getApi();
+    // Older deletion endpoints can permanently erase files. Never fall back to them.
+    if (!bridge.trash_library_item) return { success: false, code: 'unsupported', deletedCount: 0 };
+    return bridge.trash_library_item(kind, identifier);
   },
 
   async renameRole(role: string, newName: string): Promise<ProjectRenameResult> {
@@ -259,8 +263,8 @@ export const frameApi = {
     return callApi<SavedFrameEdit>('save_frame_edit', 'saveFrameEdit', projectId, filename, imageDataUrl, revision, step);
   },
 
-  async getFrameImage(framePath: string): Promise<string> {
-    return callApi<string>('get_frame_image', 'getFrameImage', framePath);
+  async getFrameImage(framePath: string, strict = false): Promise<string> {
+    return callApi<string>('get_frame_image', 'getFrameImage', framePath, ...(strict ? [true] : []));
   },
 
   async getFrameThumbnail(framePath: string, size: number = 128): Promise<string> {
@@ -459,6 +463,14 @@ export const systemApi = {
 export const batchTrimApi = {
   async checkProjects(projectIds: string[]): Promise<ProjectTrimStatus[]> {
     return callApi<ProjectTrimStatus[]>('check_projects_for_trim', 'checkProjectsForTrim', projectIds);
+  },
+
+  async references(projectIds: string[]): Promise<TrimReferences> {
+    return callApi<TrimReferences>('get_trim_references', 'getTrimReferences', projectIds);
+  },
+
+  async previewColor(projectId: string, filename: string, options: TrimCalibration): Promise<TrimPreview> {
+    return callApi<TrimPreview>('preview_trim_color', 'previewTrimColor', projectId, filename, options);
   },
 
   async executeTrim(params: BatchTrimParams): Promise<BatchTrimResult[]> {
@@ -693,7 +705,11 @@ export const seedreamApi = {
     return callApi('seedream_publish_layer_batch', 'seedreamPublishLayerBatch', request);
   },
 
-  async listLayerResults(projectPath: string): Promise<SeedreamDataResult<{ results: LayerResultRecord[]; pending_batches?: PendingLayerBatch[] }>> {
+  async listLayerResults(projectPath: string): Promise<SeedreamDataResult<{
+    results: LayerResultRecord[];
+    local_result?: ComparisonResult | null;
+    pending_batches?: PendingLayerBatch[];
+  }>> {
     return callApi('seedream_list_layer_results', 'seedreamListLayerResults', { project_path: projectPath });
   },
 

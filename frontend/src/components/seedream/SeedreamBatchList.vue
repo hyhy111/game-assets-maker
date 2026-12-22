@@ -109,6 +109,11 @@
             :data-test="`seedream-board-ratio-${batch.local_id}`"
           >{{ batch.request.ratio }}</span>
           <span
+            v-if="batch.request.transparent_background === true"
+            class="rounded-md bg-black/20 px-2 py-1"
+            :title="t('seedream.create.transparentBackground')"
+          >RGBA</span>
+          <span
             class="rounded-md bg-black/20 px-2 py-1"
             :data-test="`seedream-board-count-${batch.local_id}`"
           >{{ t('seedream.board.countLabel', { count: batch.attempts.length }) }}</span>

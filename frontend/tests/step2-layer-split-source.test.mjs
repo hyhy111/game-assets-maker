@@ -35,7 +35,7 @@ function times(count, value) {
   return Array.from({ length: count }, () => ({ resolve: value }));
 }
 
-async function mountStep2({ piniaState = {}, extraScript = {}, beforeRender, debounceWait = 60 } = {}) {
+async function mountStep2({ piniaState = {}, extraScript = {}, beforeRender, props, debounceWait = 60 } = {}) {
   const bridge = createScriptedPyWebViewBridge({
     set_platform_config: times(20, { success: true }),
     get_config: times(10, { seedance: { api_key_configured: true }, background_models: ['u2net'] }),
@@ -51,7 +51,7 @@ async function mountStep2({ piniaState = {}, extraScript = {}, beforeRender, deb
   });
   let bindings;
   const html = await renderSfc('views/Editor/Step2Background.vue', {
-    route: '/editor',
+    route: '/editor', props,
     piniaState: {
       project: { currentProject: project },
       process: { s2Params: { model: 'ai-layer-split', processed: false } },
@@ -69,52 +69,110 @@ async function mountStep2({ piniaState = {}, extraScript = {}, beforeRender, deb
   return { bridge, bindings, html };
 }
 
-test('Step 2 defaults to custom API key even when creation draft uses ForFuner AI, and selector is independent', async () => {
-  const { bridge, bindings, html } = await mountStep2({
-    piniaState: {
-      auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } },
-      'ai-creation': { generationSource: 'forfuner-ai' },
+test('Step 2 history allows selection and comparison without a rebuild button', async () => {
+  const { html } = await mountStep2({
+    beforeRender(view) {
+      view.aiResults.value = [layerResult, { ...layerResult, result_id: 'result-002' }];
+      view.selectedAiResult.value = layerResult.result_id;
     },
   });
-  assert.equal(bindings.aiSplitSource.value, 'api-key');
-  assert.equal(bindings.isPlatformSource.value, false);
-  assert.equal(bindings.aiCreation, undefined);
-  assert.match(html, /data-test="ai-split-source-api-key"/);
-  assert.match(html, /data-test="ai-split-source-forfuner-ai"/);
-  assert.match(html, /data-test="ai-split-estimate"/);
-  assert.match(html, /data-test="ai-split-custom-key-note"/);
-  assert.doesNotMatch(html, /data-test="ai-split-platform-model"/);
-  assert.ok(!bridge.calls.some(call => call.method === 'seedream_layer_split_capabilities'));
-
-  bindings.selectAiSplitSource('forfuner-ai');
-  await sleep(60);
-  assert.equal(bindings.isPlatformSource.value, true);
-  assert.ok(bridge.calls.some(call => call.method === 'seedream_layer_split_capabilities'));
-
-  bindings.selectAiSplitSource('api-key');
-  assert.equal(bindings.aiSplitSource.value, 'api-key');
-  assert.equal(bindings.isPlatformSource.value, false);
+  assert.match(html, /<button[^>]*data-test="ai-result-history"/);
+  assert.doesNotMatch(html, /<select/);
+  assert.match(html, /对比版本/);
+  assert.doesNotMatch(html, /ai-result-restore|从已保存的素材重新生成/);
 });
 
-test('custom API key missing shows quick settings button, blocks batch creation, and jumps to settings page', async () => {
+test('clicking the active cloud method replays the model cue without saving or submitting', async () => {
+  const { bindings, bridge, html } = await mountStep2();
+  const cloudButton = html.match(/<button[^>]+data-test="background-model-ai-layer-split"[^>]*>[\s\S]*?<\/button>/)?.[0];
+  assert.match(cloudButton, /cloud-model-name/);
+  assert.match(cloudButton, /<svg[^>]+aria-hidden="true"[^>]*>[\s\S]+?pathLength="1"/i);
+  const initial = bindings.modelCue.value;
+  const calls = bridge.calls.length;
+  await bindings.setModel('ai-layer-split');
+  await bindings.setModel('ai-layer-split');
+  assert.equal(bindings.modelCue.value, initial + 2);
+  assert.equal(bridge.calls.length, calls);
+});
+
+test('Cloud cutout hides technical controls and prioritizes ForFuner AI for visible frames', async () => {
   const { bridge, bindings, html } = await mountStep2({
-    piniaState: { config: { config: { seedance: { api_key_configured: false }, background_models: ['u2net'] } } },
+    piniaState: { auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } } },
+    props: { hiddenFrames: [frames[1].filename] },
     extraScript: {
-      get_config: times(10, { seedance: { api_key_configured: false }, background_models: ['u2net'] }),
+      seedream_quote_layer_split: times(2, { success: true, data: {
+        quote: 70, canSubmit: true, generalAvailable: 70, bonusAvailable: 0,
+      } }),
+      seedream_begin_layer_batch: [{ resolve: { success: false, error: { message: 'stop' } } }],
     },
+    debounceWait: 450,
   });
-  assert.equal(bindings.showCustomKeyRequired.value, true);
-  assert.equal(bindings.aiSplitDisabled.value, true);
-  assert.match(html, /data-test="ai-split-key-required-box"/);
-  assert.match(html, /data-test="ai-split-go-settings"/);
-  assert.match(html, /去设置 API Key/);
-
+  assert.match(html, /云端 AI 抠图/);
+  assert.match(html, /<button[^>]*data-test="ai-split-source"/);
+  assert.doesNotMatch(html, /ai-split-(prompt|platform-model|platform-size)|ai-layer-preview|尺寸档|抠图模型/);
+  assert.equal(bindings.aiSplitFrames.value.length, 1);
+  assert.equal(bindings.generationSource.value, 'forfuner-ai');
+  assert.equal(bindings.cloudModelName.value, '平台模型A');
+  assert.match(bindings.costLabel(1), /70 积分/);
+  assert.match(bindings.costLabel(2), /140 积分/);
   await bindings.startAiSplit();
-  assert.ok(!bridge.calls.some(call => call.method === 'seedream_begin_layer_batch'));
-  assert.ok(!bridge.calls.some(call => call.method === 'seedream_process_layer_frame'));
+  const request = bridge.calls.find(c => c.method === 'seedream_begin_layer_batch').args[0];
+  assert.deepEqual(request.frame_paths, [frames[0].path]);
+  assert.equal(request.prompt, bindings.t('step2.aiSplit.defaultPrompt'));
+});
 
-  await bindings.goToApiKeySettings();
-  assert.equal(bindings.router.currentRoute.value.path, '/ai-creation/settings');
+test('guests with an existing custom key see which account will be billed', async () => {
+  const { bindings, html } = await mountStep2();
+  assert.match(html, /cloud-model-name"[^>]*>\s*Seedream 5\.5\s*<\/span>/);
+  assert.doesNotMatch(html, /ai-split-configure-key/);
+  assert.equal(bindings.generationSource.value, 'api-key');
+  assert.match(bindings.costLabel(2), /火山方舟/);
+  assert.doesNotMatch(bindings.costLabel(2), /积分/);
+});
+
+test('a signed-in user can submit with a configured key when the entire batch exceeds available credits', async () => {
+  const { bindings, bridge } = await mountStep2({
+    piniaState: { auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } } },
+    extraScript: {
+      seedream_quote_layer_split: times(2, { success: true, data: {
+        quote: 70, canSubmit: true, generalAvailable: 100, bonusAvailable: 0,
+      } }),
+      seedream_begin_layer_batch: times(1, { success: true, data: { batch_id: 'batch-001' } }),
+      seedream_process_layer_frame: times(2, { success: true, data: {
+        summary: {}, billing: { source: 'api-key', settled_credits: 0 },
+      } }),
+      seedream_publish_layer_batch: times(1, { success: true, data: layerResult }),
+    },
+    debounceWait: 450,
+  });
+  assert.equal(bindings.aiSplitDisabled.value, false);
+  assert.equal(bindings.cloudModelName.value, 'Seedream 5.5');
+  assert.equal(bindings.aiSplitDisabledHint.value, 'ForFuner AI 积分不足，还差 40 积分。');
+  assert.match(bindings.costLabel(2), /火山方舟/);
+  await bindings.startAiSplit();
+  const calls = bridge.calls.filter(call => call.method === 'seedream_process_layer_frame');
+  assert.equal(calls.length, 2);
+  for (const { args: [payload] } of calls) {
+    assert.equal(payload.source, undefined);
+    assert.equal(payload.model, undefined);
+    assert.equal(payload.size, undefined);
+  }
+});
+
+test('cloud cutout waits for the editor to finish updating visible frames', async () => {
+  for (const props of [{ visibilityUpdating: true }, { visibleFrameCount: 0 }]) {
+    const { bindings, bridge } = await mountStep2({ props });
+    assert.equal(bindings.aiSplitDisabled.value, true);
+    await bindings.startAiSplit();
+    assert.ok(!bridge.calls.some(c => c.method === 'seedream_begin_layer_batch'));
+  }
+});
+
+test('hiding all frames disables cloud cutout', async () => {
+  const { bindings, bridge } = await mountStep2({ props: { hiddenFrames: frames.map(f => f.filename) } });
+  assert.equal(bindings.aiSplitDisabled.value, true);
+  await bindings.startAiSplit();
+  assert.ok(!bridge.calls.some(c => c.method === 'seedream_begin_layer_batch'));
 });
 
 test('stale cached api_key_configured=true with empty key on disk is caught before any batch/frame call', async () => {
@@ -129,10 +187,10 @@ test('stale cached api_key_configured=true with empty key on disk is caught befo
   await bindings.startAiSplit();
   assert.ok(!bridge.calls.some(call => call.method === 'seedream_begin_layer_batch'));
   assert.ok(!bridge.calls.some(call => call.method === 'seedream_process_layer_frame'));
-  assert.equal(bindings.aiSplitState.error, '请先在设置中配置自定义 Key。');
+  assert.equal(bindings.aiSplitState.error, bindings.t('step2.aiSplit.platformLoginHint'));
 });
 
-test('backend API_KEY_NOT_CONFIGURED during custom-key run shows Chinese hint and settings button, not raw English', async () => {
+test('backend API_KEY_NOT_CONFIGURED during custom-key run shows a localized error', async () => {
   const { bridge, bindings } = await mountStep2({
     extraScript: {
       seedream_begin_layer_batch: [{ resolve: { success: true, data: { batch_id: 'batch-001' } } }],
@@ -155,14 +213,15 @@ test('backend API_KEY_NOT_CONFIGURED during custom-key run shows Chinese hint an
 
 test('platform source while logged out shows login reminder + login button, never fetches quote or falls back to key', async () => {
   const { bridge, bindings, html } = await mountStep2({
-    piniaState: { auth: { status: 'guest' } },
-    beforeRender: (value) => value.selectAiSplitSource('forfuner-ai'),
+    piniaState: { auth: { status: 'guest' }, config: { config: { seedance: { api_key_configured: false } } } },
+    extraScript: { get_config: times(10, { seedance: { api_key_configured: false } }) },
   });
   assert.equal(bindings.platformLoginRequired.value, true);
   assert.equal(bindings.aiSplitDisabled.value, true);
   assert.match(html, /data-test="ai-split-platform-login-box"/);
   assert.match(html, /data-test="ai-split-go-login"/);
-  assert.match(html, /当前未登录/);
+  assert.doesNotMatch(html, /data-test="ai-split-configure-key"/);
+  assert.match(html, /登录 ForFuner AI/);
   assert.doesNotMatch(html, /data-test="ai-split-platform-model"/);
 
   await sleep(400);
@@ -184,9 +243,9 @@ test('platform single-frame insufficient credits shows server shortfall message 
   const { bridge, bindings } = await mountStep2({
     piniaState: { auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } } },
     extraScript: {
+      get_config: times(10, { seedance: { api_key_configured: false } }),
       seedream_quote_layer_split: times(10, { success: true, data: insufficient }),
     },
-    beforeRender: (value) => value.selectAiSplitSource('forfuner-ai'),
     debounceWait: 450,
   });
   assert.equal(bindings.platformSplit.quote, 80);
@@ -203,6 +262,7 @@ test('platform single-frame quote passes but multi-frame total exceeds usable cr
   const { bridge, bindings } = await mountStep2({
     piniaState: { auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } } },
     extraScript: {
+      get_config: times(10, { seedance: { api_key_configured: false } }),
       seedream_quote_layer_split: times(10, {
         success: true,
         data: {
@@ -211,7 +271,6 @@ test('platform single-frame quote passes but multi-frame total exceeds usable cr
         },
       }),
     },
-    beforeRender: (value) => value.selectAiSplitSource('forfuner-ai'),
     debounceWait: 450,
   });
   assert.equal(bindings.aiSplitFrames.value.length, 2);
@@ -238,7 +297,6 @@ test('platform UNAUTHORIZED from quote preview prompts login and never falls bac
         error: { code: 'UNAUTHORIZED', message: 'Token expired' },
       }),
     },
-    beforeRender: (value) => value.selectAiSplitSource('forfuner-ai'),
     debounceWait: 450,
   });
   assert.equal(bindings.platformSplit.unauthorized, true);
@@ -253,6 +311,7 @@ test('platform UNAUTHORIZED from quote preview prompts login and never falls bac
 });
 
 test('platform source with sufficient credits runs frames with source/model/size and never omits platform source', async () => {
+  const upstreamModel = 'doubao-seedream-5-5-261028';
   const splitResults = [
     {
       resolve: {
@@ -274,6 +333,9 @@ test('platform source with sufficient credits runs frames with source/model/size
   const { bridge, bindings } = await mountStep2({
     piniaState: { auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } } },
     extraScript: {
+      seedream_layer_split_capabilities: times(2, {
+        success: true, data: { models: [{ model: upstreamModel, sizes: ['1K'] }] },
+      }),
       seedream_quote_layer_split: times(10, {
         success: true,
         data: { quote: 70, canSubmit: true, shortfall: 0, message: '', generalAvailable: 500, bonusAvailable: 0 },
@@ -285,11 +347,11 @@ test('platform source with sufficient credits runs frames with source/model/size
       seedream_publish_layer_batch: [{ resolve: { success: true, data: layerResult } }],
       seedream_select_layer_result: [{ resolve: { success: true, data: layerResult } }],
     },
-    beforeRender: (value) => value.selectAiSplitSource('forfuner-ai'),
     debounceWait: 450,
   });
   assert.equal(bindings.platformSplit.size, '1K');
   assert.equal(bindings.platformSplit.quote, 70);
+  assert.equal(bindings.cloudModelName.value, 'Seedream 5.5');
   assert.equal(bindings.aiSplitDisabled.value, false);
 
   await bindings.startAiSplit();
@@ -297,7 +359,7 @@ test('platform source with sufficient credits runs frames with source/model/size
   assert.equal(sent.length, 2);
   for (const call of sent) {
     assert.equal(call.args[0].source, 'forfuner-ai', JSON.stringify(call.args));
-    assert.equal(call.args[0].model, 'srv-55-a');
+    assert.equal(call.args[0].model, upstreamModel);
     assert.equal(call.args[0].size, '1K');
   }
   assert.equal(bindings.aiSplitState.completed, true);
@@ -316,10 +378,74 @@ test('publish-only resume (0 paid frames) is allowed even when platform source s
       seedream_publish_layer_batch: [{ resolve: { success: true, data: layerResult } }],
       seedream_select_layer_result: [{ resolve: { success: true, data: layerResult } }],
     },
-    beforeRender: (value) => value.selectAiSplitSource('forfuner-ai'),
   });
   assert.equal(bindings.resumeBatchDisabled(pending), false);
   await bindings.resumeBatch(pending);
   assert.ok(bridge.calls.some(call => call.method === 'seedream_publish_layer_batch'));
   assert.ok(!bridge.calls.some(call => call.method === 'seedream_process_layer_frame'));
+});
+
+test('manual choice overrides the default for a whole batch and never changes the creation draft', async () => {
+  const { bindings, bridge } = await mountStep2({
+    piniaState: { auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } } },
+    extraScript: {
+      seedream_quote_layer_split: times(1, { success: true, data: {
+        quote: 50, canSubmit: true, generalAvailable: 200, bonusAvailable: 0,
+      } }),
+      seedream_begin_layer_batch: times(1, { success: true, data: { batch_id: 'batch-001' } }),
+      seedream_process_layer_frame: times(2, { success: true, data: {
+        summary: {}, billing: { source: 'api-key', settled_credits: 0 },
+      } }),
+      seedream_publish_layer_batch: times(1, { success: true, data: layerResult }),
+    },
+    debounceWait: 450,
+  });
+  assert.equal(bindings.generationSource.value, 'forfuner-ai');
+  bindings.selectSource('api-key');
+  assert.equal(bindings.aiSplitDisabled.value, false);
+  assert.match(bindings.costLabel(2), /火山方舟/);
+  await bindings.startAiSplit();
+  const calls = bridge.calls.filter(call => call.method === 'seedream_process_layer_frame');
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(({ args }) => args[0].source === undefined));
+  assert.ok(!bridge.calls.some(({ method }) => method.includes('draft')));
+});
+
+test('selecting ForFuner AI without enough credits never submits with an existing key', async () => {
+  const { bindings, bridge } = await mountStep2({
+    piniaState: { auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } } },
+    extraScript: {
+      seedream_quote_layer_split: times(1, { success: true, data: {
+        quote: 70, canSubmit: true, generalAvailable: 90, bonusAvailable: 0,
+      } }),
+    },
+    debounceWait: 450,
+  });
+  assert.equal(bindings.generationSource.value, 'api-key');
+  bindings.selectSource('forfuner-ai');
+  assert.equal(bindings.generationSource.value, 'forfuner-ai');
+  assert.equal(bindings.aiSplitDisabled.value, true);
+  assert.match(bindings.aiSplitDisabledHint.value, /还差 50 积分/);
+  await bindings.startAiSplit();
+  assert.ok(!bridge.calls.some(({ method }) => method === 'seedream_begin_layer_batch'));
+});
+
+test('explicit custom key selection provides settings when missing, even with an active account', async () => {
+  const { bindings, html } = await mountStep2({
+    piniaState: { config: { config: { seedance: { api_key_configured: false } } },
+      auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } } },
+    extraScript: {
+      get_config: times(2, { seedance: { api_key_configured: false } }),
+      seedream_quote_layer_split: times(1, { success: true, data: {
+        quote: 70, canSubmit: true, generalAvailable: 500, bonusAvailable: 0,
+      } }),
+    },
+    beforeRender: view => view.selectSource('api-key'),
+    debounceWait: 450,
+  });
+  assert.match(html, /ai-split-configure-key/);
+  assert.equal(bindings.aiSplitDisabled.value, true);
+  assert.equal(bindings.generationSource.value, 'api-key');
+  bindings.selectSource('forfuner-ai');
+  assert.equal(bindings.aiSplitDisabled.value, false);
 });

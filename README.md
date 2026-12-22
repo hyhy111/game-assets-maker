@@ -84,7 +84,12 @@ Windows 会在步骤 02 检测 NVIDIA 显卡与驱动。兼容当前 CUDA 组件
 
 #### 3. 裁剪与导出
 
-在“批量裁剪”中选择动画：
+在动画库中勾选同一角色的动作，选好「统一尺寸」或「极致裁剪 + Offset」，点击「裁剪导出」。
+
+- **统一调色后导出**：从生成视频时使用的首帧图或可见的动作序列帧中选一张参考图。可预览首帧图、拖动分隔线对比效果、调整强度。取消勾选某个动作会保留其原色并一起导出。非透明参考图按纯色背景处理，复杂背景可能影响取色。整个过程在本地完成。
+- **直接裁剪导出**：保留原始颜色。
+
+两条路径都使用之前选好的裁剪方式。导出完成后可打开目录，或复制结果页的 Agent 指令导入 Godot 4。
 
 - **统一包围盒**：各帧使用相同画布尺寸，便于直接播放帧序列。
 - **逐帧紧致裁剪**：缩小每帧透明边缘，同时保存 `_frame_data.json`；导入引擎时应保留偏移，避免角色抖动。
@@ -104,7 +109,7 @@ Windows 会在步骤 02 检测 NVIDIA 显卡与驱动。兼容当前 CUDA 组件
 
 ### Agent 与 Godot
 
-七个 [GAM Skills](https://github.com/hyhy111/gam-skills) 可帮助 Agent 编写提示词、操作客户端、处理素材，并将动画导入 Godot 4。安装工具需要 Node.js/npm；选择对应命令安装全部七个 Skills：
+[GAM Skills](https://github.com/hyhy111/gam-skills) 可帮助 Agent 编写提示词、操作客户端、处理素材，并将动画导入 Godot 4。安装工具需要 Node.js/npm。按所用 Agent 选择安装命令。
 
 ```bash
 # Codex
@@ -122,7 +127,8 @@ npx skills add hyhy111/gam-skills -g --skill "*"
 | `gam-pic-prompt` | 编写角色图片提示词，明确视角与画风。 |
 | `gam-video-prompt` | 根据角色图编写待机、行走、攻击等动作提示词。 |
 | `gam-workflow` | 按目标执行已授权的制作步骤，交付角色图、透明动画帧或 Godot 动画。 |
-| `gam-color-calibration` | 统一角色所有动作的颜色，保留 Alpha、偏移和音效，并生成同步预览。 |
+| `gam-color-calibration` | 通过 gam-cli 调用 GAM，按参考帧预览、统一动作颜色并裁剪导出。 |
+| `gam-layer-decomposition` | 按授权进行云端 AI 抠图，或在本地将已有图层复位到原始画布。 |
 | `gam-guide` | 按当前进度逐步指导制作，解答功能、参数和账号配置问题。 |
 | `gam-cli` | 通过 `gam-agent` 填写草稿、查询任务和操作客户端。 |
 | `gam-export` | 将 PNG 动画帧、裁剪偏移和音效导入 Godot 4。 |
@@ -131,7 +137,7 @@ npx skills add hyhy111/gam-skills -g --skill "*"
 
 安装后可直接描述需求，例如“用 gam-pic-prompt，帮我写一个侧视剑士的图片提示词”，或“用 gam-export，把这个素材目录导入我的 Godot 4 项目”。
 
-操作客户端前请先安装并打开 GAM，并允许 Agent 访问本地文件和执行命令。安装包自带 `gam-agent`，固定入口见 [开发与打包](DEVELOPMENT.md#打包发行)。`gam-export` 另需 Python 3.10+，仅依赖标准库；`gam-color-calibration` 需要 Python 3.10+、NumPy 和 OpenCV。导出时提供素材目录和 Godot 4 项目目录。本地素材处理无需登录，在线 AI 生成使用客户端中的账号或自定义 Key 配置。更多 Agent 的安装选项见 [Skills CLI 支持列表](https://github.com/vercel-labs/skills#supported-agents)。
+操作客户端前请先安装并打开 GAM，并允许 Agent 访问本地文件和执行命令。安装包自带 `gam-agent`，固定入口见 [开发与打包](DEVELOPMENT.md#打包发行)。`gam-export` 另需 Python 3.10+，仅依赖标准库。`gam-color-calibration` 使用支持 `batch-trim --list-references` 的 GAM 和已有透明帧的项目。导出时提供素材目录和 Godot 4 项目目录。本地素材处理无需登录，在线 AI 生成使用客户端中的账号或自定义 Key 配置。更多 Agent 的安装选项见 [Skills CLI 支持列表](https://github.com/vercel-labs/skills#supported-agents)。
 
 要通过 CLI 生成，在运行中的 GAM 选择 ForFuner AI 或自定义 API Key，并在设置中开启「允许 CLI 提交 AI 生成任务」。用 `gam-agent generation image --request-json 请求.json` 提交图片，或用 `gam-agent generation video --request-json 请求.json` 提交视频。ForFuner AI 使用客户端已登录的账号。
 
@@ -215,7 +221,12 @@ Click Start Batch Processing to apply the enabled tools in order: hole punching,
 
 #### 3. Trim and export
 
-Select animations in Batch Trim:
+In the animation library, select actions for one character, choose a crop mode, and click Trim & Export.
+
+- **Match colors and export** uses one video input image or visible animation frame as the reference. Preview the inputs, drag the divider to compare, and adjust the strength. Unchecked actions are still exported with their original colors. Opaque references are assumed to have a solid background. Complex backgrounds can affect sampling. Processing runs locally.
+- **Trim and export directly** keeps the original colors.
+
+Both paths use the selected crop mode. Open the output directory or copy the Agent prompt from the results to import into Godot 4.
 
 - **Shared bounding box**: all frames keep the same canvas size for straightforward sequence playback.
 - **Tight per-frame crops**: save space and retain offsets in `_frame_data.json`; apply them in your engine to prevent jitter.
@@ -235,7 +246,7 @@ If you forget your ForFuner AI password, choose **Forgot password?** on the sign
 
 ### Agents and Godot
 
-The seven [GAM Skills](https://github.com/hyhy111/gam-skills) help agents write prompts, control the desktop app, process assets, and export animations to Godot 4. The installer requires Node.js/npm. Choose a command to install all seven skills:
+[GAM Skills](https://github.com/hyhy111/gam-skills) help agents write prompts, control the desktop app, process assets, and export animations to Godot 4. The installer requires Node.js/npm. Choose the command for your agent.
 
 ```bash
 # Codex
@@ -253,7 +264,8 @@ npx skills add hyhy111/gam-skills -g --skill "*"
 | `gam-pic-prompt` | Write character image prompts with a clear viewpoint and art style. |
 | `gam-video-prompt` | Write idle, walk, attack, and other motion prompts from a character image. |
 | `gam-workflow` | Follow the requested goal through authorized steps to deliver character images, transparent frames, or Godot animations. |
-| `gam-color-calibration` | Unify colors across a character's actions, preserve alpha, offsets, and audio, and generate a synchronized preview. |
+| `gam-color-calibration` | Use gam-cli to preview color matching across actions and export cropped frames in GAM. |
+| `gam-layer-decomposition` | Run cloud AI cutouts with approval or restore existing layers to the original canvas locally. |
 | `gam-guide` | Follow production step by step and look up features, parameters, and account setup. |
 | `gam-cli` | Use `gam-agent` to fill drafts, query tasks, and control the desktop app. |
 | `gam-export` | Import PNG animation frames, trim offsets, and audio into Godot 4. |
@@ -262,7 +274,7 @@ You can also select an agent and install from **Settings → Install GAM Skills*
 
 After installation, describe your request, for example: “Use gam-pic-prompt to write an image prompt for a side-view swordsman,” or “Use gam-export to import this asset directory into my Godot 4 project.”
 
-Install and open GAM before controlling the client, and allow your agent to access local files and execute commands. The app bundles `gam-agent`; see [Packaging](DEVELOPMENT.md#packaging) for its stable entry paths. `gam-export` also requires Python 3.10+ and uses only the standard library; `gam-color-calibration` requires Python 3.10+, NumPy, and OpenCV. Provide the asset directory and Godot 4 project directory when exporting. Local processing needs no login; online AI generation uses the account or custom key configured in the client. See the [Skills CLI supported agents](https://github.com/vercel-labs/skills#supported-agents) for other installation options.
+Install and open GAM before controlling the client, and allow your agent to access local files and execute commands. The app bundles `gam-agent`; see [Packaging](DEVELOPMENT.md#packaging) for its stable entry paths. `gam-export` also requires Python 3.10+ and uses only the standard library. `gam-color-calibration` uses GAM with `batch-trim --list-references` and existing project frames. Provide the asset directory and Godot 4 project directory when exporting. Local processing needs no login; online AI generation uses the account or custom key configured in the client. See the [Skills CLI supported agents](https://github.com/vercel-labs/skills#supported-agents) for other installation options.
 
 For CLI generation, select ForFuner AI or a custom API key in the running app and enable **Allow CLI to submit AI generation tasks** in Settings. Use `gam-agent generation image --request-json request.json` for images or `gam-agent generation video --request-json request.json` for videos. ForFuner AI uses the current desktop sign-in.
 

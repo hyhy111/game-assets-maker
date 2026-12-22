@@ -16,9 +16,11 @@ from backend.core.step_sources import (
     activate_layer_result,
     current_frame_fingerprint,
     frame_fingerprint,
+    hidden_source_names,
     layer_matches,
+    local_comparison_result,
     parameter_lock,
-    source_frames,
+    step2_inputs,
     write_config,
 )
 from backend.seedream.client import ArkAPIError
@@ -68,15 +70,19 @@ class LayerProjectStore:
         if not frame_paths or not prompt.strip():
             raise ValueError("Frames and a prompt are required")
         paths = sorted((Path(value).resolve() for value in frame_paths), key=lambda path: path.name)
-        expected = source_frames(self.project.resolve())
-        if paths != expected:
-            raise ValueError("Select all current Step 1 frames")
+        inputs = step2_inputs(self.project.resolve())
+        if paths != inputs.visible:
+            raise ValueError("Select all visible Step 1 frames")
         names = [path.name for path in paths]
         if len({name.casefold() for name in names}) != len(names) or any(not path.is_file() for path in paths):
             raise ValueError("Input frames must be existing files with unique names")
         if any(path.suffix.lower() != ".png" for path in paths):
             raise ValueError("Input frames must be PNG files")
-        frames = [{"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in paths]
+        # Keep the original sequence fingerprint, even when only visible frames are billed.
+        frames = [
+            {"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in inputs.originals
+        ]
+        visible = set(names)
         batch_id = self._next_id(self.batches, "batch")
         raw = self.batches / batch_id
         raw.mkdir(parents=True)
@@ -85,7 +91,8 @@ class LayerProjectStore:
             "created_at": _now(),
             "status": "in_progress",
             "prompt": prompt,
-            "frames": frames,
+            "frames": [frame for frame in frames if frame["name"] in visible],
+            "skipped_frames": inputs.skipped,
             "source_fingerprint": frame_fingerprint(frames),
             "completed_frames": [],
             "pending_request": None,
@@ -93,8 +100,15 @@ class LayerProjectStore:
         _write_json(raw / "manifest.json", manifest)
         return {**manifest, "raw_dir": str(raw)}
 
-    @staticmethod
-    def _pending_batch(raw: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    def _visibility_matches(self, manifest: dict[str, Any]) -> bool:
+        hidden = hidden_source_names(self.project)
+        return hidden.issuperset(manifest.get("skipped_frames", [])) and not any(
+            frame["name"] in hidden for frame in manifest["frames"]
+        )
+
+    def _pending_batch(self, raw: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+        if not self._visibility_matches(manifest):
+            raise ValueError("Frame visibility changed. Refresh before processing.")
         done = set(manifest["completed_frames"])
         remaining = [frame["name"] for frame in manifest["frames"] if frame["name"] not in done]
         pending = manifest.get("pending_request")
@@ -196,7 +210,10 @@ class LayerProjectStore:
         expected = {frame["name"] for frame in manifest["frames"]}
         if manifest["status"] != "in_progress" or set(manifest["completed_frames"]) != expected:
             raise ValueError("Layer batch is incomplete")
-        if current_frame_fingerprint(self.project) != manifest["source_fingerprint"]:
+        if (
+            not self._visibility_matches(manifest)
+            or current_frame_fingerprint(self.project) != manifest["source_fingerprint"]
+        ):
             raise ValueError("Step 1 frames changed. Refresh before processing.")
         stage = self.staging / batch_id
         for name in expected:
@@ -219,6 +236,7 @@ class LayerProjectStore:
             "status": "complete",
             "frame_count": len(manifest["frames"]),
             "frames": [frame["name"] for frame in manifest["frames"]],
+            "skipped_frames": manifest.get("skipped_frames", []),
             "source_fingerprint": manifest["source_fingerprint"],
         }
         if restored_from is not None:
@@ -333,6 +351,8 @@ class LayerProjectStore:
         return statuses
 
     def list_results(self) -> dict[str, Any]:
+        if not self.root.is_dir():
+            return {"results": [], "pending_batches": [], "local_result": local_comparison_result(self.project)}
         names = self._names()
         fingerprint = current_frame_fingerprint(self.project)
         results = []
@@ -359,7 +379,11 @@ class LayerProjectStore:
                     batches.append(self._pending_batch(path.parent, manifest))
             except (OSError, ValueError, KeyError, TypeError):
                 continue
-        return {"results": results, "pending_batches": sorted(batches, key=lambda item: item["batch_id"], reverse=True)}
+        return {
+            "results": results,
+            "pending_batches": sorted(batches, key=lambda item: item["batch_id"], reverse=True),
+            "local_result": local_comparison_result(self.project),
+        }
 
     def _result_metadata(self, result_id: str) -> Path:
         if not re.fullmatch(r"result-\d{3,}", result_id):

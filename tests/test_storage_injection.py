@@ -78,6 +78,7 @@ def test_storage_locations_opt_out_of_js_bridge_serialization(tmp_path: Path):
 # ==================== Project-tree consumers ====================
 
 
+@pytest.mark.usefixtures("isolated_trash")
 def test_project_api_crud_uses_the_configured_custom_root(custom_roots: CustomRoots):
     from backend.api.project_api import ProjectAPI
 
@@ -260,3 +261,14 @@ def test_seedance_key_save_refreshes_seedream_client(custom_roots: CustomRoots):
     finally:
         api._seedance_api.shutdown()
         api._seedream_api.shutdown()
+
+
+def test_desktop_does_not_recreate_an_offline_custom_root(custom_roots: CustomRoots):
+    from backend.main import API
+
+    api = API()
+    with pytest.raises(FileNotFoundError):
+        api.get_projects()
+    assert not custom_roots.projects.exists()
+    custom_roots.projects.mkdir()
+    assert api.get_projects() == []

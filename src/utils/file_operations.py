@@ -1,4 +1,4 @@
-"""Bounded retries for transient Windows rename failures."""
+"""Platform-aware file operations for local project data."""
 
 import os
 import sys
@@ -26,3 +26,23 @@ def rename_path(
             ):
                 raise
             time.sleep(retry_delays[attempt])
+
+
+def move_to_trash(path: Path) -> None:
+    """Use the OS trash, never a permanent-delete fallback."""
+    try:
+        if sys.platform == "win32":
+            # Require IFileOperation with recycling. Avoid the legacy SHFileOperation fallback.
+            from send2trash.win.modern import send2trash
+        elif sys.platform == "darwin":
+            from send2trash.mac.modern import send2trash
+        else:
+            from send2trash import send2trash
+
+        send2trash(str(path.absolute()))
+    except OSError:
+        raise
+    except Exception as error:
+        raise OSError("System trash is unavailable") from error
+    if path.exists():
+        raise OSError("The system did not move the item to trash")

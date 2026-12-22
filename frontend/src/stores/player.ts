@@ -5,15 +5,28 @@ import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import { useProcessStore } from './process';
 import { api } from '@/api';
-import type { Frame } from '@/types';
+import type { ComparisonResult, Frame } from '@/types';
 import { createNavigationGuard } from '@/utils/navigation-guard';
 import { extractionFrameIndices } from '@/components/player/timelineMath';
+
+type PlayerFrame = Frame & { comparisonPaths?: string[]; sourceTimelineIndex?: number };
+type ComparisonLoad = { images: Promise<(HTMLImageElement | null)[]>; ready: boolean };
+const comparisonCacheLimit = 12;
 
 export const usePlayerStore = defineStore('player', () => {
   const navigation = createNavigationGuard();
 
   // State
-  const frames = ref<Frame[]>([]);
+  const frames = ref<PlayerFrame[]>([]);
+  const comparison = ref<{
+    current: ComparisonResult;
+    results: ComparisonResult[];
+    original: Frame[];
+    index: number;
+    zoom: number;
+    panX: number;
+    panY: number;
+  } | null>(null);
   const currentIndex = ref(0);
   const isPlaying = ref(false);
   const zoom = ref(1);
@@ -76,6 +89,34 @@ export const usePlayerStore = defineStore('player', () => {
   const canGoNext = computed(() => currentIndex.value + frameInterval.value <= endFrame.value && currentIndex.value + frameInterval.value < frames.value.length);
   const canGoPrev = computed(() => currentIndex.value - frameInterval.value >= startFrame.value && currentIndex.value - frameInterval.value >= 0);
 
+  // Keep both images tied to one timeline entry, including gaps and failed decodes.
+  const comparisonLoads = new Map<PlayerFrame, ComparisonLoad>();
+
+  function loadComparisonPair(frame: PlayerFrame) {
+    const cached = comparisonLoads.get(frame);
+    if (cached) return cached.images;
+    // Limit decoded pairs to a small window even during long playback loops.
+    if (comparisonLoads.size >= comparisonCacheLimit) {
+      const oldest = comparisonLoads.keys().next().value;
+      if (oldest) comparisonLoads.delete(oldest);
+    }
+    const images = Promise.all((frame.comparisonPaths ?? []).map(async path => {
+      if (!path) return null;
+      try {
+        const image = new Image();
+        image.src = await api.frame.getFrameUrl(path);
+        await image.decode();
+        return image;
+      } catch {
+        return null;
+      }
+    }));
+    const entry = { images, ready: false };
+    comparisonLoads.set(frame, entry);
+    void images.then(() => { entry.ready = true; });
+    return images;
+  }
+
   // Cache helpers
   async function preloadFrame(frame: Frame) {
     const path = frame.path;
@@ -100,17 +141,18 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  async function preloadFrames(framesToLoad: Frame[], concurrency = 3) {
+  async function preloadFrames(framesToLoad: PlayerFrame[], concurrency = 3) {
     const generation = imageLoadGeneration;
     let idx = 0;
-    const running = new Set<Promise<void>>();
+    const running = new Set<Promise<unknown>>();
 
     while (idx < framesToLoad.length || running.size > 0) {
       if (generation !== imageLoadGeneration) return;
       while (running.size < concurrency && idx < framesToLoad.length) {
         const frame = framesToLoad[idx++];
-        if (imageElementCache.has(frame.path) || loadingPaths.has(frame.path)) continue;
-        const task = preloadFrame(frame);
+        if (frame.comparisonPaths ? comparisonLoads.get(frame)?.ready
+          : imageElementCache.has(frame.path) || loadingPaths.has(frame.path)) continue;
+        const task = frame.comparisonPaths ? loadComparisonPair(frame) : preloadFrame(frame);
         running.add(task);
         task.then(() => running.delete(task));
       }
@@ -125,7 +167,44 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   // Actions
+  function startComparison(current: ComparisonResult, results: ComparisonResult[]) {
+    if (comparison.value || results.length < 2) return;
+    pause();
+    comparison.value = {
+      current, results, original: frames.value, index: currentIndex.value,
+      zoom: zoom.value, panX: panX.value, panY: panY.value,
+    };
+  }
+
+  function setComparisonFrames(sequence: PlayerFrame[], index: number) {
+    if (!comparison.value) return;
+    pause();
+    imageLoadGeneration++;
+    comparisonLoads.clear();
+    imageElementCache.clear();
+    loadingPaths.clear();
+    frames.value = sequence;
+    currentImage.value = '';
+    setPlaybackRange(0, sequence.length - 1);
+    currentIndex.value = index;
+  }
+
+  function closeComparison() {
+    const saved = comparison.value;
+    if (!saved) return;
+    loadFrames(saved.original);
+    setPlaybackRange(0, saved.original.length - 1);
+    currentIndex.value = saved.index;
+  }
+
   function loadFrames(newFrames: Frame[]) {
+    if (comparison.value) {
+      pause();
+      setZoom(comparison.value.zoom);
+      setPan(comparison.value.panX, comparison.value.panY);
+      comparisonLoads.clear();
+      comparison.value = null;
+    }
     // Pending image loads from the previous frame set must not overwrite edited frames.
     imageLoadGeneration += 1;
     imageElementCache.clear();
@@ -155,8 +234,8 @@ export const usePlayerStore = defineStore('player', () => {
     const loopedStep = stepCount % selected.length;
     const targetIndex = selected[loopedStep];
 
-    const targetPath = frames.value[targetIndex]?.path;
-    if (targetPath && imageElementCache.has(targetPath)) {
+    const target = frames.value[targetIndex];
+    if (target && (target.comparisonPaths ? comparisonLoads.get(target)?.ready : imageElementCache.has(target.path))) {
       // Target frame is cached, so it is safe to advance.
       const prevIndex = currentIndex.value;
       currentIndex.value = targetIndex;
@@ -167,6 +246,7 @@ export const usePlayerStore = defineStore('player', () => {
     } else if (targetIndex === currentIndex.value) {
       // Playback is already on the target frame.
     } else {
+      if (target?.comparisonPaths) void loadComparisonPair(target);
       // Target frame is not cached; consume a small time slice to avoid severe lag.
       playStartTime += stepDuration;
     }
@@ -176,7 +256,8 @@ export const usePlayerStore = defineStore('player', () => {
 
   async function play() {
     if (isPlaying.value) return;
-    if (!await navigation.check()) return;
+    const generation = imageLoadGeneration;
+    if (!await navigation.check() || generation !== imageLoadGeneration) return;
     // Hard guard: don't auto-play while any processing task is running
     const processStore = useProcessStore();
     if (processStore.isProcessing) return;
@@ -184,7 +265,7 @@ export const usePlayerStore = defineStore('player', () => {
     currentImage.value = '';
 
     // Urgent preload: ensure current frame and next 5 frames are cached before starting tick
-    const urgent: Frame[] = [];
+    const urgent: PlayerFrame[] = [];
     const maxIdx = Math.min(currentIndex.value + 5, frames.value.length - 1, endFrame.value);
     for (let i = currentIndex.value; i <= maxIdx; i++) {
       urgent.push(frames.value[i]);
@@ -193,6 +274,7 @@ export const usePlayerStore = defineStore('player', () => {
       await preloadFrames(urgent, 3);
     }
 
+    if (generation !== imageLoadGeneration || isPlaying.value) return;
     playStartTime = performance.now();
     playStartIndex = currentIndex.value;
     isPlaying.value = true;
@@ -227,7 +309,7 @@ export const usePlayerStore = defineStore('player', () => {
   function goToFrame(index: number) {
     return navigation.run(() => {
       // Manual navigation should preempt any scheduled auto-play frame
-      clearPlayTimer();
+      pause();
       // Clamp to valid range and playback range
       const clamped = Math.max(startFrame.value, Math.min(endFrame.value, index));
       if (clamped >= 0 && clamped < frames.value.length) {
@@ -240,7 +322,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   function nextFrame() {
     return navigation.run(() => {
-      clearPlayTimer();
+      pause();
       const next = currentIndex.value + 1;
       if (next <= endFrame.value && next < frames.value.length) {
         currentIndex.value = next;
@@ -254,7 +336,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   function prevFrame() {
     return navigation.run(() => {
-      clearPlayTimer();
+      pause();
       const prev = currentIndex.value - 1;
       if (prev >= startFrame.value && prev >= 0) {
         currentIndex.value = prev;
@@ -378,6 +460,11 @@ export const usePlayerStore = defineStore('player', () => {
     canGoPrev,
     canvasBgColorValue,
     // Actions
+    comparison,
+    startComparison,
+    setComparisonFrames,
+    closeComparison,
+    loadComparisonPair,
     loadFrames,
     play,
     pause,

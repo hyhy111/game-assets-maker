@@ -5,36 +5,47 @@
       page-aligned
     />
     <SeedancePageBar
+      class="sticky top-[65px] z-20 bg-[var(--seedance-bg)]"
       :title="t('aiCreation.settingsTitle')"
       :subtitle="t('seedance.settings.subtitle')"
     >
       <template #actions>
         <div class="ml-auto flex items-center gap-2">
           <p
-            v-if="saveFeedback"
-            class="text-sm text-success"
+            class="text-sm"
+            role="status"
           >
-            {{ saveFeedback }}
+            <span
+              v-if="saveFailed"
+              class="text-danger-100"
+            >{{ t('seedance.settings.saveFailed') }}</span>
+            <span
+              v-else-if="hasUnsavedChanges"
+              class="text-primary"
+            >{{ t('seedance.settings.unsavedTitle') }}</span>
+            <span
+              v-else-if="saveFeedback"
+              class="text-success"
+            >{{ saveFeedback }}</span>
           </p>
           <Button
             type="submit"
             form="seedance-settings-form"
             :loading="saving"
             :disabled="!settingsReady"
-            icon-only
-            :aria-label="t('common.save')"
-            :tooltip="t('common.save')"
           >
             <Save
-              class="h-5 w-5"
+              v-if="!saving"
+              class="mr-2 size-4"
               aria-hidden="true"
             />
+            {{ t('settings.saveChanges') }}
           </Button>
         </div>
       </template>
     </SeedancePageBar>
 
-    <main class="seedance-container">
+    <main class="seedance-container [&_:focus]:scroll-mt-48">
       <div class="mb-5 grid items-stretch gap-5 lg:grid-cols-2">
         <AppUpdateSettings />
         <GamSkillsSettings />
@@ -113,22 +124,41 @@
           :description="t('seedance.settings.appSettingsDescription')"
         >
           <div class="space-y-4">
-            <div>
+            <div class="flex flex-wrap items-center gap-3">
               <Switch
                 v-model="appDraft.logger_enabled"
                 :label="t('settings.enableLogging')"
               />
+              <span class="text-xs text-gray-400">{{ t('settings.onSave') }}</span>
+            </div>
+            <div>
+              <div class="flex flex-wrap items-center gap-3">
+                <Switch
+                  v-model="appDraft.paid_generation_confirmation_enabled"
+                  :label="t('settings.paidGenerationConfirmation')"
+                />
+                <span class="text-xs text-gray-400">{{ t('settings.onSave') }}</span>
+              </div>
+              <p
+                v-if="!appDraft.paid_generation_confirmation_enabled"
+                class="mt-2 text-xs text-warning-400"
+              >
+                {{ t('settings.noPaidConfirmation') }}
+              </p>
             </div>
             <div
               v-if="configStore.config?.ark_audit_available"
               data-test="ark-audit-setting"
             >
-              <Switch
-                :model-value="configStore.config.ark_audit_enabled === true"
-                :disabled="auditSaving || saving || executingMigration"
-                :label="t('settings.arkAuditEnabled')"
-                @update:model-value="setArkAuditEnabled"
-              />
+              <div class="flex flex-wrap items-center gap-3">
+                <Switch
+                  :model-value="configStore.config.ark_audit_enabled === true"
+                  :disabled="auditSaving || saving || executingMigration"
+                  :label="t('settings.arkAuditEnabled')"
+                  @update:model-value="setArkAuditEnabled"
+                />
+                <span class="text-xs text-gray-400">{{ t('settings.immediate') }}</span>
+              </div>
               <p class="mt-2 text-xs text-[var(--seedance-muted)]">
                 {{ t('settings.arkAuditHint') }}
               </p>
@@ -141,12 +171,15 @@
               </p>
             </div>
             <div data-test="cli-generation-setting">
-              <Switch
-                :model-value="configStore.config?.cli_generation_enabled === true"
-                :disabled="cliGenerationSaving || saving || executingMigration"
-                :label="t('settings.cliGenerationEnabled')"
-                @update:model-value="requestCliGenerationEnabled"
-              />
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Switch
+                  :model-value="configStore.config?.cli_generation_enabled === true"
+                  :disabled="cliGenerationSaving || saving || executingMigration"
+                  :label="t('settings.cliGenerationEnabled')"
+                  @update:model-value="requestCliGenerationEnabled"
+                />
+                <span class="text-xs text-gray-400">{{ t('settings.cliImmediate') }}</span>
+              </div>
               <p class="mt-2 text-xs text-[var(--seedance-muted)]">
                 {{ t('settings.cliGenerationHint') }}
               </p>
@@ -157,12 +190,6 @@
               >
                 {{ cliGenerationError }}
               </p>
-            </div>
-            <div class="[&_span]:!text-danger">
-              <Switch
-                v-model="appDraft.paid_generation_confirmation_enabled"
-                :label="t('settings.paidGenerationConfirmation')"
-              />
             </div>
           </div>
         </SeedancePanel>
@@ -286,6 +313,7 @@
                 {{ t('storage.projectDir') }}
                 <span class="mt-2 flex flex-col gap-2 sm:flex-row">
                   <input
+                    ref="projectDirectoryInput"
                     :value="projectDisplayPath"
                     class="seedance-control min-w-0 flex-1"
                     readonly
@@ -710,6 +738,7 @@ const initialLoadComplete = ref(false);
 const seedanceSettingsLoaded = ref(Boolean(store.settings));
 const clearingKey = ref(false);
 const saveFeedback = ref('');
+const saveFailed = ref(false);
 const allowedCounts = ALLOWED_COUNTS;
 let clearTrigger: HTMLElement | null = null;
 let leaveTrigger: HTMLElement | null = null;
@@ -738,6 +767,7 @@ const draft = reactive<Omit<SeedanceSettings, 'api_key_configured' | 'retention_
 });
 // Storage-location drafts hold the *configured* values; the inputs display
 // the resolved absolute paths. Edits stay draft-only until Save is clicked.
+const projectDirectoryInput = ref<HTMLInputElement | null>(null);
 const storageSettings = ref<StorageSettings | null>(null);
 const storageDraft = reactive({ project_dir: '', cache_dir: '' });
 const migrationSummary = ref<StorageMigrationSummary | null>(null);
@@ -812,6 +842,10 @@ const storagePathsChanged = computed(() => Boolean(
 const hasUnsavedChanges = computed(() => (
   savedSnapshot.value.length > 0 && currentSnapshot.value !== savedSnapshot.value
 ));
+watch(currentSnapshot, () => {
+  saveFailed.value = false;
+  if (hasUnsavedChanges.value) saveFeedback.value = '';
+});
 const settingsError = computed(() => {
   if (store.error) {
     const issue = validationIssueForApiError(store.error);
@@ -844,6 +878,10 @@ onMounted(async () => {
   if (configStore.config) syncAppDraft(configStore.config);
   if (seedreamStore.settings) Object.assign(seedreamDraft, seedreamStore.settings);
   markSettingsSaved();
+  if (router.currentRoute.value.query.section === 'storage') {
+    await nextTick();
+    projectDirectoryInput.value?.focus();
+  }
 });
 
 watch(settings, (value) => {
@@ -1025,12 +1063,15 @@ async function save() {
   if (saving.value) return false;
   saving.value = true;
   saveFeedback.value = '';
+  saveFailed.value = false;
   migrationError.value = '';
   try {
-    if (storagePathsChanged.value) {
-      return await saveWithMigrationCheck();
-    }
-    return await savePlain();
+    const saved = storagePathsChanged.value ? await saveWithMigrationCheck() : await savePlain();
+    saveFailed.value = !saved && !migrationSummary.value;
+    return saved;
+  } catch {
+    saveFailed.value = true;
+    return false;
   } finally {
     saving.value = false;
   }

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from backend.api.frame_visibility import set_frame_hidden
 from backend.platform.client import PlatformResponseError
 from backend.platform.layer_split import (
     PlatformLayerSplitError,
@@ -182,6 +183,22 @@ def test_platform_process_frame_real_restore_foreground_and_quote_billing(tmp_pa
 
     published = store.publish(batch["batch_id"])
     assert published["status"] == "complete"
+
+
+def test_platform_cutout_uploads_only_visible_frames_without_renumbering(tmp_path):
+    store, frames = _project_store(tmp_path, count=3)
+    set_frame_hidden(store.project, frames[1].name, True)
+    visible = [frames[0], frames[2]]
+    batch = store.begin(list(map(str, visible)), "cutout")
+    client = FakePlatformClient([_ok_response(), _ok_response()])
+    for path in visible:
+        platform_process_frame(
+            store, batch["batch_id"], path, client, model="m", size="1K", download_transport=FakeDownloader()
+        )
+    result = store.publish(batch["batch_id"])
+    assert result["frames"] == [p.name for p in visible]
+    assert client.uploaded == visible
+    assert len(client.split_calls) == 2
 
 
 def test_failed_split_leaves_no_frame_raw_and_cleans_temp(tmp_path):

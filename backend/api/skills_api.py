@@ -22,6 +22,7 @@ SKILLS = (
     "gam-color-calibration",
     "gam-export",
     "gam-guide",
+    "gam-layer-decomposition",
     "gam-pic-prompt",
     "gam-video-prompt",
     "gam-workflow",
@@ -30,7 +31,7 @@ AGENTS = ("codex", "claude-code", "cursor", "opencode", "gemini-cli", "github-co
 SHARED_AGENTS = ("codex", "cursor", "opencode", "gemini-cli", "github-copilot")
 _EXCLUDED = {".git", "__pycache__", "__pypackages__", "metadata.json"}
 _SHA = re.compile(r"[0-9a-f]{40}")
-_GAM_TEXT_SUFFIXES = {".gd", ".html", ".js", ".md", ".py", ".uid"}
+_GAM_TEXT_SUFFIXES = {".gd", ".html", ".js", ".md", ".py", ".uid", ".yaml"}
 
 
 def _git_blob_hash(data: bytes) -> str:

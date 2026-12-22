@@ -69,7 +69,17 @@
       <!-- Playback settings -->
       <div class="flex items-center gap-2">
         <span class="text-xs text-gray-500">FPS</span>
-        <div class="relative">
+        <div class="flex items-stretch rounded-lg border border-dark-border">
+          <button
+            type="button"
+            class="control-tooltip grid size-8 place-items-center rounded text-gray-300 hover:bg-dark-border hover:text-white focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
+            :aria-label="t('common.decrease', { label: t('player.fps') })"
+            :disabled="processStore.isProcessing"
+            @mousedown.prevent
+            @click="stepFps(-1)"
+          >
+            <Minus class="size-4" />
+          </button>
           <input
             ref="fpsInputRef"
             :aria-label="t('player.fps')"
@@ -78,33 +88,21 @@
             min="1"
             max="60"
             :disabled="processStore.isProcessing"
-            class="w-20 bg-dark-surface border border-dark-border rounded px-2 py-1 pr-5 text-sm text-gray-300 text-center focus:outline-none focus:ring-1 focus:ring-primary"
+            class="w-10 bg-dark-surface border-x border-dark-border py-1 text-sm text-gray-300 text-center focus:outline-none focus:ring-1 focus:ring-primary"
             @input="onFpsInput"
             @blur="onFpsBlur"
             @keydown="onFpsKeydown"
           >
-          <div class="absolute inset-y-1 right-1 w-4 flex flex-col border-l border-dark-border">
-            <button
-              type="button"
-              class="control-tooltip flex-1 flex items-center justify-center hover:bg-dark-border rounded-tr text-gray-400 hover:text-white transition-colors"
-              :aria-label="t('common.increase', { label: t('player.fps') })"
-              :disabled="processStore.isProcessing"
-              @mousedown.prevent
-              @click="stepFps(1)"
-            >
-              <ChevronUp class="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              class="control-tooltip flex-1 flex items-center justify-center hover:bg-dark-border rounded-br text-gray-400 hover:text-white transition-colors"
-              :aria-label="t('common.decrease', { label: t('player.fps') })"
-              :disabled="processStore.isProcessing"
-              @mousedown.prevent
-              @click="stepFps(-1)"
-            >
-              <ChevronDown class="w-3 h-3" />
-            </button>
-          </div>
+          <button
+            type="button"
+            class="control-tooltip grid size-8 place-items-center rounded text-gray-300 hover:bg-dark-border hover:text-white focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
+            :aria-label="t('common.increase', { label: t('player.fps') })"
+            :disabled="processStore.isProcessing"
+            @mousedown.prevent
+            @click="stepFps(1)"
+          >
+            <Plus class="size-4" />
+          </button>
         </div>
       </div>
       <div class="flex items-center gap-1.5">
@@ -192,7 +190,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import { Play, Pause, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Volume2, VolumeX, AudioLines } from 'lucide-vue-next';
+import { Play, Pause, ChevronLeft, ChevronRight, Plus, Minus, Volume2, VolumeX, AudioLines } from 'lucide-vue-next';
 import { usePlayerStore } from '@/stores/player';
 import { useProcessStore } from '@/stores/process';
 import { useAudioTimelineStore } from '@/stores/audioTimeline';
@@ -269,7 +267,8 @@ function mapToSource(frame: number): number {
   if (processStore.currentStep === 1) return frame;
   const start = s1Params.value?.start_frame ?? 0;
   const interval = Math.max(1, s1Params.value?.frame_interval ?? 1);
-  const timelineFrame = timelineFrameForVisibleIndex(playerStore.frames, frame);
+  const timelineFrame = playerStore.frames[frame]?.sourceTimelineIndex
+    ?? timelineFrameForVisibleIndex(playerStore.frames, frame);
   return sourceFrameFromTimelineFrame(timelineFrame, start, interval, s1Params.value.frame_overrides);
 }
 

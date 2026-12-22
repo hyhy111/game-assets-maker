@@ -65,6 +65,7 @@ def _write_audio_timeline(project_path: Path, placement_frame: int = 1):
     )
 
 
+@pytest.mark.usefixtures("isolated_trash")
 def test_project_role_action_lifecycle(api, test_assets, asset_catalog):
     first_role = asset_catalog[0]
     second_role = asset_catalog[1]
@@ -321,6 +322,7 @@ def test_import_legacy_project_directory_records_failure_and_cleans_staging(api,
     assert (source_root / "broken_copy" / "cache" / "global_params.json").is_file()
 
 
+@pytest.mark.usefixtures("isolated_trash")
 def test_delete_role(api, test_assets, asset_catalog):
     sample = asset_catalog[0]
     _create_project(api, "delete_me", "walk", _video(test_assets, sample["role"], sample["actions"][0]))
@@ -590,6 +592,32 @@ def test_batch_trim_global_and_individual(api, test_assets, asset_catalog):
     assert (individual_audio_output / "_audio_timeline.json").exists()
 
 
+def test_trim_color_bridge_preserves_audio_and_offsets(api, test_assets, asset_catalog):
+    sample = asset_catalog[0]
+    action = sample["actions"][0]
+    project = _create_project(api, sample["role"], "matching", _video(test_assets, sample["role"], action))
+    _copy_trim_source(test_assets, sample["role"], action, project["id"])
+    _write_audio_timeline(Path(project["path"]))
+    ids = [project["id"]]
+    references = api.get_trim_references(ids)
+    assert not references["seeds"]
+    frames = references["actions"][0]["frames"]
+    calibration = {
+        "projectIds": ids,
+        "reference": {"kind": "frame", "projectId": ids[0], "key": frames[0]["key"]},
+        "strength": 0.85,
+    }
+    preview = api.preview_trim_color(ids[0], frames[1]["key"], calibration)
+    assert preview["adjusted"].startswith("data:image/png;base64,")
+    request = {"projectIds": ids, "mode": "individual"}
+    plain = api.execute_batch_trim(request)[0]
+    adjusted = api.execute_batch_trim({**request, "calibration": calibration})[0]
+    assert adjusted["status"] == "success" and adjusted["audioClipCount"] == 1
+    original, output = Path(plain["outputPath"]), Path(adjusted["outputPath"])
+    for filename in ("_frame_data.json", "_audio_timeline.json", next(original.glob("*.wav")).name):
+        assert (original / filename).read_bytes() == (output / filename).read_bytes()
+
+
 def test_hidden_frames_are_reversible_and_excluded_from_preview_and_export(api, test_assets, asset_catalog):
     sample = asset_catalog[0]
     action = sample["actions"][0]
@@ -681,6 +709,10 @@ def test_full_rembg_pipeline(api, test_assets, asset_catalog):
     )
     assert wait_for_task(api, step1, timeout=20)["status"] == "completed"
 
+    extracted = api.get_frames(project["id"], 1, use_cache=False)["frames"]
+    expected = [frame["filename"] for frame in extracted]
+    if len(expected) > 1:
+        api.set_frame_hidden(project["id"], expected.pop(1), True)
     wait_for_model(api)
     step2 = api.start_processing(
         project["id"],
@@ -710,6 +742,10 @@ def test_full_rembg_pipeline(api, test_assets, asset_catalog):
 
     frames = api.get_frames(project["id"], 3, page=1, page_size=10)
     assert frames["total"] > 0
+    assert [frame["filename"] for frame in frames["frames"]] == expected
+    assert frames["timeline_total"] == len(extracted)
+    output = Path(project["path"]) / "output" / "02_no_bg"
+    assert sorted(frame.name for frame in output.glob("*.png")) == expected
 
 
 def test_frontend_build(repo_root):

@@ -39,7 +39,7 @@ test('project manager presents AI creation hero and lazily previews extracted an
   assert.match(zhLocale, /batchTrim: '统一裁剪并导出'/);
   assert.match(zhLocale, /animationLibrary: '动画库'/);
   assert.match(zhLocale, /deleteProject: '删除动画'/);
-  assert.match(zhLocale, /deleteProjectConfirm: '确定要删除动画/);
+  assert.match(zhLocale, /deleteProjectConfirm: '将动画.*移到\{trash\}/);
   assert.doesNotMatch(zhLocale, /deleteProject: '删除项目'/);
 });
 
@@ -126,7 +126,7 @@ test('project manager imports a user-selected legacy project directory', async (
   assert.match(zhLocale, /moreActions: '更多操作'/);
 });
 
-test('project manager selects and directly trims animation cards', async () => {
+test('project manager selects animation cards and opens export options', async () => {
   const [manager, zhLocale] = await Promise.all([
     readFile(new URL('../src/views/ProjectManager.vue', import.meta.url), 'utf8'),
     readFile(new URL('../src/locales/zh-CN.ts', import.meta.url), 'utf8'),
@@ -142,7 +142,7 @@ test('project manager selects and directly trims animation cards', async () => {
   assert.match(manager, /:aria-checked="trimMode === 'individual'"/);
   assert.equal((manager.match(/bg-primary\/20 text-primary-200/g) ?? []).length, 2);
   assert.match(manager, /const trimMode = ref<'global' \| 'individual'>\('global'\)/);
-  assert.match(manager, /@click="executeSelectedTrim\(selectedGroup\)"/);
+  assert.match(manager, /@click="openTrimOptions\(selectedGroup\)"/);
   assert.match(manager, /:variant="selectedInRole\(selectedGroup\) > 0 \? 'primary' : 'ghost'"/);
   assert.match(manager, /api\.batchTrim\.executeTrim\(\{/);
   assert.match(manager, /mode: trimMode\.value/);

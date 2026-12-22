@@ -55,9 +55,9 @@ test('AI matting processes all frames then publishes one selectable result', asy
   });
   await new Promise(resolve => setImmediate(resolve));
 
-  assert.match(html, /data-test="ai-split-estimate"/);
+  assert.match(html, /data-test="ai-split-confirm"/);
   assert.equal(bindings.aiSplitFrames.value.length, 2);
-  assert.equal(bindings.aiSplitFrames.value.length * bindings.prechargeCredits, 120);
+  assert.match(bindings.costLabel(2), /火山方舟/);
   await bindings.startAiSplit();
 
   const methods = bridge.calls.map(call => call.method);
@@ -99,7 +99,7 @@ test('resume reuses the original batch and sends only missing frames', async () 
   });
   await new Promise(resolve => setImmediate(resolve));
   const [batch] = bindings.pendingBatches.value;
-  assert.equal(bindings.paidFrames(batch) * bindings.prechargeCredits, 60);
+  assert.equal(bindings.paidFrames(batch), 1);
   await bindings.resumeBatch({ ...batch, unknown_frame: frames[1].filename });
   assert.ok(!bridge.calls.some(call => call.method === 'seedream_process_layer_frame'));
   await bindings.resumeBatch(batch);
@@ -118,7 +118,7 @@ test('Step 3 shows the published source and warns only for stale output', async 
     piniaState: { project: { currentProject: { ...project, steps: { '2': source, '3': step3 } } } },
   });
   const stale = await render({ ...project.steps['2'], result_id: 'result-002' }, { count: 2, source_matches: false });
-  assert.match(stale, /AI 图层拆分 · result-002/);
+  assert.match(stale, /云端 AI 抠图 · result-002/);
   assert.match(stale, /抠图来源已变更/);
   for (const [model, label] of [['birefnet-comfy', 'BiRefNet'], ['u2net', 'U²-Net']]) {
     const html = await render({ count: 1, completed: true, result_model: model }, { count: 0, source_matches: false });
@@ -133,34 +133,96 @@ test('comparison keeps a shared filename across versions without selecting a res
   let view;
   const other = { ...result, result_id: 'result-002', frames: ['frame_1.png', 'frame_2.png'], source_fingerprint: 'older' };
   const html = await renderSfc('views/Editor/LayerComparison.vue', {
-    props: { current: result, results: [result, other], start: 'frame_1.png', fps: 10 },
+    props: { current: result, results: [result, other], start: 'frame_1.png' },
     configureSetup(value) { view = value; },
   });
   assert.match(html, /不同源帧/);
+  assert.deepEqual([...view.timeline.value], ['frame_1.png']);
+  assert.doesNotMatch(html, /<dialog|type="range"|预览背景色/);
+  view.player.startComparison(result, [result, other]);
+  view.updateTimeline('frame_1.png');
+  view.setShowAll(true);
   assert.deepEqual([...view.timeline.value], ['frame_0.png', 'frame_1.png', 'frame_2.png']);
   assert.equal(view.filename.value, 'frame_1.png');
-  view.move(1);
+  view.player.nextFrame();
   assert.equal(view.filename.value, 'frame_2.png');
-  assert.equal(await view.frameUrl(result, 'frame_2.png'), '');
-  view.move(1);
+  assert.equal(view.player.currentFrame.comparisonPaths[0], '');
+  view.player.nextFrame();
   assert.equal(view.filename.value, 'frame_0.png');
   assert.equal(bridge.calls.length, 0);
 });
 
-test('calibration review excludes deliberate box-only frames and opens no paid requests', async () => {
-  const bridge = createScriptedPyWebViewBridge({
-    seedream_rename_layer_result: [{ resolve: { success: true, data: { name: '版本一' } } }],
-  });
+test('either side can preview local output without selecting it as the project source', async () => {
+  const bridge = createScriptedPyWebViewBridge({});
+  const local = { ...result, result_id: 'local', local_model: 'birefnet-comfy', path: '/example/02_no_bg' };
+  const other = { ...result, result_id: 'result-002', available_frames: ['frame_1.png'] };
   let view;
-  const current = { ...result, frames: ['a.png', 'b.png', 'c.png', 'd.png'] };
-  await renderSfc('views/Editor/LayerResultTools.vue', {
-    props: { current, results: [current], frame: 'a.png', projectPath: project.path },
+  const html = await renderSfc('views/Editor/LayerComparison.vue', {
+    props: { current: result, results: [local, result, other], start: 'frame_0.png' },
     configureSetup(value) { view = value; },
   });
-  view.statuses.value = { 'a.png': 'refined', 'b.png': 'box_only', 'c.png': 'unsafe_shift', 'd.png': 'unknown' };
-  assert.deepEqual([...view.review.value], ['c.png', 'd.png']);
-  assert.deepEqual(view.counts.value, { refined: 1, box_only: 1, fallback: 1, unavailable: 1 });
-  view.draft.value = '版本一';
-  await view.save();
-  assert.deepEqual(bridge.calls.map(call => call.method), ['seedream_rename_layer_result']);
+  assert.match(html, /compare-left/);
+  assert.match(html, /compare-right/);
+  assert.doesNotMatch(html, /<dialog|预览背景色/);
+  view.player.startComparison(result, [local, result, other]);
+  view.updateTimeline('frame_0.png');
+  assert.equal(view.filename.value, 'frame_1.png');
+  assert.equal(view.player.currentFrame.comparisonPaths[1], other.path + '/frame_1.png');
+  view.choose(0, 'local');
+  view.choose(1, result.result_id);
+  assert.match(view.label(view.pair.value[0]), /本地模型 · BiRefNet · 2 帧/);
+  assert.equal(view.filename.value, 'frame_1.png');
+  assert.equal(view.timeline.value.length, 2);
+  view.choose(0, other.result_id);
+  view.choose(1, 'local');
+  assert.deepEqual(view.pair.value.map(item => item.result_id), ['result-002', 'local']);
+  assert.equal(bridge.calls.length, 0);
+});
+
+test('disjoint versions show every frame and flag unverified legacy sources', async () => {
+  const local = { ...result, result_id: 'local', local_model: 'u2net', source_fingerprint: null,
+    frames: ['frame_2.png'], frame_count: 1 };
+  let view;
+  const html = await renderSfc('views/Editor/LayerComparison.vue', {
+    props: { current: local, results: [local, result], start: '' },
+    configureSetup(value) { view = value; },
+  });
+  assert.match(html, /没有同名的可用帧/);
+  assert.match(html, /无法确认原始帧/);
+  assert.deepEqual([...view.timeline.value], ['frame_0.png', 'frame_1.png', 'frame_2.png']);
+  assert.deepEqual(view.comparisonFrames().map(frame => frame.comparisonPaths), [
+    ['', result.path + '/frame_0.png'], ['', result.path + '/frame_1.png'], [local.path + '/frame_2.png', ''],
+  ]);
+});
+
+test('Step 2 puts comparison under preview colors in both modes only with multiple versions', async () => {
+  const local = { ...result, result_id: 'local', local_model: 'u2net', path: '/example/02_no_bg' };
+  for (const model of ['u2net', 'ai-layer-split']) {
+    const cloud = model === 'ai-layer-split';
+    const render = multiple => renderSfc('views/Editor/Step2Background.vue', {
+      piniaState: { process: { s2Params: { model, alpha_matting: false } } },
+      configureSetup(view) {
+        view.localResult.value = multiple || !cloud ? local : null;
+        view.aiResults.value = multiple || cloud ? [result] : [];
+        view.selectedAiResult.value = result.result_id;
+      },
+    });
+    const html = await render(true);
+    const colors = html.indexOf('aria-label="预览背景色"');
+    const compare = html.indexOf('data-test="toggle-layer-comparison"');
+    const next = html.indexOf(cloud ? 'data-test="ai-split-panel"' : 'Alpha Matting</label>');
+    assert.ok(colors >= 0 && colors < compare && compare < next);
+    assert.doesNotMatch(html, /更换播放器背景色|previewBgHint|<div[^>]*border-t[^>]*data-test="ai-split-panel"/);
+    assert.doesNotMatch(await render(false), /toggle-layer-comparison/);
+  }
+});
+
+test('history keeps comparison without rename or calibration controls', async () => {
+  const bridge = createScriptedPyWebViewBridge({});
+  const html = await renderSfc('views/Editor/LayerResultTools.vue', {
+    props: { current: result, results: [result, { ...result, result_id: 'result-002' }] },
+  });
+  assert.match(html, /对比版本/);
+  assert.doesNotMatch(html, /版本名称|位置校准|保存名称|<input/);
+  assert.equal(bridge.calls.length, 0);
 });
