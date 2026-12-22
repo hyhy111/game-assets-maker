@@ -9,6 +9,7 @@ import type {
   CreateProjectData,
   RoleSummary,
   ProjectRenameResult,
+  LibraryDeleteResult,
   LegacyMigrationRequest,
   LegacyMigrationResult,
   LegacyProjectImportResult,
@@ -28,6 +29,8 @@ export const useProjectStore = defineStore('project', () => {
     roleScrollTop: 0,
   });
   const loading = ref(false);
+  const libraryFailed = ref(false);
+  const libraryPath = ref('');
   const error = ref<string | null>(null);
 
   // Getters
@@ -40,21 +43,31 @@ export const useProjectStore = defineStore('project', () => {
   };
 
   // Actions
-  async function loadProjects() {
-    loading.value = true;
+  async function loadProjects(silent = false) {
+    if (!silent) loading.value = true;
     error.value = null;
     try {
       const data = await api.project.getProjects();
-      // Sort by modification time descending.
-      projects.value = data.sort((a, b) => {
-        return new Date(b.modified_at).getTime() - new Date(a.modified_at).getTime();
-      });
-      roles.value = await api.project.getRoles();
+      projects.value = data.sort((a, b) => Date.parse(b.modified_at) - Date.parse(a.modified_at));
+      libraryFailed.value = false;
+      libraryPath.value = '';
+      try {
+        roles.value = await api.project.getRoles();
+      } catch (e) {
+        // The role endpoint summarizes the same projects. Keep the successful snapshot usable.
+        logEvent(`Failed to load roles: ${e}`, 'error');
+        const counts = new Map<string, number>();
+        for (const { role } of projects.value) counts.set(role, (counts.get(role) ?? 0) + 1);
+        roles.value = Array.from(counts, ([name, projectCount]) => ({ name, projectCount }));
+      }
     } catch (e) {
+      libraryFailed.value = true;
       error.value = e instanceof Error ? e.message : 'Failed to load projects';
       logEvent(['Failed to load projects:', e].join(' '), 'error');
+      const storage = await api.storage.getSettings().catch(() => null);
+      libraryPath.value = storage?.success ? storage.settings.projects_root : '';
     } finally {
-      loading.value = false;
+      if (!silent) loading.value = false;
     }
   }
 
@@ -123,47 +136,30 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
-  async function deleteProject(projectId: string) {
-    loading.value = true;
-    error.value = null;
+  async function deleteLibraryItem(kind: 'project' | 'role', id: string): Promise<LibraryDeleteResult> {
+    let result: LibraryDeleteResult;
     try {
-      const success = await api.project.deleteProject(projectId);
-      if (success) {
-        projects.value = projects.value.filter(p => p.id !== projectId);
-        if (currentProject.value?.id === projectId) {
-          currentProject.value = null;
-        }
-      }
-      return success;
+      result = await api.project.deleteLibraryItem(kind, id);
     } catch (e) {
-      error.value = e instanceof Error ? e.message : 'Failed to delete project';
-      logEvent(['Failed to delete project:', e].join(' '), 'error');
-      return false;
-    } finally {
-      loading.value = false;
+      logEvent(`Failed to delete ${kind}: ${e}`, 'error');
+      result = { success: false, code: 'failed', deletedCount: 0 };
     }
-  }
-
-  async function deleteRole(role: string) {
-    loading.value = true;
-    error.value = null;
-    try {
-      const success = await api.project.deleteRole(role);
-      if (success) {
-        projects.value = projects.value.filter(project => project.role !== role);
-        roles.value = roles.value.filter(item => item.name !== role);
-        if (currentProject.value?.role === role) {
-          currentProject.value = null;
-        }
-      }
-      return success;
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : 'Failed to delete role';
-      logEvent(['Failed to delete role:', e].join(' '), 'error');
-      return false;
-    } finally {
-      loading.value = false;
+    if (!result.success) {
+      // A recursive delete can fail after removing some of the files or actions.
+      await loadProjects(true);
+      return result;
     }
+    const matches = (project: Project) => kind === 'role' ? project.role === id : project.id === id;
+    const role = kind === 'role' ? id : projects.value.find(matches)?.role;
+    projects.value = projects.value.filter(project => !matches(project));
+    if (currentProject.value && matches(currentProject.value)) currentProject.value = null;
+    const count = projects.value.filter(project => project.role === role).length;
+    if (!count) roles.value = roles.value.filter(item => item.name !== role);
+    else {
+      const summary = roles.value.find(item => item.name === role);
+      if (summary) summary.projectCount = count;
+    }
+    return result;
   }
 
   async function updateProject(projectId: string, data: Partial<Project>) {
@@ -214,6 +210,8 @@ export const useProjectStore = defineStore('project', () => {
     activeLibraryRole,
     libraryViewState,
     loading,
+    libraryFailed,
+    libraryPath,
     error,
     // Getters
     hasProject,
@@ -227,8 +225,7 @@ export const useProjectStore = defineStore('project', () => {
     createProject,
     migrateLegacyProjects,
     importLegacyProjectDirectory,
-    deleteProject,
-    deleteRole,
+    deleteLibraryItem,
     updateProject,
     applyRename,
     setCurrentProject,

@@ -12,6 +12,7 @@ import type {
   CreateProjectData,
   RoleSummary,
   ProjectRenameResult,
+  LibraryDeleteResult,
   PreviewCleanupSummary,
   LegacyMigrationRequest,
   LegacyMigrationResult,
@@ -182,12 +183,11 @@ export const projectApi = {
     );
   },
 
-  async deleteProject(projectId: string): Promise<boolean> {
-    return callApi<boolean>('delete_project', 'deleteProject', projectId);
-  },
-
-  async deleteRole(role: string): Promise<boolean> {
-    return callApi<boolean>('delete_role', 'deleteRole', role);
+  async deleteLibraryItem(kind: 'project' | 'role', identifier: string): Promise<LibraryDeleteResult> {
+    const bridge = await getApi();
+    // Older deletion endpoints can permanently erase files. Never fall back to them.
+    if (!bridge.trash_library_item) return { success: false, code: 'unsupported', deletedCount: 0 };
+    return bridge.trash_library_item(kind, identifier);
   },
 
   async renameRole(role: string, newName: string): Promise<ProjectRenameResult> {
@@ -252,8 +252,8 @@ export const frameApi = {
     return callApi<SavedFrameEdit>('save_frame_edit', 'saveFrameEdit', projectId, filename, imageDataUrl, revision, step);
   },
 
-  async getFrameImage(framePath: string): Promise<string> {
-    return callApi<string>('get_frame_image', 'getFrameImage', framePath);
+  async getFrameImage(framePath: string, strict = false): Promise<string> {
+    return callApi<string>('get_frame_image', 'getFrameImage', framePath, ...(strict ? [true] : []));
   },
 
   async getFrameThumbnail(framePath: string, size: number = 128): Promise<string> {

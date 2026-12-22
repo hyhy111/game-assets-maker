@@ -22,7 +22,7 @@
           <button
             :aria-label="t('projectManager.close')"
             :disabled="busy"
-            class="text-gray-400 hover:text-white"
+            class="grid size-8 shrink-0 place-items-center rounded-lg text-gray-400 hover:bg-dark-border hover:text-white focus-visible:ring-2 focus-visible:ring-primary"
             @click="close"
           >
             <X class="h-5 w-5" />

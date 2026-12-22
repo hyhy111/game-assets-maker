@@ -54,7 +54,7 @@ const router = createRouter({
   history: createWebHashHistory(),
   routes,
   scrollBehavior(to) {
-    if (to.hash === '#gam-skills') return { el: to.hash, top: 96 }
+    if (to.hash === '#gam-skills') return { el: to.hash, top: 192 }
   }
 })
 

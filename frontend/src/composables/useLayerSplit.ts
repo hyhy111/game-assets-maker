@@ -20,6 +20,7 @@ export interface LayerSplitRunnerDeps {
 export function useLayerSplit(deps: LayerSplitRunnerDeps) {
   const state = reactive({
     running: false,
+    stopping: false,
     current: 0,
     total: 0,
     settledCredits: 0,
@@ -27,13 +28,12 @@ export function useLayerSplit(deps: LayerSplitRunnerDeps) {
     cancelled: false,
     error: null as string | null,
   });
-  let cancelRequested = false;
 
   async function run(frames: LayerSplitFrameTarget[], outDirFor: (frame: LayerSplitFrameTarget) => string, prompt: string) {
     if (state.running || frames.length === 0) return;
-    cancelRequested = false;
     Object.assign(state, {
       running: true,
+      stopping: false,
       current: 0,
       total: frames.length,
       settledCredits: 0,
@@ -42,7 +42,7 @@ export function useLayerSplit(deps: LayerSplitRunnerDeps) {
       error: null,
     });
     for (const frame of frames) {
-      if (cancelRequested) break;
+      if (state.stopping) break;
       try {
         const result = await deps.splitFrame({ image_path: frame.path, out_dir: outDirFor(frame), prompt });
         if (!result.success) {
@@ -57,12 +57,13 @@ export function useLayerSplit(deps: LayerSplitRunnerDeps) {
       state.current += 1;
     }
     state.running = false;
-    state.cancelled = cancelRequested && state.error === null;
-    state.completed = state.error === null && !cancelRequested;
+    state.cancelled = state.stopping && state.error === null;
+    state.completed = state.error === null && !state.stopping;
+    state.stopping = false;
   }
 
   function cancel() {
-    cancelRequested = true;
+    if (state.running) state.stopping = true;
   }
 
   return { state, run, cancel };

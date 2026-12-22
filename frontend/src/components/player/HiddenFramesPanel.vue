@@ -15,7 +15,7 @@
 
       <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
         <Button
-          variant="danger"
+          variant="secondary"
           size="sm"
           :disabled="!canHide || busy"
           icon-only

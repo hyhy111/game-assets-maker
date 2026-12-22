@@ -135,6 +135,7 @@ def test_handoff_leaves_no_record_when_project_creation_fails(
     assert project_api.get_project(created["project_id"]) is not None
 
 
+@pytest.mark.usefixtures("isolated_trash")
 def test_handoff_rolls_back_an_unready_project_and_allows_retry(
     manager, downloaded_task: SeedanceTask, project_api: ProjectAPI, monkeypatch: pytest.MonkeyPatch
 ):
@@ -179,6 +180,7 @@ def test_handoff_surfaces_a_step1_and_rollback_failure(
     assert manager._repository.get(downloaded_task.local_id).handoffs == []
 
 
+@pytest.mark.usefixtures("isolated_trash")
 def test_existing_projects_protect_handoffs_until_all_are_deleted(
     manager, downloaded_task: SeedanceTask, project_api: ProjectAPI
 ):

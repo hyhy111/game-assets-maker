@@ -27,6 +27,7 @@ from backend.api.source_media_api import FILE_TYPES, SourceMediaLibrary
 from src.utils.app_config import current_storage_locations, save_app_config
 from src.utils.app_version import app_version
 from src.utils.data_paths import data_root
+from src.utils.storage_locations import DEFAULT_PROJECT_DIR
 from src.utils.storage_migration import StorageMigrationCoordinator
 
 # Add parent directory to path for imports
@@ -554,7 +555,11 @@ class API:
         if self._project_api_instance is None:
             from backend.api.project_api import ProjectAPI
 
-            self._project_api_instance = ProjectAPI(projects_root=self._storage_locations.projects_root)
+            root = self._storage_locations.projects_root
+            # Custom roots are provisioned by storage migration and may be offline.
+            self._project_api_instance = ProjectAPI(
+                projects_root=root, initialize_root=root == data_root() / DEFAULT_PROJECT_DIR
+            )
         return self._project_api_instance
 
     @property
@@ -741,6 +746,10 @@ class API:
         return self._project_api.create_project(role, action, video_path, frame_interval)
 
     @_project_write()
+    def trash_library_item(self, kind: str, identifier: str) -> dict[str, Any]:
+        return self._project_api.delete_library_item(kind, identifier)
+
+    @_project_write()
     def delete_project(self, project_id: str) -> bool:
         """Delete a project"""
         return self._project_api.delete_project(project_id)
@@ -822,9 +831,9 @@ class API:
                 return self._frame_api.get_frames(project_id, step, page, page_size, use_cache, rebuild_preview=True)
         return self._frame_api.get_frames(project_id, step, page, page_size, use_cache)
 
-    def get_frame_image(self, frame_path: str) -> str:
+    def get_frame_image(self, frame_path: str, strict: bool = False) -> str:
         """Get frame image as base64 encoded string"""
-        return self._frame_api.get_frame_image(frame_path)
+        return self._frame_api.get_frame_image(frame_path, strict=strict)
 
     def get_frame_thumbnail(self, frame_path: str, size: int = 128) -> str:
         """Get frame thumbnail as base64 encoded string"""

@@ -195,6 +195,28 @@ test('disjoint versions show every frame and flag unverified legacy sources', as
   ]);
 });
 
+test('Step 2 puts comparison under preview colors in both modes only with multiple versions', async () => {
+  const local = { ...result, result_id: 'local', local_model: 'u2net', path: '/example/02_no_bg' };
+  for (const model of ['u2net', 'ai-layer-split']) {
+    const cloud = model === 'ai-layer-split';
+    const render = multiple => renderSfc('views/Editor/Step2Background.vue', {
+      piniaState: { process: { s2Params: { model, alpha_matting: false } } },
+      configureSetup(view) {
+        view.localResult.value = multiple || !cloud ? local : null;
+        view.aiResults.value = multiple || cloud ? [result] : [];
+        view.selectedAiResult.value = result.result_id;
+      },
+    });
+    const html = await render(true);
+    const colors = html.indexOf('aria-label="预览背景色"');
+    const compare = html.indexOf('data-test="toggle-layer-comparison"');
+    const next = html.indexOf(cloud ? 'data-test="ai-split-panel"' : 'Alpha Matting</label>');
+    assert.ok(colors >= 0 && colors < compare && compare < next);
+    assert.doesNotMatch(html, /更换播放器背景色|previewBgHint|<div[^>]*border-t[^>]*data-test="ai-split-panel"/);
+    assert.doesNotMatch(await render(false), /toggle-layer-comparison/);
+  }
+});
+
 test('history keeps comparison without rename or calibration controls', async () => {
   const bridge = createScriptedPyWebViewBridge({});
   const html = await renderSfc('views/Editor/LayerResultTools.vue', {

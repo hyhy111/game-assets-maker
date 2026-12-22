@@ -1,5 +1,5 @@
 <template>
-  <div class="p-4 space-y-6">
+  <StepPanel>
     <div>
       <h2 class="text-lg font-semibold text-white mb-1">
         {{ t('step2.title') }}
@@ -83,9 +83,12 @@
     <div class="space-y-2">
       <label class="block text-sm font-medium text-gray-300">{{ t('step2.previewBgColor') }}</label>
       <PreviewColors />
-      <p class="text-xs text-gray-500">
-        {{ t('step2.previewBgHint') }}
-      </p>
+      <LayerResultTools
+        v-if="currentToolResult"
+        :key="currentToolResult.path"
+        :current="currentToolResult"
+        :results="comparisonResults"
+      />
     </div>
 
     <!-- Alpha Matting toggle -->
@@ -245,26 +248,6 @@
       </p>
     </div>
 
-    <!-- Processing Progress -->
-    <div
-      v-if="isProcessing"
-      class="space-y-2"
-    >
-      <div class="flex justify-between items-center text-sm">
-        <span class="text-gray-300">{{ t('step2.processingProgress') }}</span>
-        <span class="text-primary font-medium">{{ Math.round(progress) }}%</span>
-      </div>
-      <div class="w-full h-2 bg-dark-border rounded-full overflow-hidden">
-        <div
-          class="h-full bg-primary transition-all duration-300 ease-out"
-          :style="{ width: `${progress}%` }"
-        />
-      </div>
-      <p class="text-xs text-gray-500">
-        {{ t('step2.processedFrames', { current: taskStatus?.current ?? 0, total: taskStatus?.total ?? 0 }) }}
-      </p>
-    </div>
-
     <div
       v-if="taskStatus?.step === 2 && taskStatus.gpu_fallback"
       role="status"
@@ -289,7 +272,7 @@
 
     <!-- Status -->
     <div
-      v-else-if="!isAiModel && isStepCompleted"
+      v-else-if="!isAiModel && isStepCompleted && !previewUnavailable"
       class="p-3 bg-success-500/10 border border-success-500/30 rounded-lg"
     >
       <div class="flex items-center gap-2 text-success-500">
@@ -308,62 +291,9 @@
       {{ t('step2.outdatedCutout') }}
     </p>
 
-    <!-- Action buttons -->
-    <div
-      v-if="!isAiModel"
-      class="space-y-3 pt-4"
-    >
-      <LayerResultTools
-        v-if="!isProcessing && localResult && aiResults.length"
-        :current="localResult"
-        :results="comparisonResults"
-      />
-      <p
-        v-if="isStepCompleted && !isProcessing"
-        class="text-xs text-gray-400"
-      >
-        {{ t(projectStore.isStepCompleted(3) ? 'step2.replaceWithPostProcess' : 'step2.replaceResult') }}
-      </p>
-      <p
-        v-if="hiddenFrames?.length && visibleFrameCount && !isProcessing && !visibilityUpdating"
-        class="text-xs text-gray-300"
-      >
-        {{ t('step2.visibleInputCount', { count: visibleFrameCount }) }}
-      </p>
-      <Button
-        block
-        :loading="isProcessing"
-        :disabled="!canProcess"
-        :tooltip="isStepCompleted ? t('buttonHints.reBackground') : t('buttonHints.background')"
-        @click="startProcessing"
-      >
-        <Wand2 class="w-4 h-4 mr-2" />
-        {{ isStepCompleted ? t('step2.reProcess') : t('step2.startProcessing') }}
-      </Button>
-      <p
-        v-if="step1Completed && !canProcess && !isProcessing && !inputBlocked"
-        class="text-center text-xs text-gray-500"
-      >
-        {{ t('modelStatus.step2Blocked') }}
-      </p>
-
-      <Button
-        v-if="isProcessing"
-        variant="danger"
-        block
-        @click="cancelProcessing"
-      >
-        <Square
-          class="mr-2 h-4 w-4"
-          aria-hidden="true"
-        />
-        {{ t('common.cancelProcessing') }}
-      </Button>
-    </div>
-
     <div
       v-if="isAiModel"
-      class="space-y-3 pt-4 border-t border-dark-border"
+      class="space-y-3"
       data-test="ai-split-panel"
     >
       <div
@@ -378,12 +308,6 @@
           :aria-label="t('step2.aiSplit.history')"
           data-test="ai-result-history"
           @update:model-value="selectAiResult(String($event))"
-        />
-        <LayerResultTools
-          v-if="selectedAiResultRecord && !batchBusy"
-          :key="selectedAiResultRecord.path"
-          :current="selectedAiResultRecord"
-          :results="comparisonResults"
         />
       </div>
 
@@ -435,6 +359,44 @@
           {{ t('step2.aiSplit.fresh') }}
         </p>
       </template>
+    </div>
+
+    <template
+      v-if="!isAiModel"
+      #actions
+    >
+      <p
+        v-if="isStepCompleted"
+        class="text-xs text-gray-400"
+      >
+        {{ t(projectStore.isStepCompleted(3) ? 'step2.replaceWithPostProcess' : 'step2.replaceResult') }}
+      </p>
+      <p
+        v-if="hiddenFrames?.length && visibleFrameCount && !visibilityUpdating"
+        class="text-xs text-gray-300"
+      >
+        {{ t('step2.visibleInputCount', { count: visibleFrameCount }) }}
+      </p>
+      <Button
+        block
+        :disabled="!canProcess"
+        :tooltip="isStepCompleted ? t('buttonHints.reBackground') : t('buttonHints.background')"
+        @click="startProcessing"
+      >
+        <Wand2 class="w-4 h-4 mr-2" />
+        {{ isStepCompleted ? t('step2.reProcess') : t('step2.startProcessing') }}
+      </Button>
+      <p
+        v-if="step1Completed && !canProcess && !inputBlocked"
+        class="text-center text-xs text-gray-500"
+      >
+        {{ t('modelStatus.step2Blocked') }}
+      </p>
+    </template>
+    <template
+      v-else
+      #actions
+    >
       <template v-if="!batchBusy && (aiSplitFrames.length || !sourceFrames.length)">
         <p
           v-if="!isKeySource && platformLoginRequired"
@@ -489,9 +451,16 @@
           {{ t('step2.aiSplit.progress', { current: aiSplitState.current, total: aiSplitState.total }) }}
         </p>
       </div>
+      <p
+        v-if="batchBusy"
+        class="text-xs text-gray-300"
+        role="status"
+      >
+        {{ t(aiSplitState.stopping ? 'step2.aiSplit.stopping' : 'step2.aiSplit.navigationLocked') }}
+      </p>
       <div
         v-if="aiSplitState.error"
-        class="p-2 text-xs text-danger-500 bg-danger-500/10 border border-danger-500/30 rounded-lg break-all"
+        class="max-h-24 overflow-y-auto p-2 text-xs text-danger-100 bg-danger-500/10 border border-danger-500/30 rounded-lg break-all"
       >
         {{ aiSplitState.error }}
       </div>
@@ -507,7 +476,7 @@
       >
         {{ t('step2.aiSplit.cancelled', { current: aiSplitState.current, total: aiSplitState.total }) }}
       </div>
-      <div class="flex gap-2">
+      <div class="flex flex-col gap-2">
         <Button
           :loading="batchBusy"
           block
@@ -519,21 +488,22 @@
         </Button>
         <Button
           v-if="aiSplitState.running"
-          variant="danger"
+          variant="secondary"
+          :loading="aiSplitState.stopping"
           @click="cancelAiSplit"
         >
-          {{ t('common.cancelProcessing') }}
+          {{ t(aiSplitState.stopping ? 'step2.aiSplit.stopPending' : 'common.cancelProcessing') }}
         </Button>
       </div>
-    </div>
-  </div>
+    </template>
+  </StepPanel>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import { Wand2, CheckCircle, X, RotateCcw, Square } from 'lucide-vue-next';
+import { Wand2, CheckCircle, X, RotateCcw } from 'lucide-vue-next';
 import { api } from '@/api';
 import LayerResultTools from './LayerResultTools.vue';
 import PreviewColors from './PreviewColors.vue';
@@ -541,6 +511,7 @@ import { useProjectStore } from '@/stores/project';
 import { useProcessStore, step2Defaults } from '@/stores/process';
 import { usePlayerStore } from '@/stores/player';
 import Button from '@/components/common/Button.vue';
+import StepPanel from './StepPanel.vue';
 import Select from '@/components/common/Select.vue';
 import Switch from '@/components/common/Switch.vue';
 import Input from '@/components/common/Input.vue';
@@ -558,14 +529,14 @@ import type { ComparisonResult, Frame, LayerResultRecord, PendingLayerBatch } fr
 import { backgroundModelName, canStartStep2, isBiRefNet } from '@/model-status';
 import { isSeedream55Model } from '@/seedream-ui';
 
-const props = defineProps<{ hiddenFrames?: string[]; visibilityUpdating?: boolean; visibleFrameCount?: number }>();
+const props = defineProps<{ previewUnavailable?: boolean; hiddenFrames?: string[]; visibilityUpdating?: boolean; visibleFrameCount?: number }>();
 const emit = defineEmits<{ cloudBusy: [busy: boolean] }>();
 const projectStore = useProjectStore();
 const processStore = useProcessStore();
 const { t } = useI18n();
 const playerStore = usePlayerStore();
 
-const { s2Params, isProcessing, progress, taskStatus, modelStatus, selectedModel } = storeToRefs(processStore);
+const { s2Params, isProcessing, taskStatus, modelStatus, selectedModel } = storeToRefs(processStore);
 
 const isStepCompleted = computed(() => projectStore.isStepCompleted(2));
 
@@ -666,10 +637,6 @@ async function startProcessing() {
   }
 
   await processStore.startProcessing(projectStore.currentProject.id, 2, params);
-}
-
-async function cancelProcessing() {
-  await processStore.cancelProcessing();
 }
 
 function onInputKeydown(event: KeyboardEvent) {
@@ -781,9 +748,11 @@ const aiResults = ref<LayerResultRecord[]>([]);
 const localResult = ref<ComparisonResult | null>(null);
 const comparisonResults = computed(() => localResult.value ? [localResult.value, ...aiResults.value] : aiResults.value);
 const selectedAiResult = ref('');
-const selectedAiResultRecord = computed(() => (
-  aiResults.value.find(result => result.result_id === selectedAiResult.value)
-));
+const currentToolResult = computed(() => {
+  if (!isAiModel.value) return !isProcessing.value && aiResults.value.length ? localResult.value : null;
+  if (batchBusy.value) return null;
+  return aiResults.value.find(result => result.result_id === selectedAiResult.value);
+});
 const historyOptions = computed(() => aiResults.value.map(result => ({
   value: result.result_id,
   label: [

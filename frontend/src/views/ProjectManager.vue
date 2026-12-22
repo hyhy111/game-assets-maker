@@ -40,7 +40,40 @@
         </div>
 
         <div
+          v-if="!loading && libraryFailed"
+          class="rounded-xl border border-warning/40 bg-dark-surface px-6 py-5 text-center space-y-3"
+          role="alert"
+          data-test="library-load-error"
+        >
+          <h3 class="text-lg font-semibold text-white">
+            {{ t('projectManager.libraryFailed') }}
+          </h3>
+          <p class="text-sm text-gray-300">
+            {{ t('projectManager.libraryHint') }}
+            {{ projects.length ? t('projectManager.libraryStale') : '' }}
+          </p>
+          <p
+            v-if="projectStore.libraryPath"
+            class="text-sm text-gray-400 break-all select-text"
+          >
+            {{ projectStore.libraryPath }}
+          </p>
+          <div class="flex justify-center gap-3">
+            <Button @click="loadProjects">
+              {{ t('projectManager.reload') }}
+            </Button>
+            <Button
+              variant="secondary"
+              @click="router.push({ path: '/video-generation/settings', query: { section: 'storage' } })"
+            >
+              {{ t('storage.title') }}
+            </Button>
+          </div>
+        </div>
+
+        <div
           v-if="!loading && legacyProjects.length > 0 && legacyMigrationVisible"
+          :inert="libraryFailed || undefined"
           class="p-4 border border-warning/30 bg-warning/10 rounded-lg space-y-4"
         >
           <div class="flex items-start gap-3">
@@ -155,7 +188,7 @@
         </div>
 
         <div
-          v-if="!loading && projects.length === 0"
+          v-if="!loading && !libraryFailed && projects.length === 0"
           class="empty-library"
         >
           <div class="preview-stage mb-5 grid aspect-square w-48 place-items-center rounded-2xl border border-dark-border">
@@ -190,8 +223,9 @@
         </div>
 
         <div
-          v-else-if="!loading"
+          v-else-if="!loading && projects.length > 0"
           class="library-workbench"
+          :inert="libraryFailed || undefined"
           data-test="project-manager-library-workbench"
         >
           <aside
@@ -332,7 +366,7 @@
                   type="button"
                   class="rounded-lg p-2 text-gray-500 transition-colors hover:bg-danger/15 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
                   :title="t('projectManager.deleteRole')"
-                  @click="confirmDeleteRole(selectedGroup.role, roleProjectCount(selectedGroup.role))"
+                  @click="confirmDelete('role', selectedGroup.role, selectedGroup.role)"
                 >
                   <Trash2 class="h-5 w-5" />
                 </button>
@@ -437,15 +471,19 @@
                 @keydown.enter.prevent="openProject(project)"
               >
                 <div class="preview-stage relative grid aspect-[16/11] place-items-center overflow-hidden">
-                  <input
-                    type="checkbox"
-                    class="absolute left-2.5 top-2.5 z-10 h-5 w-5 cursor-pointer rounded border-dark-border bg-dark-bg accent-primary shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-dark-bg"
-                    :checked="isProjectSelected(project.id)"
-                    :aria-label="t('projectManager.selectAnimation', { name: project.action || project.name })"
+                  <label
+                    class="absolute left-1 top-1 z-10 grid size-8 cursor-pointer place-items-center"
                     @click.stop
                     @keydown.stop
-                    @change="toggleProjectSelection(project.id)"
                   >
+                    <input
+                      type="checkbox"
+                      class="size-5 cursor-pointer rounded border-dark-border bg-dark-bg accent-primary shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-dark-bg"
+                      :checked="isProjectSelected(project.id)"
+                      :aria-label="t('projectManager.selectAnimation', { name: project.action || project.name })"
+                      @change="toggleProjectSelection(project.id)"
+                    >
+                  </label>
                   <img
                     v-if="currentPreviewFrame(project.id)?.url"
                     :src="currentPreviewFrame(project.id)?.url"
@@ -496,7 +534,7 @@
                         type="button"
                         class="rounded-md p-1.5 text-gray-500 hover:bg-danger/15 hover:text-danger"
                         :title="t('projectManager.deleteProject')"
-                        @click="confirmDelete(project)"
+                        @click="confirmDelete('project', project.id, project.name)"
                         @keydown.stop
                       >
                         <Trash2 class="h-4 w-4" />
@@ -572,12 +610,12 @@
     <!-- Delete confirmation modal -->
     <TransitionRoot
       as="template"
-      :show="showDeleteModal"
+      :show="!!deleteTarget"
     >
       <Dialog
         as="div"
         class="relative z-50"
-        @close="showDeleteModal = false"
+        @close="closeDelete"
       >
         <TransitionChild
           as="template"
@@ -602,29 +640,48 @@
               leave-from="opacity-100 scale-100"
               leave-to="opacity-0 scale-95"
             >
-              <DialogPanel class="w-full max-w-sm bg-dark-surface border border-dark-border rounded-xl p-6">
+              <DialogPanel class="w-full max-w-md bg-dark-surface border border-dark-border rounded-xl p-6">
                 <DialogTitle class="text-lg font-semibold text-white mb-2">
-                  {{ t('projectManager.deleteProject') }}
+                  {{ t(deleteTarget?.kind === 'role' ? 'projectManager.deleteRole' : 'projectManager.deleteProject') }}
                 </DialogTitle>
-                <p class="text-gray-400 mb-6">
-                  {{ t('projectManager.deleteProjectConfirm', { name: projectToDelete?.name }) }}
+                <p
+                  v-if="deleteTarget && canDelete"
+                  class="text-gray-300 mb-5 break-words"
+                >
+                  {{ deleteTarget.kind === 'role'
+                    ? t('projectManager.deleteRoleConfirm', { role: deleteTarget.name, count: roleProjectCount(deleteTarget.id), trash: trashLabel })
+                    : t('projectManager.deleteProjectConfirm', { name: deleteTarget.name, trash: trashLabel }) }}
                 </p>
-
+                <div
+                  v-if="deleteFailure"
+                  role="alert"
+                  class="text-sm text-danger-100 mb-5 space-y-1"
+                >
+                  <p v-if="deleteFailure.deletedCount">
+                    {{ t('projectManager.partialDelete', { count: deleteFailure.deletedCount, trash: trashLabel }) }}
+                  </p>
+                  <p>{{ t('projectManager.deleteError.' + deleteFailure.code, { trash: trashLabel }) }}</p>
+                  <p v-if="libraryFailed">
+                    {{ t('projectManager.refreshBeforeDelete') }}
+                  </p>
+                </div>
                 <div class="flex gap-3">
                   <Button
                     variant="secondary"
                     class="flex-1"
-                    @click="showDeleteModal = false"
+                    :disabled="deleting"
+                    @click="closeDelete"
                   >
-                    {{ t('common.cancel') }}
+                    {{ t(canDelete ? 'common.cancel' : 'projectManager.close') }}
                   </Button>
                   <Button
+                    v-if="canDelete"
                     variant="danger"
                     class="flex-1"
                     :loading="deleting"
-                    @click="deleteProject"
+                    @click="deleteItem"
                   >
-                    {{ t('common.delete') }}
+                    {{ t(deleteFailure ? 'projectManager.retryDelete' : 'projectManager.moveToTrash', { trash: trashLabel }) }}
                   </Button>
                 </div>
               </DialogPanel>
@@ -945,71 +1002,6 @@
         </div>
       </div>
     </Dialog>
-
-    <!-- Delete role confirmation modal -->
-    <TransitionRoot
-      as="template"
-      :show="showDeleteRoleModal"
-    >
-      <Dialog
-        as="div"
-        class="relative z-50"
-        @close="showDeleteRoleModal = false"
-      >
-        <TransitionChild
-          as="template"
-          enter="ease-out duration-300"
-          enter-from="opacity-0"
-          enter-to="opacity-100"
-          leave="ease-in duration-200"
-          leave-from="opacity-100"
-          leave-to="opacity-0"
-        >
-          <div class="fixed inset-0 bg-black/50 backdrop-blur-sm" />
-        </TransitionChild>
-
-        <div class="fixed inset-0 z-10 overflow-y-auto">
-          <div class="flex min-h-full items-center justify-center p-4">
-            <TransitionChild
-              as="template"
-              enter="ease-out duration-300"
-              enter-from="opacity-0 scale-95"
-              enter-to="opacity-100 scale-100"
-              leave="ease-in duration-200"
-              leave-from="opacity-100 scale-100"
-              leave-to="opacity-0 scale-95"
-            >
-              <DialogPanel class="w-full max-w-md bg-dark-surface border border-dark-border rounded-xl p-6">
-                <DialogTitle class="text-lg font-semibold text-white mb-2">
-                  {{ t('projectManager.deleteRole') }}
-                </DialogTitle>
-                <p class="text-gray-400 mb-6">
-                  {{ t('projectManager.deleteRoleConfirm', { role: roleToDelete?.role, count: roleToDelete?.count }) }}
-                </p>
-
-                <div class="flex gap-3">
-                  <Button
-                    variant="secondary"
-                    class="flex-1"
-                    @click="showDeleteRoleModal = false"
-                  >
-                    {{ t('common.cancel') }}
-                  </Button>
-                  <Button
-                    variant="danger"
-                    class="flex-1"
-                    :loading="deletingRole"
-                    @click="deleteRole"
-                  >
-                    {{ t('projectManager.deleteRole') }}
-                  </Button>
-                </div>
-              </DialogPanel>
-            </TransitionChild>
-          </div>
-        </div>
-      </Dialog>
-    </TransitionRoot>
   </div>
 </template>
 
@@ -1024,7 +1016,7 @@ import { useProjectStore } from '@/stores/project';
 import { usePlayerStore } from '@/stores/player';
 import { api } from '@/api';
 import { formatTrimResultMessage } from '@/utils/trim-result';
-import type { BatchTrimResult, TrimCalibration, Frame, Project, ProjectRenameResult } from '@/types';
+import type { BatchTrimResult, TrimCalibration, Frame, LibraryDeleteResult, Project, ProjectRenameResult } from '@/types';
 import Button from '@/components/common/Button.vue';
 import Select from '@/components/common/Select.vue';
 import Header from '@/components/layout/Header.vue';
@@ -1038,7 +1030,7 @@ const router = useRouter();
 const projectStore = useProjectStore();
 const playerStore = usePlayerStore();
 const { locale, t } = useI18n();
-const { projects, loading, legacyProjects, activeLibraryRole: activeRole } = storeToRefs(projectStore);
+const { projects, loading, libraryFailed, legacyProjects, activeLibraryRole: activeRole } = storeToRefs(projectStore);
 
 const savedLibraryView = { ...projectStore.libraryViewState, role: activeRole.value };
 const searchQuery = ref(savedLibraryView.searchQuery);
@@ -1052,12 +1044,18 @@ const renameInput = ref<HTMLInputElement | null>(null);
 let renameTrigger: HTMLElement | undefined;
 let preservingRenamePage = false;
 const previewVersions = new Map<string, number>();
-const showDeleteModal = ref(false);
-const projectToDelete = ref<Project | null>(null);
+const trashLabel = computed(() => t(
+  typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+    ? 'projectManager.macTrash' : 'projectManager.recycleBin'
+));
+const deleteTarget = ref<{ kind: 'role' | 'project'; id: string; name: string } | null>(null);
 const deleting = ref(false);
-const showDeleteRoleModal = ref(false);
-const roleToDelete = ref<{ role: string; count: number } | null>(null);
-const deletingRole = ref(false);
+const deleteFailure = ref<Extract<LibraryDeleteResult, { success: false }> | null>(null);
+const canDelete = computed(() => {
+  const target = deleteTarget.value;
+  if (!target || libraryFailed.value || deleteFailure.value?.code === 'invalid' || deleteFailure.value?.code === 'unsupported') return false;
+  return projects.value.some(project => (target.kind === 'role' ? project.role : project.id) === target.id);
+});
 const openingProjectId = ref<string | null>(null);
 const migrating = ref(false);
 const migrationMessage = ref('');
@@ -1687,39 +1685,25 @@ async function submitRename() {
   }
 }
 
-function confirmDelete(project: Project) {
-  projectToDelete.value = project;
-  showDeleteModal.value = true;
+function confirmDelete(kind: 'role' | 'project', id: string, name: string) {
+  deleteFailure.value = null;
+  deleteTarget.value = { kind, id, name };
 }
 
-function confirmDeleteRole(role: string, count: number) {
-  roleToDelete.value = { role, count };
-  showDeleteRoleModal.value = true;
+function closeDelete() {
+  if (!deleting.value) deleteTarget.value = null;
 }
 
-async function deleteProject() {
-  if (!projectToDelete.value) return;
-
+async function deleteItem() {
+  const target = deleteTarget.value;
+  if (!target || deleting.value || !canDelete.value) return;
   deleting.value = true;
   try {
-    await projectStore.deleteProject(projectToDelete.value.id);
-    showDeleteModal.value = false;
-    projectToDelete.value = null;
+    const result = await projectStore.deleteLibraryItem(target.kind, target.id);
+    if (result.success) deleteTarget.value = null;
+    else deleteFailure.value = result;
   } finally {
     deleting.value = false;
-  }
-}
-
-async function deleteRole() {
-  if (!roleToDelete.value) return;
-
-  deletingRole.value = true;
-  try {
-    await projectStore.deleteRole(roleToDelete.value.role);
-    showDeleteRoleModal.value = false;
-    roleToDelete.value = null;
-  } finally {
-    deletingRole.value = false;
   }
 }
 

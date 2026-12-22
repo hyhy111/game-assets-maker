@@ -65,6 +65,7 @@ def _write_audio_timeline(project_path: Path, placement_frame: int = 1):
     )
 
 
+@pytest.mark.usefixtures("isolated_trash")
 def test_project_role_action_lifecycle(api, test_assets, asset_catalog):
     first_role = asset_catalog[0]
     second_role = asset_catalog[1]
@@ -321,6 +322,7 @@ def test_import_legacy_project_directory_records_failure_and_cleans_staging(api,
     assert (source_root / "broken_copy" / "cache" / "global_params.json").is_file()
 
 
+@pytest.mark.usefixtures("isolated_trash")
 def test_delete_role(api, test_assets, asset_catalog):
     sample = asset_catalog[0]
     _create_project(api, "delete_me", "walk", _video(test_assets, sample["role"], sample["actions"][0]))

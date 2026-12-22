@@ -339,17 +339,17 @@ class FrameAPI:
                     shutil.rmtree(previous_output)
         return {"success": True, "path": str(target), "revision": hashlib.sha256(payload).hexdigest()}
 
-    def get_frame_image(self, frame_path: str) -> str:
+    def get_frame_image(self, frame_path: str, strict: bool = False) -> str:
         """Get frame image as base64 encoded string"""
         try:
             with open(frame_path, "rb") as f:
                 data = f.read()
                 return base64.b64encode(data).decode("utf-8")
-        except FileNotFoundError:
-            # Silent fallback for deleted/temporarily missing frames during processing
-            return "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
         except Exception as e:
-            print(f"Error reading frame: {e}")
+            if strict:
+                raise
+            if not isinstance(e, FileNotFoundError):
+                print(f"Error reading frame: {e}")
             # Return 1x1 transparent pixel
             return "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 

@@ -7,6 +7,7 @@ import type {
   SeedreamBatch,
   RoleSummary,
   ProjectRenameResult,
+  LibraryDeleteResult,
   PreviewCleanupSummary,
   LegacyMigrationRequest,
   LegacyMigrationResult,
@@ -73,6 +74,7 @@ export interface PyWebViewWindow extends Window {
       get_preview_cleanup_plan: (created_from: string, created_to: string) => Promise<PreviewCleanupSummary>;
       clean_project_preview_frames: (created_from: string, created_to: string, project_ids: string[]) => Promise<PreviewCleanupSummary>;
       create_project: (role: string, action: string, video_path: string, fps: number) => Promise<Project>;
+      trash_library_item?: (kind: 'project' | 'role', identifier: string) => Promise<LibraryDeleteResult>;
       delete_project: (project_id: string) => Promise<boolean>;
       delete_role: (role: string) => Promise<boolean>;
       rename_role: (role: string, new_name: string) => Promise<ProjectRenameResult>;
@@ -89,7 +91,7 @@ export interface PyWebViewWindow extends Window {
       get_frames: (project_id: string, step: number, page?: number, page_size?: number, use_cache?: boolean, rebuild_preview?: boolean) => Promise<FramesResponse>;
       get_editable_frame: (project_id: string, filename: string, step?: number) => Promise<EditableFrame>;
       save_frame_edit: (project_id: string, filename: string, image_data_url: string, revision: string, step?: number) => Promise<SavedFrameEdit>;
-      get_frame_image: (frame_path: string) => Promise<string>;
+      get_frame_image: (frame_path: string, strict?: boolean) => Promise<string>;
       get_frame_thumbnail: (frame_path: string, size?: number) => Promise<string>;
       get_frame_url: (frame_path: string) => Promise<string>;
       get_hidden_frames: (project_id: string) => Promise<string[]>;

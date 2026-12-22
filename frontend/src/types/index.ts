@@ -38,6 +38,10 @@ export interface CreateProjectData {
   frame_interval: number;
 }
 
+export type LibraryDeleteResult =
+  | { success: true }
+  | { success: false; code: 'missing' | 'permission' | 'busy' | 'invalid' | 'unsupported' | 'failed'; deletedCount: number };
+
 export interface ProjectRenameResult {
   projects: Project[];
   roles: RoleSummary[];
@@ -117,6 +121,7 @@ export interface Frame {
 
 export interface FramesResponse {
   success: boolean;
+  error?: string;
   frames: Frame[];
   total: number;
   /** 隐藏帧过滤前的完整时间轴长度。 */

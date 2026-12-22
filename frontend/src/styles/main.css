@@ -126,7 +126,7 @@
   }
 
   .btn-danger {
-    @apply btn bg-danger hover:bg-danger-600 text-white focus:ring-danger;
+    @apply btn bg-danger-600 hover:bg-red-800 text-white focus:ring-danger;
   }
 
   .input {

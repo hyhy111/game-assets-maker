@@ -100,7 +100,7 @@ test('project processing restores the edge-aligned full-width header', async () 
     source('views/Editor/EditorLayout.vue'),
   ]);
   assert.match(header, /fullWidth\?: boolean/);
-  assert.match(editor, /<Header full-width \/>/);
+  assert.match(editor, /<Header\s+full-width\s+:cloud-busy="cloudBusy"\s*\/>/);
 });
 
 test('Seedance preview and create retain protected actions and preflight guards', async () => {
@@ -245,7 +245,8 @@ test('image and video creation share the settings-only paid confirmation prefere
     assert.doesNotMatch(create, /saveConfig\(\{ paid_generation_confirmation_enabled: false \}\)/);
   }
   assert.match(settings, /v-model="appDraft\.paid_generation_confirmation_enabled"/);
-  assert.match(settings, /class="\[&_span\]:!text-danger"/);
+  assert.doesNotMatch(settings, /class="\[&_span\]:!text-danger"/);
+  assert.match(settings, /v-if="!appDraft\.paid_generation_confirmation_enabled"/);
   assert.match(zh, /paidGenerationConfirmation: '生成请求前确认弹窗'/);
   assert.doesNotMatch(zh, /不再提示/);
   assert.match(zh, /paidConfirmCost: '确认后将产生费用，'/);

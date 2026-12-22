@@ -1,7 +1,7 @@
 <template>
   <div
     ref="containerRef"
-    class="relative w-full h-full rounded-lg overflow-hidden select-none"
+    class="relative w-full h-full rounded-lg overflow-hidden select-none [container-type:size]"
     :style="{ backgroundColor: canvasBgColorValue }"
     @wheel="handleWheel"
     @mousedown="handleMouseDown"
@@ -13,7 +13,7 @@
     <div class="absolute inset-0 flex">
       <div class="relative min-w-0 flex-1 overflow-hidden">
         <canvas
-          v-show="!editing && (!previewing || previewStatus === 'ready') && !missingLeft"
+          v-show="!editing && previewStatus !== 'error' && (!previewing || previewStatus === 'ready') && !missingLeft"
           ref="canvasRef"
           class="absolute top-1/2 left-1/2 max-w-none max-h-none"
           :style="canvasStyle"
@@ -62,6 +62,26 @@
       </p>
     </div>
 
+    <div
+      v-else-if="!editing && !comparing && previewStatus === 'error'"
+      class="absolute inset-0 grid place-items-center"
+      @mousedown.stop
+    >
+      <div class="rounded-lg bg-black/80 p-4 text-center text-sm text-gray-200">
+        <p role="alert">
+          {{ t('framePreview.unreadable') }}
+        </p>
+        <Button
+          class="mt-3"
+          size="sm"
+          data-test="retry-frame-image"
+          @click="renderFrame"
+        >
+          {{ t('framePreview.retry') }}
+        </Button>
+      </div>
+    </div>
+
     <!-- Info overlay -->
     <div class="pointer-events-none absolute top-4 left-4 z-10 px-3 py-1.5 bg-black/60 rounded-lg text-xs text-gray-300">
       <span>{{ previewFrameIndex ?? currentIndex }} / {{ endFrame }}</span>
@@ -75,7 +95,8 @@
 
     <!-- A shared dark surface keeps controls legible over every preview background. -->
     <div
-      class="absolute bottom-4 right-4 z-20 flex flex-col gap-2 rounded-xl border border-white/20 bg-black/80 p-1.5 shadow-lg backdrop-blur-sm"
+      class="player-tools absolute bottom-4 right-4 z-20 grid gap-2 rounded-xl border border-white/20 bg-black/80 p-1.5 shadow-lg backdrop-blur-sm"
+      :class="{ 'with-retouch': retouchEnabled }"
       @mousedown.stop
       @wheel.stop
     >
@@ -233,8 +254,8 @@ function drawCachedImage(img: HTMLImageElement, canvas = canvasRef.value) {
   if (canvas.height !== img.height) canvas.height = img.height;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0);
+  previewStatus.value = 'ready';
   if (previewing.value) {
-    previewStatus.value = 'ready';
     emit('previewReady', props.previewFrameIndex);
   }
 }
@@ -245,6 +266,7 @@ async function renderFrame() {
   const version = ++renderVersion;
   if (!canvasRef.value) return;
   const frame = displayFrame.value;
+  previewStatus.value = 'loading';
   if (frame?.comparisonPaths) {
     const [left, right] = await playerStore.loadComparisonPair(frame);
     if (version !== renderVersion || frame !== displayFrame.value || !rightCanvasRef.value) return;
@@ -266,7 +288,6 @@ async function renderFrame() {
   if (!ctx) return;
 
   if (previewing.value) {
-    previewStatus.value = 'loading';
     emit('previewReady', undefined);
   }
 
@@ -307,7 +328,7 @@ async function renderFrame() {
       if (version === renderVersion) void loadFrameViaBase64(version);
     };
     img.src = frameUrl;
-  } else if (previewing.value) void loadFrameViaBase64(version);
+  } else void loadFrameViaBase64(version);
 }
 
 // Preload surrounding frames so manual stepping is smooth
@@ -334,13 +355,17 @@ async function preloadNearbyFrames(centerIndex: number, radius: number) {
 // Fallback: Load frame via base64
 async function loadFrameViaBase64(version: number) {
   const framePath = displayFrame.value?.path;
-  if (!framePath || !canvasRef.value) return;
+  if (!canvasRef.value || version !== renderVersion) return;
+  if (!framePath) {
+    previewStatus.value = 'error';
+    return;
+  }
 
   try {
-    const imageData = await api.frame.getFrameImage(framePath);
+    const imageData = await api.frame.getFrameImage(framePath, true);
     renderBase64Image(imageData, framePath, version);
   } catch (e) {
-    if (version === renderVersion && previewing.value) previewStatus.value = 'error';
+    if (version === renderVersion) previewStatus.value = 'error';
     logEvent(['Failed to load frame via base64:', e].join(' '), 'error');
   }
 }
@@ -355,7 +380,7 @@ function renderBase64Image(base64Data: string, intendedPath?: string, version = 
   };
   img.onerror = () => {
     if (version !== renderVersion || (intendedPath && displayFrame.value?.path !== intendedPath)) return;
-    if (previewing.value) previewStatus.value = 'error';
+    previewStatus.value = 'error';
     logEvent('Failed to render base64 image', 'error');
   };
   // Ensure proper data URI format
@@ -526,6 +551,23 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+/* Reflow the tools when the editing bar or frame list reduces the canvas height. */
+@container (height < 326px) {
+  .player-tools.with-retouch {
+    grid-template-columns: repeat(2, auto);
+  }
+}
+
+@container (height < 182px) {
+  .player-tools {
+    grid-auto-flow: column;
+  }
+
+  .player-tools.with-retouch {
+    grid-template-columns: none;
+  }
+}
+
 .missing-frame {
   @apply pointer-events-none absolute inset-0 grid place-items-center;
 }

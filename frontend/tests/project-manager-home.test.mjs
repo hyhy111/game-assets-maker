@@ -39,7 +39,7 @@ test('project manager presents AI creation hero and lazily previews extracted an
   assert.match(zhLocale, /batchTrim: '统一裁剪并导出'/);
   assert.match(zhLocale, /animationLibrary: '动画库'/);
   assert.match(zhLocale, /deleteProject: '删除动画'/);
-  assert.match(zhLocale, /deleteProjectConfirm: '确定要删除动画/);
+  assert.match(zhLocale, /deleteProjectConfirm: '将动画.*移到\{trash\}/);
   assert.doesNotMatch(zhLocale, /deleteProject: '删除项目'/);
 });
 

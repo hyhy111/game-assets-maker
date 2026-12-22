@@ -24,15 +24,16 @@ from backend.api.project_paths import (
 from backend.api.project_preview_cache import preview_cache_cleanup, visible_preview_frames
 from backend.core.step_sources import step2_source, step3_source_matches
 from src.utils.app_config import default_projects_root
-from src.utils.file_operations import rename_path
+from src.utils.file_operations import move_to_trash, rename_path
 
 
 class ProjectAPI:
     """API for project CRUD operations"""
 
-    def __init__(self, projects_root: Path | None = None):
+    def __init__(self, projects_root: Path | None = None, *, initialize_root: bool = True):
         self._projects_root = projects_root if projects_root is not None else default_projects_root()
-        self._projects_root.mkdir(parents=True, exist_ok=True)
+        if initialize_root:
+            self._projects_root.mkdir(parents=True, exist_ok=True)
         self._rename_lock = threading.RLock()
 
     def _get_project_path(self, project_id: str) -> Path:
@@ -70,9 +71,7 @@ class ProjectAPI:
         """Get list of all action projects with metadata."""
         projects = []
 
-        if not self._projects_root.exists():
-            return projects
-
+        # Let missing or unreadable roots surface as errors instead of an empty library.
         for first_level in sorted(self._projects_root.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
             if not first_level.is_dir():
                 continue
@@ -492,41 +491,42 @@ class ProjectAPI:
             return False
 
     def delete_project(self, project_id: str) -> bool:
-        """Delete a project and all its data"""
-        project_path = self._get_project_path(project_id)
-
-        if not project_path.exists():
-            return False
-
-        try:
-            shutil.rmtree(project_path)
-            return True
-        except Exception as e:
-            print(f"Error deleting project: {e}")
-            return False
+        return self.delete_library_item("project", project_id)["success"]
 
     def delete_role(self, role: str) -> bool:
-        """Delete a role and all action projects under it."""
-        safe_role = sanitize_segment(role, UNKNOWN_ROLE)
+        return self.delete_library_item("role", role)["success"]
 
+    def delete_library_item(self, kind: str, identifier: str) -> dict[str, Any]:
+        """Move complete directories to system trash and report partial legacy moves."""
+        deleted = 0
         try:
-            if safe_role == LEGACY_ROLE:
-                deleted_any = False
-                for project_dir in list(self._projects_root.iterdir()):
-                    if project_dir.is_dir() and is_project_dir(project_dir):
-                        shutil.rmtree(project_dir)
-                        deleted_any = True
-                return deleted_any
-
-            role_path = self._projects_root / safe_role
-            if not role_path.exists() or not role_path.is_dir():
-                return False
-
-            shutil.rmtree(role_path)
-            return True
-        except Exception as e:
-            print(f"Error deleting role {role}: {e}")
-            return False
+            if kind == "role" and identifier == LEGACY_ROLE:
+                targets = [path for path in self._projects_root.iterdir() if path.is_dir() and is_project_dir(path)]
+            elif kind in {"role", "project"}:
+                targets = [self._checked_library_source(identifier, role=kind == "role")]
+            else:
+                return {"success": False, "code": "invalid", "deletedCount": 0}
+            for path in targets:
+                if path.is_symlink() or path.is_junction():
+                    raise ValueError("Invalid library link")
+                move_to_trash(path)
+                deleted += 1
+            if deleted:
+                return {"success": True, "deletedCount": deleted}
+            code = "missing"
+        except ValueError:
+            code = "invalid"
+        except FileNotFoundError:
+            code = "missing"
+        except OSError as error:
+            winerror = (getattr(error, "winerror", None) or 0) & 0xFFFF
+            if winerror in (32, 33):
+                code = "busy"
+            elif isinstance(error, PermissionError) or winerror == 5:
+                code = "permission"
+            else:
+                code = "failed"
+        return {"success": False, "code": code, "deletedCount": deleted}
 
     @staticmethod
     def _validate_rename_name(value: str) -> str:
@@ -546,22 +546,28 @@ class ProjectAPI:
             raise ValueError("RENAME_INVALID: 名称为空、包含不支持的字符或使用了保留名称")
         return name
 
-    def _checked_rename_source(self, identifier: str, *, role: bool = False) -> Path:
+    def _checked_library_source(self, identifier: str, *, role: bool) -> Path:
         if not isinstance(identifier, str):
             raise ValueError("RENAME_INVALID: 无效的项目标识")
         parts = identifier.split("/")
         if len(parts) not in ((1,) if role else (1, 2)) or any(
-            not part or part in {".", ".."} or "\\" in part for part in parts
+            not part or part in {".", ".."} or "\\" in part or Path(part).drive for part in parts
         ):
             raise ValueError("RENAME_INVALID: 无效的项目标识")
         source = self._projects_root.joinpath(*parts)
         root = self._projects_root.resolve()
-        if not source.resolve().is_relative_to(root) or any(
-            self._projects_root.joinpath(*parts[:index]).is_symlink() for index in range(1, len(parts) + 1)
-        ):
+        segments = (self._projects_root.joinpath(*parts[:index]) for index in range(1, len(parts) + 1))
+        if root not in source.resolve().parents or any(path.is_symlink() or path.is_junction() for path in segments):
             raise ValueError("RENAME_INVALID: 不能重命名链接或项目目录之外的数据")
         if not source.is_dir() or (not role and not is_project_dir(source)) or (role and is_project_dir(source)):
-            raise ValueError("RENAME_NOT_FOUND: 角色或动画不存在，请刷新列表")
+            raise FileNotFoundError(identifier)
+        return source
+
+    def _checked_rename_source(self, identifier: str, *, role: bool = False) -> Path:
+        try:
+            source = self._checked_library_source(identifier, role=role)
+        except FileNotFoundError as error:
+            raise ValueError("RENAME_NOT_FOUND: 角色或动画不存在，请刷新列表") from error
         if any(path.is_symlink() for path in source.rglob("*")):
             raise ValueError("RENAME_INVALID: 项目中存在链接，不能安全重命名")
         return source

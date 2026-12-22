@@ -74,10 +74,12 @@ test('cancel stops after the in-flight frame', async () => {
   const pending = run(frames(4), () => '/out', 'prompt');
   await new Promise((resolve) => setImmediate(resolve));
   cancel();
+  assert.equal(state.stopping, true);
   resolveSecond();
   await pending;
   assert.equal(state.completed, false);
   assert.equal(state.cancelled, true);
+  assert.equal(state.stopping, false);
   assert.equal(state.current, 2);
 });
 

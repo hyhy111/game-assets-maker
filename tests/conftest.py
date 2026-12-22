@@ -27,6 +27,19 @@ def isolate_diagnostic_logs(tmp_path, monkeypatch):
             handler.close()
 
 
+@pytest.fixture
+def isolated_trash(tmp_path, monkeypatch):
+    """Keep integration-test projects out of the user's real system trash."""
+    destination = tmp_path / "test-trash"
+    destination.mkdir()
+
+    def move(path):
+        path.rename(destination / f"{len(list(destination.iterdir()))}-{path.name}")
+
+    monkeypatch.setattr("backend.api.project_api.move_to_trash", move)
+    return destination
+
+
 @pytest.fixture(scope="session")
 def repo_root() -> Path:
     return Path(__file__).resolve().parents[1]

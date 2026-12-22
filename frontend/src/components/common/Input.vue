@@ -22,8 +22,8 @@
         :max="max"
         :autocomplete="autocomplete"
         :class="[
-          'w-full px-3 py-2 bg-dark-surface border border-dark-border rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed',
-          type === 'number' ? 'pr-7 text-center' : ''
+          'w-full py-2 bg-dark-surface border border-dark-border rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed',
+          type === 'number' && !disabled && !readonly ? 'h-[50px] pl-1 pr-7 text-center' : 'px-3'
         ]"
         @input="onInput"
         @change="$emit('change', $event)"
@@ -34,25 +34,25 @@
       <!-- Custom number spinner -->
       <div
         v-if="type === 'number' && !disabled && !readonly"
-        class="absolute inset-y-1 right-1 w-5 flex flex-col border-l border-dark-border"
+        class="absolute inset-y-px right-px flex flex-col divide-y divide-dark-border border-l border-dark-border"
       >
         <button
           type="button"
-          class="flex-1 flex items-center justify-center hover:bg-dark-border rounded-tr text-gray-400 hover:text-white transition-colors"
+          class="grid size-6 place-items-center rounded-tr-md text-gray-400 transition-colors hover:bg-dark-border hover:text-white focus-visible:ring-2 focus-visible:ring-primary"
           :aria-label="t('common.increase', { label: ariaLabel || label || t('common.value') })"
           @mousedown.prevent
           @click="step(1)"
         >
-          <ChevronUp class="w-3 h-3" />
+          <ChevronUp class="size-4" />
         </button>
         <button
           type="button"
-          class="flex-1 flex items-center justify-center hover:bg-dark-border rounded-br text-gray-400 hover:text-white transition-colors"
+          class="grid size-6 place-items-center rounded-br-md text-gray-400 transition-colors hover:bg-dark-border hover:text-white focus-visible:ring-2 focus-visible:ring-primary"
           :aria-label="t('common.decrease', { label: ariaLabel || label || t('common.value') })"
           @mousedown.prevent
           @click="step(-1)"
         >
-          <ChevronDown class="w-3 h-3" />
+          <ChevronDown class="size-4" />
         </button>
       </div>
       <div
