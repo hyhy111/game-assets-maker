@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -17,13 +18,20 @@ def utc_now_iso() -> str:
 
 
 class TaskRepository:
-    def __init__(self, cache_root: Path | str):
+    def __init__(self, cache_root: Path | str, *, account: str = "", domestic: bool = True):
         self.cache_root = Path(cache_root)
         self.tasks_root = self.cache_root / "tasks"
         self.tasks_root.mkdir(parents=True, exist_ok=True)
+        self._domestic = domestic
+        self._account_root = self.tasks_root
+        if account:
+            key = hashlib.sha256(account.encode()).hexdigest()
+            self._account_root = self.tasks_root / ".accounts" / key
+            if not self._account_root.resolve().is_relative_to(self.tasks_root.resolve()):
+                raise ValueError("Invalid account cache directory")
 
     def create_draft(self, request: SeedanceRequest) -> SeedanceTask:
-        task_dir, local_id = self._create_task_dir()
+        task_dir, local_id = self._create_task_dir(request.source == "forfuner-ai")
         with self.task_lock(local_id):
             input_paths = self._copy_inputs(task_dir, request)
             request_data = request.to_dict()
@@ -58,7 +66,8 @@ class TaskRepository:
 
     def list(self) -> list[SeedanceTask]:
         tasks: list[SeedanceTask] = []
-        for task_path in self.tasks_root.glob("*/task.json"):
+        roots = {self._account_root, self.tasks_root}
+        for task_path in (path for root in roots for path in root.glob("*/task.json")):
             try:
                 tasks.append(self.get(task_path.parent.name))
             except FileNotFoundError:
@@ -106,10 +115,12 @@ class TaskRepository:
             raise ValueError("Asset path escapes its task directory") from exc
         return resolved_asset
 
-    def _create_task_dir(self) -> tuple[Path, str]:
+    def _create_task_dir(self, platform: bool = False) -> tuple[Path, str]:
+        root = self._account_root if platform else self.tasks_root
+        root.mkdir(parents=True, exist_ok=True)
         while True:
             local_id = uuid4().hex
-            task_dir = self.tasks_root / local_id
+            task_dir = root / local_id
             try:
                 task_dir.mkdir()
             except FileExistsError:
@@ -137,7 +148,15 @@ class TaskRepository:
     def _read_unlocked(self, local_id: str) -> SeedanceTask:
         task_path = self._existing_task_dir(local_id) / "task.json"
         with task_path.open(encoding="utf-8") as file:
-            return SeedanceTask.from_dict(json.load(file))
+            record = SeedanceTask.from_dict(json.load(file))
+        # Unscoped platform history predates international accounts.
+        if (
+            not self._domestic
+            and task_path.parent.parent == self.tasks_root.resolve()
+            and (record.request.get("source") == "forfuner-ai" or getattr(record, "source", "") == "forfuner-ai")
+        ):
+            raise FileNotFoundError(local_id)
+        return record
 
     def _write_unlocked(self, task: SeedanceTask) -> None:
         task_dir = self._existing_task_dir(task.local_id)
@@ -167,4 +186,5 @@ class TaskRepository:
         local_path = Path(local_id)
         if not local_id or local_path.is_absolute() or local_path.name != local_id or local_id in {".", ".."}:
             raise ValueError("Invalid local task ID")
-        return self.tasks_root / local_id
+        scoped = self._account_root / local_id
+        return scoped if scoped.is_dir() else self.tasks_root / local_id

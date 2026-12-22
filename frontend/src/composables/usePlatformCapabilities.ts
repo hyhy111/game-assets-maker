@@ -1,3 +1,4 @@
+import { platformReady } from '@/region';
 import { watch } from 'vue';
 import { useAICreationStore } from '@/stores/aiCreation';
 import { useAuthStore } from '@/stores/auth';
@@ -22,6 +23,12 @@ import { useAuthStore } from '@/stores/auth';
 export function usePlatformCapabilities() {
   const workspace = useAICreationStore();
   const auth = useAuthStore();
+
+  watch(platformReady, ready => {
+    if (ready && auth.isLoggedIn && workspace.generationSource === 'forfuner-ai') {
+      void workspace.ensureCapabilities(true);
+    }
+  });
 
   watch(
     () => workspace.generationSource,

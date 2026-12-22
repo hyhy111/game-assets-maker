@@ -138,6 +138,13 @@ def build_restart_command() -> list[str]:
     return [sys.executable, "-m", "backend.main", *sys.argv[1:]]
 
 
+class _ActiveMediaResolver:
+    """Resolve through the current account repository even after a session switch."""
+
+    def __init__(self, resolve):
+        self.resolve = resolve
+
+
 def start_assets_server(
     root_dir: str,
     port: int = 0,
@@ -1446,15 +1453,18 @@ class API:
         key = load_app_config().get("seedance", {}).get("api_key", "")
         record_frontend_error(details, secrets=(token, key))
 
-    def set_platform_config(self, base_url: str, token: str | None) -> dict[str, Any]:
+    def set_platform_config(self, base_url: str, token: str | None, owner: str | None = None) -> dict[str, Any]:
         """Push platform base URL + app JWT into the Python backend.
 
         Called by the frontend whenever auth state changes. Token lives only in
         process memory and is never persisted or logged.
         """
         try:
-            self._seedance_api.update_platform(base_url, token)
-            self._seedream_api.update_platform(base_url, token)
+            # Older clients omit owner. New clients wait for a verified user profile.
+            if owner == "":
+                token = None
+            self._seedance_api.update_platform(base_url, token, owner)
+            self._seedream_api.update_platform(base_url, token, owner)
             # 只记"有没有 token"，绝不记 token 本身——这条日志用于确认前端推送是否到达。
             self._trace_event(
                 f"platform config updated base_url={base_url or '(empty)'} token={'present' if token else 'absent'}"
@@ -1763,8 +1773,8 @@ class MainApp:
                 project_root,
                 0,
                 self.stop_event,
-                self.api.seedance_media_resolver,
-                self.api.seedream_media_resolver,
+                _ActiveMediaResolver(lambda *args: self.api.seedance_media_resolver.resolve(*args)),
+                _ActiveMediaResolver(lambda *args: self.api.seedream_media_resolver.resolve(*args)),
                 startup_queue,
             ),
             kwargs={

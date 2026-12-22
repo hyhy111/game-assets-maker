@@ -157,6 +157,13 @@ export default {
     emptyAction: '去订阅或购买积分包',
   },
   auth: {
+    region: '服务区域',
+    CN: '中国大陆',
+    US: '国际区',
+    recommended: '（推荐）',
+    regionNotice: '各区账号、会员和积分不互通。已有账号请选注册时的区域。',
+    selectRegion: '请选择服务区域',
+    purchaseUnavailable: '当前区域暂未开放购买。',
     loginTitle: '登录',
     registerTitle: '注册',
     email: '邮箱',

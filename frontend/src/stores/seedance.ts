@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
+import { session } from '@/region';
 import { api } from '@/api';
 import { SeedanceAsyncGuard, mergeTaskSnapshot, reconcileCurrentTask } from './seedance-async-state';
 import type {
@@ -42,6 +43,10 @@ function normalizeError(error: unknown): SeedanceApiError {
 export const useSeedanceStore = defineStore('seedance', () => {
   const tasks = ref<SeedanceTask[]>([]);
   const currentTask = ref<SeedanceTask | null>(null);
+  watch(session, () => {
+    tasks.value = tasks.value.filter(item => item.source !== 'forfuner-ai');
+    if (currentTask.value?.source === 'forfuner-ai') currentTask.value = null;
+  }, { flush: 'sync' });
   const settings = ref<SeedanceSettings | null>(null);
   const creatingTask = ref(false);
   const cacheStatus = ref<SeedanceCacheInfo | null>(null);

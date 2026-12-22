@@ -7,6 +7,7 @@
  * consumption are reflected without adding another visible header control.
  */
 <script setup lang="ts">
+import { currentRegion } from '@/region';
 import { computed } from 'vue';
 import { Popover, PopoverButton, PopoverPanel } from '@headlessui/vue';
 import { useI18n } from 'vue-i18n';
@@ -130,7 +131,7 @@ function onLogout() {
           </span>
           <div class="min-w-0">
             <p class="text-xs text-gray-500">
-              {{ t('auth.loggedInAs') }}
+              {{ t('auth.loggedInAs') }} · {{ t('auth.' + currentRegion) }}
             </p>
             <p class="truncate text-sm text-gray-200">
               {{ email || '-' }}
@@ -170,7 +171,12 @@ function onLogout() {
                 {{ expiryText }}
               </p>
             </div>
+            <span
+              v-if="currentRegion === 'US'"
+              class="text-xs text-gray-400"
+            >{{ t('auth.purchaseUnavailable') }}</span>
             <button
+              v-else
               type="button"
               class="shrink-0 rounded-lg border border-primary/40 px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
               :aria-label="subscriptionActionTitle"
@@ -197,6 +203,7 @@ function onLogout() {
             {{ t('billing.empty') }}
           </p>
           <button
+            v-if="currentRegion === 'CN'"
             type="button"
             class="mt-3 rounded-lg border border-primary/40 px-4 py-1.5 text-xs text-primary transition-colors hover:bg-primary/10"
             data-test="credit-empty-subscribe"

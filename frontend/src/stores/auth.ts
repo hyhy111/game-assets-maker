@@ -7,6 +7,7 @@
  * 运行中恢复(见 silentRelogin): 401 时用加密凭证静默重登,成功则由 http 层重放原请求。
  *   恢复尝试期间不改 status —— 保持登录态外观不闪,确认不可恢复才回游客态。
  */
+import { apiBase, conflict, currentRegion, rememberRegion, session, platformReady } from '@/region';
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import * as authApi from '@/api/auth';
@@ -35,7 +36,7 @@ export type AuthStatus = 'unknown' | 'guest' | 'authenticated';
 
 export const useAuthStore = defineStore('auth', () => {
   // State
-  const token = ref<string | null>(getToken());
+  const token = ref<string | null>(isLoggedOut() ? null : getToken());
   const userInfo = ref<UserInfo | null>(null);
   const status = ref<AuthStatus>(token.value ? 'unknown' : 'guest');
   const loading = ref(false);
@@ -55,23 +56,32 @@ export const useAuthStore = defineStore('auth', () => {
   // 生成时报 "Platform generation is not configured; sign in first"。
   const PLATFORM_PUSH_RETRY_DELAYS_MS = [1_000, 3_000, 10_000];
 
-  function pushPlatformConfig(attempt: number): void {
-    void api.platform
-      .setConfig(import.meta.env.VITE_APP_API_BASE_URL ?? '', token.value)
-      .then(() => {
-        if (attempt > 0) logEvent(`平台配置推送第 ${attempt} 次重试成功`, 'ok');
-      })
-      .catch(() => {
-        if (attempt >= PLATFORM_PUSH_RETRY_DELAYS_MS.length) {
-          logEvent('平台配置推送失败且重试已耗尽——本次会话生成可能不可用，重启应用可恢复', 'error');
-          return;
+  let queue: Promise<void> | undefined;
+  let revision = 0;
+  watch([currentRegion, token, () => userInfo.value?.userId], () => {
+    const id = ++revision;
+    const url = apiBase();
+    const jwt = token.value;
+    const owner = jwt ? String(userInfo.value?.userId ?? '') : '';
+    if (jwt || platformReady.value !== undefined) platformReady.value = false;
+    function push(attempt: number) {
+      const sync = async () => {
+        if (id !== revision && jwt) return;
+        try {
+          const result = await api.platform.setConfig(url, jwt, owner);
+          if (!result.success) throw new Error('Platform sync failed');
+          if (id === revision) platformReady.value = jwt ? !!owner : undefined;
+        } catch {
+          if (id !== revision) return;
+          const delay = PLATFORM_PUSH_RETRY_DELAYS_MS[attempt];
+          if (delay) setTimeout(() => { if (id === revision) push(attempt + 1); }, delay);
+          else logEvent('Platform sync failed', 'error');
         }
-        logEvent(`平台配置推送失败，${PLATFORM_PUSH_RETRY_DELAYS_MS[attempt] / 1000}s 后第 ${attempt + 1} 次重试`, 'warn');
-        setTimeout(() => pushPlatformConfig(attempt + 1), PLATFORM_PUSH_RETRY_DELAYS_MS[attempt]);
-      });
-  }
-
-  watch(token, () => { pushPlatformConfig(0); }, { immediate: true });
+      };
+      queue = queue ? queue.then(sync) : sync();
+    }
+    push(0);
+  }, { immediate: true, flush: 'sync' });
 
   let retryingUserInfo = false;
 
@@ -134,6 +144,7 @@ export const useAuthStore = defineStore('auth', () => {
    * 不清掉的话静默恢复会拿旧密码反复重登失败，直到冷却期把用户卡在"半登录"状态。
    */
   function afterPasswordReset(): void {
+    session.value++;
     clearCredentials();
     setToken(null);
     token.value = null;
@@ -150,6 +161,9 @@ export const useAuthStore = defineStore('auth', () => {
     error.value = null;
     try {
       const newToken = await authApi.login({ username: email, password });
+      rememberRegion(currentRegion.value);
+      reloginBlockedUntil = 0;
+      const epoch = ++session.value;
       setToken(newToken);
       token.value = newToken;
       sessionExpired.value = false;
@@ -158,6 +172,8 @@ export const useAuthStore = defineStore('auth', () => {
       if (remember) {
         // 保存失败时 saveCredentials 只返回 false、不抛错；不记一笔的话，
         // 用户以为记住了，直到 token 失效那天才发现无法自动恢复。
+        // Failed encryption must not leave another account eligible for recovery.
+        clearCredentials();
         const saved = await saveCredentials(email, password);
         logEvent(
           saved
@@ -169,7 +185,9 @@ export const useAuthStore = defineStore('auth', () => {
         clearCredentials();
         logEvent('未勾选记住账号密码 → 已清除历史凭证（静默恢复将不可用）', 'warn');
       }
+      if (epoch !== session.value) return;
       const ok = await fetchUserInfo();
+      if (epoch !== session.value) return;
       status.value = ok ? 'authenticated' : 'unknown';
     } catch (e) {
       error.value = toMessage(e);
@@ -185,7 +203,10 @@ export const useAuthStore = defineStore('auth', () => {
   async function fetchUserInfo(): Promise<boolean> {
     if (!token.value) return false;
     try {
-      userInfo.value = await authApi.getInfo();
+      const epoch = session.value;
+      const info = await authApi.getInfo();
+      if (epoch !== session.value) return false;
+      userInfo.value = info;
       return true;
     } catch (e) {
       if (isNetworkError(e)) {
@@ -199,15 +220,18 @@ export const useAuthStore = defineStore('auth', () => {
    * 用本地加密凭证静默登录；失败(密码已改/账号异常)清凭证回游客态
    */
   async function autoLogin(): Promise<void> {
+    const start = session.value;
     const creds = await loadCredentials();
+    if (start !== session.value) return;
     if (!creds) {
       status.value = 'guest';
       return;
     }
     try {
       await login(creds.email, creds.password, true);
-    } catch {
-      clearCredentials();
+    } catch (e) {
+      if (start !== session.value) return;
+      if (!isNetworkError(e)) clearCredentials();
       setToken(null);
       token.value = null;
       userInfo.value = null;
@@ -216,27 +240,22 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout(): Promise<void> {
+    const pending = token.value ? authApi.logout() : null;
+    markLoggedOut();
+    toGuest(false);
     try {
-      if (token.value) {
-        await authApi.logout();
+      if (pending) {
+        await pending;
       }
     } catch (e) {
-      logEvent(['Logout request failed:', e].join(' '), 'error');
-    } finally {
-      // 主动登出：清 token 并置"已登出"标记，使重启后不会自动登录。
-      // 凭证密文**刻意保留**——它用于登录页回填（见 login-prefill）。
-      // "不要自动登录"与"不要记住我是谁"是两件事，这里只做前者。
-      markLoggedOut();
-      setToken(null);
-      token.value = null;
-      userInfo.value = null;
-      status.value = 'guest';
-      sessionExpired.value = false;
+      if (toMessage(e) !== 'Session changed') logEvent(['Logout request failed:', e].join(' '), 'error');
     }
   }
 
-  /** 落到游客态；expired 标记本次是被会话失效打下来的（区别于主动登出/未登录） */
   function toGuest(expired: boolean): void {
+    session.value++;
+    reloginPromise = null;
+    if (!expired) reloginBlockedUntil = 0;
     setToken(null);
     token.value = null;
     userInfo.value = null;
@@ -260,26 +279,30 @@ export const useAuthStore = defineStore('auth', () => {
     if (Date.now() < reloginBlockedUntil) return false;
     if (reloginPromise) return reloginPromise;
 
+    const epoch = session.value;
     reloginPromise = (async () => {
       const creds = await loadCredentials();
+      if (epoch !== session.value) return false;
       if (!creds) {
         logEvent('静默恢复：本地无保存凭证，直接回游客态', 'warn');
         return false;
       }
       try {
         const newToken = await authApi.login({ username: creds.email, password: creds.password });
+        if (epoch !== session.value) return false;
         setToken(newToken);
         token.value = newToken;
         sessionExpired.value = false;
         return true;
-      } catch {
+      } catch (e) {
+        if (epoch !== session.value || isNetworkError(e)) return false;
         clearCredentials();
         reloginBlockedUntil = Date.now() + RELOGIN_COOLDOWN_MS;
         logEvent('静默恢复：重登失败，已清凭证并进入冷却', 'error');
         return false;
       }
     })().finally(() => {
-      reloginPromise = null;
+      if (session.value === epoch) reloginPromise = null;
     });
 
     return reloginPromise;
@@ -291,6 +314,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   /** 应用启动时调用：token 校验 -> 保存凭证自动登录 -> 游客态 */
   async function init(): Promise<void> {
+    if (conflict.value) return;
     const loggedOut = isLoggedOut();
     logEvent(
       `启动恢复：本地${token.value ? '有' : '无'} token，${hasStoredCredentials() ? '有' : '无'}保存凭证${loggedOut ? '，且处于已登出状态' : ''}`,

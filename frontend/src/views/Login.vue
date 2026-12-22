@@ -13,8 +13,12 @@
           </h2>
         </template>
 
+        <RegionSelector />
         <form
+          v-if="!conflict"
           class="space-y-4"
+          @input="cancelDiscovery"
+          @submit.capture="cancelDiscovery"
           @submit.prevent="onSubmit"
         >
           <!-- Error banner -->
@@ -56,7 +60,7 @@
 
           <div class="text-right -mt-2">
             <router-link
-              :to="{ path: '/forgot-password', query: { email: form.email || undefined } }"
+              :to="{ path: '/forgot-password', query: { region: currentRegion, email: form.email || undefined } }"
               class="text-sm text-primary hover:underline"
             >
               {{ t('auth.forgotPassword') }}
@@ -97,7 +101,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import RegionSelector from '@/components/RegionSelector.vue';
+import { cancelDiscovery, conflict, currentRegion, discoverRegion } from '@/region';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { AlertCircle } from 'lucide-vue-next';
@@ -115,9 +121,15 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const mountedRegion = currentRegion.value;
+let active = true;
+onBeforeUnmount(() => {
+  active = false;
+  cancelDiscovery();
+});
 
 const form = reactive({
-  email: (route.query.email as string) || '',
+  email: route.query.region && route.query.region !== currentRegion.value ? '' : (route.query.email as string) || '',
   password: ''
 });
 const errors = reactive({ email: '', password: '' });
@@ -140,6 +152,7 @@ function validate(): boolean {
 }
 
 async function onSubmit() {
+  if (!active || conflict.value || mountedRegion !== currentRegion.value || authStore.restoring) return;
   submitError.value = '';
   if (!validate()) return;
   try {
@@ -154,7 +167,9 @@ async function onSubmit() {
 // loadCredentials 需要经 pywebview 桥解密，最长等 5 秒，所以是异步的：
 // 页面先渲染空表单，解密回来再填。绝不阻塞渲染、也绝不自动提交。
 onMounted(async () => {
+  void discoverRegion();
   const creds = await loadCredentials();
+  if (!active || mountedRegion !== currentRegion.value) return;
   if (!creds) {
     logEvent('登录页：无可回填的凭证');
     return;
