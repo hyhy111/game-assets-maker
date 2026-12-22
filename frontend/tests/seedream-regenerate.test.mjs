@@ -135,6 +135,7 @@ test('regeneration draft restores the reference image path and preview URL', asy
   );
   try {
     const bridge = createScriptedPyWebViewBridge({
+      set_platform_config: Array.from({ length: 3 }, () => ({ resolve: { success: true } })),
       seedream_get_regeneration_draft: [
         {
           resolve: {
@@ -166,7 +167,7 @@ test('regeneration draft restores the reference image path and preview URL', asy
 
     // The draft restore itself makes no paid calls.
     assert.deepEqual(
-      bridge.calls.map((call) => call.method),
+      bridge.calls.map((call) => call.method).filter(method => method !== 'set_platform_config'),
       ['seedream_get_regeneration_draft'],
     );
   } finally {

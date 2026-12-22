@@ -277,7 +277,7 @@ test('authentication views share a selector and changing region invalidates old 
   selector.unmount();
 });
 
-test('delayed bridge sync serializes logout ahead of next identity', async () => {
+test('delayed bridge sync serializes logout ahead of next identity', async t => {
   const { region, auth } = await setup({ 'gam:auth:token': 'cn' });
   await new Promise(resolve => setImmediate(resolve));
   let release;
@@ -296,7 +296,7 @@ test('delayed bridge sync serializes logout ahead of next identity', async () =>
   assert.equal(calls.length, 1);
   assert.equal(region.platformReady.value, false);
   release({ success: true });
-  await new Promise(resolve => setImmediate(resolve));
+  await t.waitFor(() => assert.equal(region.platformReady.value, true));
   const sync = calls.map(c => c.args);
   assert.equal(sync[0][1], 'cn');
   assert.equal(sync[1][1], null);

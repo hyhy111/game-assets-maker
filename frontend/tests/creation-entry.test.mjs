@@ -307,6 +307,9 @@ test('image insufficient-credit notice updates the total when the image count ch
 });
 
 test('video model scope guards model selection while insufficient credits only guard sending', async t => {
+  const source = await composerSource('video');
+  const resolutionAction = source.match(/:data-value="resolution"\s+@click="([^"]+)"/)?.[1];
+  assert.ok(resolutionAction);
   const otherModel = 'doubao-seedance-2-0-standard';
   const videoModels = [
     { model: videoId, resolutions: ['480p', '720p'], durationsByResolution: { '480p': [4, 5], '720p': [6] } },
@@ -334,17 +337,16 @@ test('video model scope guards model selection while insufficient credits only g
   page.workspace.videoDraft.resolution = '720p';
   page.workspace.videoDraft.duration = 6;
   await page.tick();
-  const source = await composerSource('video');
-  const resolutionAction = source.match(/:data-value="resolution"\s+@click="([^"]+)"/)?.[1];
-  assert.ok(resolutionAction);
-  new Function('form', 'resolution', 'selectResolution', resolutionAction)(page.workspace.videoDraft, '480p', state.selectResolution);
-  // Wait for the new quote, including the debounce after duration normalization.
-  await t.waitFor(async () => {
-    await page.tick();
-    assert.ok(page.httpCalls.some(({ path, body }) =>
-      path.endsWith('/quote/video') && body.resolution === '480p' && body.duration === 4));
+  function assertQuote(resolution, duration) {
+    const last = page.httpCalls.filter(call => call.path.endsWith('/quote/video')).at(-1);
+    assert.equal(last?.body.resolution, resolution);
+    assert.equal(last?.body.duration, duration);
     assert.equal(state.quoteLoading, false);
-  });
+  }
+  assertQuote('720p', 6);
+  new Function('form', 'resolution', 'selectResolution', resolutionAction)(page.workspace.videoDraft, '480p', state.selectResolution);
+  await page.tick();
+  assertQuote('480p', 4);
   assert.equal(page.workspace.videoDraft.model, videoId);
   assert.equal(page.workspace.videoDraft.duration, 4, 'all server-supported durations remain selectable');
   assert.equal(state.platformConfirmBlocked, true);
@@ -355,6 +357,7 @@ test('video model scope guards model selection while insufficient credits only g
 
   page.workspace.videoDraft.duration = 5;
   await page.tick();
+  assertQuote('480p', 5);
   assert.equal(state.platformConfirmBlocked, false);
 
   state.selectModel(otherModel);
