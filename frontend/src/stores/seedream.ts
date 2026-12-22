@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
+import { session } from '@/region';
 import { api } from '@/api';
 import type {
   GenerationLayout,
@@ -55,6 +56,10 @@ function mergeBatchAttempts(incoming: SeedreamBatch, current: SeedreamBatch | un
 export const useSeedreamStore = defineStore('seedream', () => {
   const batches = ref<SeedreamBatch[]>([]);
   const currentBatch = ref<SeedreamBatch | null>(null);
+  watch(session, () => {
+    batches.value = batches.value.filter(item => item.request?.source !== 'forfuner-ai');
+    if (currentBatch.value?.request?.source === 'forfuner-ai') currentBatch.value = null;
+  }, { flush: 'sync' });
   const settings = ref<SeedreamSettings | null>(null);
   const creatingBatch = ref(false);
   const loading = ref(false);

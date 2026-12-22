@@ -13,8 +13,12 @@
           </h2>
         </template>
 
+        <RegionSelector />
         <form
+          v-if="!conflict"
           class="space-y-4"
+          @input="cancelDiscovery"
+          @submit.capture="cancelDiscovery"
           @submit.prevent="onSubmit"
         >
           <!-- Error banner -->
@@ -126,7 +130,7 @@
 
           <div class="text-center">
             <router-link
-              :to="{ path: '/login', query: { email: form.email || undefined } }"
+              :to="{ path: '/login', query: { region: currentRegion, email: form.email || undefined } }"
               class="text-sm text-primary hover:underline"
             >
               {{ t('auth.backToLogin') }}
@@ -139,7 +143,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import RegionSelector from '@/components/RegionSelector.vue';
+import { cancelDiscovery, conflict, currentRegion, discoverRegion } from '@/region';
+import { computed, onBeforeUnmount, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { AlertCircle } from 'lucide-vue-next';
@@ -154,9 +160,15 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const mountedRegion = currentRegion.value;
+let active = true;
+onBeforeUnmount(() => {
+  active = false;
+  cancelDiscovery();
+});
 
 const form = reactive({
-  email: (route.query.email as string) || '',
+  email: route.query.region && route.query.region !== currentRegion.value ? '' : (route.query.email as string) || '',
   code: '',
   emailCode: '',
   password: '',
@@ -183,6 +195,7 @@ const errorMessage = computed(() =>
 );
 
 async function refreshCaptcha() {
+  if (!active || mountedRegion !== currentRegion.value) return;
   try {
     const res = await authStore.fetchCaptcha();
     captchaEnabled.value = res.captchaEnabled;
@@ -202,6 +215,8 @@ function validateEmail(): boolean {
 }
 
 async function onSendEmailCode() {
+  if (!active || conflict.value || mountedRegion !== currentRegion.value) return;
+  cancelDiscovery();
   submitError.value = '';
   successMessage.value = '';
   hintMessage.value = '';
@@ -226,7 +241,7 @@ async function onSendEmailCode() {
     // 服务端已消费这张图形码，但**不在这里换图/清输入**：用户当前的目标是提交新密码，
     // 图形码不再参与提交。等倒计时结束、需要再次发码时再换成新图（见 resetConsumedCaptcha）。
     captchaConsumed.value = true;
-    startCountdown();
+    if (active && mountedRegion === currentRegion.value) startCountdown();
   } catch (e) {
     submitError.value = e instanceof Error ? e.message : String(e);
     refreshCaptcha();
@@ -270,6 +285,7 @@ function validate(): boolean {
 }
 
 async function onSubmit() {
+  if (!active || conflict.value || mountedRegion !== currentRegion.value || authStore.restoring) return;
   submitError.value = '';
   successMessage.value = '';
   hintMessage.value = '';
@@ -277,14 +293,18 @@ async function onSubmit() {
   try {
     await authStore.resetPassword(form.email, form.emailCode, form.password, form.confirmPassword);
     authStore.afterPasswordReset();
-    router.push({ path: '/login', query: { email: form.email, reset: '1' } });
+    router.push({ path: '/login', query: { region: currentRegion.value, email: form.email, reset: '1' } });
   } catch (e) {
     submitError.value = e instanceof Error ? e.message : String(e);
     refreshCaptcha();
   }
 }
 
-onMounted(refreshCaptcha);
+onMounted(async () => {
+  if (conflict.value) return;
+  await discoverRegion();
+  await refreshCaptcha();
+});
 
 onUnmounted(() => {
   if (countdownTimer !== undefined) {

@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
-import { nextTick, reactive, ref } from 'vue';
+import { session } from '@/region';
+import { nextTick, reactive, ref, watch } from 'vue';
 import { api } from '@/api';
 import type { PyWebViewWindow } from '@/types/api';
 import { readImageFile } from '@/seedream-image-drag';
@@ -74,9 +75,11 @@ export const useAICreationStore = defineStore('ai-creation', () => {
     if (!force && capabilities.value) return true;
     capabilitiesLoading.value = true;
     capabilitiesError.value = '';
+    const epoch = session.value;
     capabilitiesInFlight = (async () => {
       try {
         const result = await api.platform.getCapabilities();
+        if (epoch !== session.value) return false;
         if (!result.success) {
           capabilities.value = null;
           capabilitiesError.value = result.error?.message || 'CAPABILITIES_UNAVAILABLE';
@@ -85,18 +88,24 @@ export const useAICreationStore = defineStore('ai-creation', () => {
         capabilities.value = result.data;
         return true;
       } catch (error) {
+        if (epoch !== session.value) return false;
         capabilities.value = null;
         capabilitiesError.value = error instanceof Error ? error.message : 'CAPABILITIES_UNAVAILABLE';
         return false;
       } finally {
-        capabilitiesLoading.value = false;
-        capabilitiesInFlight = null;
+        if (epoch === session.value) {
+          capabilitiesLoading.value = false;
+          capabilitiesInFlight = null;
+        }
       }
     })();
     return capabilitiesInFlight;
   }
 
+  watch(session, clearCapabilities, { flush: 'sync' });
+
   function clearCapabilities() {
+    capabilitiesInFlight = null;
     capabilities.value = null;
     capabilitiesError.value = '';
     capabilitiesLoading.value = false;

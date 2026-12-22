@@ -15,6 +15,7 @@
  * 依赖 backend/main.py 暴露 open_subscription_window(url: str) -> bool。
  */
 import { fetchSubscriptionPageUrl } from '@/api/billing';
+import { apiBase, currentRegion, session } from '@/region';
 import { getToken } from '@/api/http';
 import { isApiAvailable } from '@/api';
 import { subscriptionLanguage } from '@/locales/preferences';
@@ -41,7 +42,10 @@ async function callOpenWindow(url: string): Promise<void> {
 
 /** 打开订阅落地页（隔离窗）；token 经 URL fragment 交给落地页 */
 export async function openSubscriptionPage(): Promise<void> {
+  if (currentRegion.value === 'US') throw new Error('Purchases unavailable');
+  const epoch = session.value;
   const url = await fetchSubscriptionPageUrl();
+  if (epoch !== session.value) throw new Error('Session changed');
   if (!url) {
     throw new Error('订阅页地址未配置');
   }
@@ -51,11 +55,20 @@ export async function openSubscriptionPage(): Promise<void> {
   }
 
   const target = new URL(url);
+  const trusted = ['https://ffnapp.forfunerai.com', 'https://cn.forfunerai.com', 'https://www.forfunerai.com'];
+  if (!trusted.includes(target.origin) || target.username || target.password
+    || !/^\/subscription(?:\/[a-zA-Z0-9_-]+(?:\.html)?)?\/?$/.test(target.pathname)
+    || (target.hash && !/^#section=[\w-]+$/.test(target.hash)) || target.searchParams.has('token')) {
+    throw new Error('Untrusted subscription URL');
+  }
   const language = subscriptionLanguage(getLocale());
-  // The official website proxies checkout and serves its English dictionary.
-  if (language === 'en'
+  // Only migrate legacy checkout links for sessions using the new CN API.
+  if (apiBase() === 'https://cn.forfunerai.com/api' && target.origin === 'https://ffnapp.forfunerai.com') {
+    target.hostname = 'cn.forfunerai.com';
+  } else if (language === 'en'
     && target.origin === 'https://ffnapp.forfunerai.com'
     && ['/subscription/', '/subscription/index.html'].includes(target.pathname)) {
+    // The official website proxies checkout and serves its English dictionary.
     target.hostname = 'www.forfunerai.com';
   }
   target.searchParams.set('lang', language);

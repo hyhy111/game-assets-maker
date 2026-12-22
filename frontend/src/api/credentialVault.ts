@@ -2,13 +2,13 @@
  * Credential Vault - 记住账号密码的加密存取
  * 经 pywebview 桥调用 Python 侧 DPAPI 加解密，密文存 localStorage
  */
+import { authKey, session, conflict } from '@/region';
 import type { PyWebViewWindow } from '@/types/api';
 import { logEvent } from '@/debug/request-log';
 
 declare const window: PyWebViewWindow;
 
 const STORAGE_KEY = 'gam:auth:credentials';
-
 export interface SavedCredentials {
   email: string;
   password: string;
@@ -43,6 +43,7 @@ function waitForBridge(timeoutMs = 5000): Promise<ReturnType<typeof getBridgeNow
  * 加密保存账号密码；桥不可用时静默跳过，返回是否保存成功
  */
 export async function saveCredentials(email: string, password: string): Promise<boolean> {
+  const epoch = session.value;
   const api = await waitForBridge();
   if (!api) {
     logEvent('凭证保存失败：pywebview 桥超时未就绪', 'error');
@@ -50,7 +51,8 @@ export async function saveCredentials(email: string, password: string): Promise<
   }
   try {
     const ciphertext = await api.encrypt_credential(JSON.stringify({ email, password }));
-    localStorage.setItem(STORAGE_KEY, ciphertext);
+    if (session.value !== epoch) return false;
+    localStorage.setItem(authKey(STORAGE_KEY), ciphertext);
     return true;
   } catch (e) {
     // 桥在、但加密本身失败（如 Python 侧缺 win32crypt / cryptography）。
@@ -65,29 +67,34 @@ export async function saveCredentials(email: string, password: string): Promise<
  * 解密失败（异机拷贝/密钥轮换/密文损坏）时清除残留密文。
  */
 export async function loadCredentials(): Promise<SavedCredentials | null> {
-  const ciphertext = localStorage.getItem(STORAGE_KEY);
+  if (conflict.value) return null;
+  const ciphertext = localStorage.getItem(authKey(STORAGE_KEY));
   if (!ciphertext) return null;
+  const epoch = session.value;
   const api = await waitForBridge();
   if (!api) return null;
   try {
     const plaintext = await api.decrypt_credential(ciphertext);
+    if (session.value !== epoch) return null;
     const parsed = JSON.parse(plaintext) as Partial<SavedCredentials>;
     if (typeof parsed.email !== 'string' || typeof parsed.password !== 'string') {
       throw new Error('invalid credential payload');
     }
     return { email: parsed.email, password: parsed.password };
   } catch {
-    localStorage.removeItem(STORAGE_KEY);
+    if (epoch === session.value && ciphertext === localStorage.getItem(authKey(STORAGE_KEY))) {
+      localStorage.removeItem(authKey(STORAGE_KEY));
+    }
     return null;
   }
 }
 
 export function clearCredentials(): void {
-  localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(authKey(STORAGE_KEY));
 }
 
 export function hasStoredCredentials(): boolean {
-  return localStorage.getItem(STORAGE_KEY) !== null;
+  return localStorage.getItem(authKey(STORAGE_KEY)) !== null;
 }
 
 // ---------- 「已登出」标记 ----------
@@ -96,16 +103,14 @@ export function hasStoredCredentials(): boolean {
 // （决定要不要自动登录）——那条路径不能去等 pywebview 桥解密。
 // 语义：置位 = 用户主动登出过，凭证保留（供登录页回填）但不得自动登录。
 
-const LOGGED_OUT_KEY = 'gam:auth:logged-out';
-
 export function markLoggedOut(): void {
-  localStorage.setItem(LOGGED_OUT_KEY, '1');
+  localStorage.setItem(authKey('logged-out'), '1');
 }
 
 export function clearLoggedOutMark(): void {
-  localStorage.removeItem(LOGGED_OUT_KEY);
+  localStorage.removeItem(authKey('logged-out'));
 }
 
 export function isLoggedOut(): boolean {
-  return localStorage.getItem(LOGGED_OUT_KEY) === '1';
+  return localStorage.getItem(authKey('logged-out')) === '1';
 }

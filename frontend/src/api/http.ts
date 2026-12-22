@@ -7,8 +7,8 @@
 
 import { logEvent } from '@/debug/request-log';
 import { reportNetworkError } from '@/network-diagnostics';
+import { apiBase, authKey, conflict, session } from '@/region';
 
-const BASE_URL: string = import.meta.env.VITE_APP_API_BASE_URL ?? 'http://localhost:8081';
 const TOKEN_KEY = 'gam:auth:token';
 
 /** 网络层错误（ fetch 拒绝 / 非 JSON 响应）使用的标记 message，视图层映射为 i18n 文案 */
@@ -19,14 +19,17 @@ let authedSuccessCallback: (() => void) | null = null;
 let reloginHandler: (() => Promise<boolean>) | null = null;
 
 export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  return conflict.value ? null : localStorage.getItem(authKey(TOKEN_KEY));
 }
 
 export function setToken(token: string | null): void {
   if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
+    const issuer = apiBase();
+    localStorage.setItem(authKey(TOKEN_KEY), token);
+    localStorage.setItem(authKey('issuer'), issuer);
   } else {
-    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(authKey(TOKEN_KEY));
+    localStorage.removeItem(authKey('issuer'));
   }
 }
 
@@ -67,6 +70,11 @@ interface InternalOptions extends RequestOptions {
 
 async function request<T>(path: string, init: RequestInit, options: InternalOptions = {}): Promise<T> {
   const { retried = false, noRecovery = false } = options;
+  const baseUrl = apiBase();
+  const epoch = session.value;
+  const ensureCurrent = () => {
+    if (session.value !== epoch) throw new Error('Session changed');
+  };
   const method = init.method ?? 'GET';
   const label = `${method} ${path}${retried ? ' (重放)' : ''}`;
   const headers = new Headers(init.headers);
@@ -84,13 +92,14 @@ async function request<T>(path: string, init: RequestInit, options: InternalOpti
     } catch { /* Request bodies are never included in diagnostics. */ }
   }
   const report = (error_type: string, message: string, http_status?: number, code?: number, stack?: string) => {
-    reportNetworkError({ method, url: `${BASE_URL}${path}`, error_type, message, http_status, code, stack, retried }, secrets);
+    reportNetworkError({ method, url: `${baseUrl}${path}`, error_type, message, http_status, code, stack, retried }, secrets);
   };
 
   let res: Response;
   try {
-    res = await fetch(`${BASE_URL}${path}`, { ...init, headers });
+    res = await fetch(`${baseUrl}${path}`, { ...init, headers, redirect: 'error' });
   } catch (error) {
+    ensureCurrent();
     report('NetworkError', error instanceof Error ? error.message : String(error), undefined, undefined, error instanceof Error ? error.stack : undefined);
     logEvent(`${label} → 网络错误`, 'error');
     throw new Error(NETWORK_ERROR);
@@ -100,10 +109,13 @@ async function request<T>(path: string, init: RequestInit, options: InternalOpti
   try {
     body = (await res.json()) as AjaxBody;
   } catch (error) {
+    ensureCurrent();
     report('InvalidResponse', error instanceof Error ? error.message : 'Response is not JSON', res.status);
     logEvent(`${label} → 响应非 JSON`, 'error');
     throw new Error(NETWORK_ERROR);
   }
+  ensureCurrent();
+  if (token && getToken() && token !== getToken()) throw new Error('Session changed');
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     report('InvalidResponse', 'Response is not a JSON object', res.status);
     throw new Error(NETWORK_ERROR);
@@ -119,7 +131,9 @@ async function request<T>(path: string, init: RequestInit, options: InternalOpti
     const recoverable = !noRecovery && Boolean(token) && !retried && reloginHandler !== null;
     if (recoverable) {
       logEvent(`${label} → 401，尝试静默恢复`, 'warn');
-      if (await reloginHandler!()) {
+      const recovered = await reloginHandler!();
+      ensureCurrent();
+      if (recovered) {
         logEvent('静默重登成功，重放原请求', 'ok');
         return request<T>(path, init, { retried: true, noRecovery });
       }
@@ -128,7 +142,7 @@ async function request<T>(path: string, init: RequestInit, options: InternalOpti
       logEvent(`${label} → 401${noRecovery ? '（认证接口，不尝试恢复）' : ''}`, 'warn');
     }
 
-    unauthorizedCallback?.();
+    if (token) unauthorizedCallback?.();
     throw new Error(body.msg || 'Unauthorized');
   }
 

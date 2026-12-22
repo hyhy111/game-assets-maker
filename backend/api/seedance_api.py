@@ -74,32 +74,34 @@ class SeedanceAPI:
         self._window = None
         self._started = False
 
-    def update_platform(self, base_url: str, token: str | None) -> None:
-        """Refresh platform base URL/token; existing managers see token updates.
+        self._account = ""
+        self._domestic = True
 
-        Called from the frontend whenever auth state changes (login/logout).
-        The PlatformClient instance is shared with the manager, so a token
-        update applies immediately; a base URL change rebuilds the manager.
-        """
+    def update_platform(self, base_url: str, token: str | None, owner: str | None = None) -> None:
+        """Refresh in place only within one account. Retire old clients before switching."""
         if self._platform_config is None:
             return
-        old_base = self._platform_client.base_url if self._platform_client is not None else None
-        self._platform_config.set(base_url, token)
-        if self._platform_client is None:
-            if not self._platform_config.configured():
-                return
+        base = (base_url or "").rstrip("/")
+        account = f"{base}:{owner}" if owner and token else ""
+        domestic = base != "https://us.forfunerai.com/api"
+        changed = self._account != account or self._domestic != domestic
+        if self._platform_client is not None and (changed or self._platform_client.base_url != base):
+            self._platform_client.set_token(None)
+            self._platform_client = None
+            changed = True
+        self._account = account
+        self._domestic = domestic
+        self._platform_config.set(base, token)
+        if self._platform_client is not None:
+            self._platform_client.set_token(token)
+        elif self._platform_config.configured():
             self._platform_client = self._platform_config.client()
-            if self._manager is not None:
-                self._replace_manager()
+        if self._external_manager:
             return
-        if (base_url or "").rstrip("/") != old_base:
-            if self._platform_config.configured():
-                self._platform_client = self._platform_config.client()
-            if self._manager is not None:
-                self._replace_manager()
-            return
-        self._platform_client.set_token(token)
-        self._refresh_manager_platform()
+        if changed and self._manager is not None:
+            self._replace_manager()
+        else:
+            self._refresh_manager_platform()
 
     def _refresh_manager_platform(self) -> None:
         """Re-attach platform support to a manager built while unconfigured.
@@ -529,7 +531,7 @@ class SeedanceAPI:
             # root for the process lifetime; standalone constructions (tests,
             # CLI) resolve from the current config instead.
             cache_root = self._video_cache_root(config)
-            repository = TaskRepository(cache_root)
+            repository = TaskRepository(cache_root, account=self._account, domestic=self._domestic)
             platform = self._build_platform_video()
             self._manager = SeedanceTaskManager(
                 self._new_client(config["api_key"]),

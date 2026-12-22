@@ -2,6 +2,7 @@
  * API client for PyWebView backend
  * Provides typed access to Python backend functions
  */
+import { platformReady, session } from '@/region';
 import type { PyWebViewWindow } from '@/types/api';
 import type {
   PlatformLayerSplitCapabilitiesData,
@@ -125,7 +126,13 @@ async function callApi<T>(
   camelName: string,
   ...args: unknown[]
 ): Promise<T> {
+  const epoch = session.value;
+  const platform = args.includes('forfuner-ai') || snakeName === 'get_platform_capabilities'
+    || snakeName.includes('_quote_');
   const api = await getApi();
+  if (platform && (epoch !== session.value || platformReady.value === false)) {
+    throw new Error('Platform session unavailable');
+  }
   const apiObject = api as unknown as Record<string, (...args: unknown[]) => Promise<T>>;
   const method = apiObject[snakeName] ?? apiObject[camelName];
 
@@ -133,7 +140,11 @@ async function callApi<T>(
     throw new Error(`PyWebView API method not available: ${snakeName}/${camelName}`);
   }
 
-  return method(...args);
+  const result = await method(...args);
+  if (epoch !== session.value && (platform || /^seed(ance|ream)_(list|get_task|get_batch)/.test(snakeName))) {
+    throw new Error('Session changed');
+  }
+  return result;
 }
 
 /**
@@ -874,8 +885,8 @@ export const lifecycleApi = {
  * changes (see stores/auth.ts token watcher).
  */
 export const platformApi = {
-  async setConfig(baseUrl: string, token: string | null): Promise<{ success: boolean; error?: string }> {
-    return callApi<{ success: boolean; error?: string }>('set_platform_config', 'setPlatformConfig', baseUrl, token);
+  async setConfig(baseUrl: string, token: string | null, owner?: string): Promise<{ success: boolean; error?: string }> {
+    return callApi<{ success: boolean; error?: string }>('set_platform_config', 'setPlatformConfig', baseUrl, token, ...(owner === undefined ? [] : [owner]));
   },
 
   /** 平台可售能力清单；平台源下渲染模型/参数选项的唯一来源。 */

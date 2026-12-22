@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -28,10 +29,17 @@ def utc_now_iso() -> str:
 
 
 class BatchRepository:
-    def __init__(self, cache_root: Path | str):
+    def __init__(self, cache_root: Path | str, *, account: str = "", domestic: bool = True):
         self.cache_root = Path(cache_root)
         self.batches_root = self.cache_root / "batches"
         self.batches_root.mkdir(parents=True, exist_ok=True)
+        self._domestic = domestic
+        self._account_root = self.batches_root
+        if account:
+            key = hashlib.sha256(account.encode()).hexdigest()
+            self._account_root = self.batches_root / ".accounts" / key
+            if not self._account_root.resolve().is_relative_to(self.batches_root.resolve()):
+                raise ValueError("Invalid account cache directory")
 
     def create_batch(self, request: SeedreamRequest) -> ImageBatch:
         # Validate the reference image before creating anything on disk so an
@@ -39,7 +47,7 @@ class BatchRepository:
         reference_format = None
         if request.reference_image:
             reference_format, _, _ = read_image_metadata(Path(request.reference_image))
-        batch_dir, local_id = self._create_batch_dir()
+        batch_dir, local_id = self._create_batch_dir(request.source == "forfuner-ai")
         (batch_dir / "images").mkdir()
         stored_reference = self._copy_reference_image(batch_dir, request.reference_image, reference_format)
         request_data = dict(request.to_dict(), reference_image=stored_reference)
@@ -95,7 +103,8 @@ class BatchRepository:
 
     def list(self) -> list[ImageBatch]:
         batches: list[ImageBatch] = []
-        for batch_path in self.batches_root.glob("*/batch.json"):
+        roots = {self._account_root, self.batches_root}
+        for batch_path in (path for root in roots for path in root.glob("*/batch.json")):
             try:
                 batches.append(self.get(batch_path.parent.name))
             except FileNotFoundError:
@@ -141,10 +150,12 @@ class BatchRepository:
             raise ValueError("Asset path escapes its batch directory") from exc
         return resolved_asset
 
-    def _create_batch_dir(self) -> tuple[Path, str]:
+    def _create_batch_dir(self, platform: bool = False) -> tuple[Path, str]:
+        root = self._account_root if platform else self.batches_root
+        root.mkdir(parents=True, exist_ok=True)
         while True:
             local_id = uuid4().hex
-            batch_dir = self.batches_root / local_id
+            batch_dir = root / local_id
             try:
                 batch_dir.mkdir()
             except FileExistsError:
@@ -154,7 +165,15 @@ class BatchRepository:
     def _read_unlocked(self, local_id: str) -> ImageBatch:
         batch_path = self._existing_batch_dir(local_id) / "batch.json"
         with batch_path.open(encoding="utf-8") as file:
-            return ImageBatch.from_dict(json.load(file))
+            record = ImageBatch.from_dict(json.load(file))
+        # Unscoped platform history predates international accounts.
+        if (
+            not self._domestic
+            and batch_path.parent.parent == self.batches_root.resolve()
+            and (record.request.get("source") == "forfuner-ai" or getattr(record, "source", "") == "forfuner-ai")
+        ):
+            raise FileNotFoundError(local_id)
+        return record
 
     def _write_unlocked(self, batch: ImageBatch) -> None:
         batch_dir = self._existing_batch_dir(batch.local_id)
@@ -184,4 +203,5 @@ class BatchRepository:
         local_path = Path(local_id)
         if not local_id or local_path.is_absolute() or local_path.name != local_id or local_id in {".", ".."}:
             raise ValueError("Invalid local batch ID")
-        return self.batches_root / local_id
+        scoped = self._account_root / local_id
+        return scoped if scoped.is_dir() else self.batches_root / local_id

@@ -5,7 +5,10 @@
       name="fade"
       mode="out-in"
     >
-      <component :is="Component" />
+      <component
+        :is="Component"
+        :key="conflict ? 'choose' : currentRegion"
+      />
     </transition>
   </router-view>
   <SeedreamCloseWarning
@@ -29,6 +32,7 @@
 </template>
 
 <script setup lang="ts">
+import { conflict, currentRegion } from '@/region';
 import { onMounted, onUnmounted, ref } from 'vue';
 import { useConfigStore } from '@/stores/config';
 import { useUpdateStore } from '@/stores/updates';

@@ -13,8 +13,12 @@
           </h2>
         </template>
 
+        <RegionSelector />
         <form
+          v-if="!conflict"
           class="space-y-4"
+          @input="cancelDiscovery"
+          @submit.capture="cancelDiscovery"
           @submit.prevent="onSubmit"
         >
           <!-- Error banner -->
@@ -123,7 +127,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import RegionSelector from '@/components/RegionSelector.vue';
+import { cancelDiscovery, conflict, currentRegion, discoverRegion } from '@/region';
+import { computed, onBeforeUnmount, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { AlertCircle } from 'lucide-vue-next';
@@ -138,9 +144,15 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const mountedRegion = currentRegion.value;
+let active = true;
+onBeforeUnmount(() => {
+  active = false;
+  cancelDiscovery();
+});
 
 const form = reactive({
-  email: (route.query.email as string) || '',
+  email: route.query.region && route.query.region !== currentRegion.value ? '' : (route.query.email as string) || '',
   password: '',
   confirmPassword: '',
   code: '',
@@ -162,6 +174,7 @@ const errorMessage = computed(() =>
 );
 
 async function refreshCaptcha() {
+  if (!active || mountedRegion !== currentRegion.value) return;
   try {
     const res = await authStore.fetchCaptcha();
     captchaEnabled.value = res.captchaEnabled;
@@ -181,6 +194,8 @@ function validateEmail(): boolean {
 }
 
 async function onSendEmailCode() {
+  if (!active || conflict.value || mountedRegion !== currentRegion.value) return;
+  cancelDiscovery();
   submitError.value = '';
   errors.code = '';
   if (!validateEmail()) return;
@@ -191,7 +206,7 @@ async function onSendEmailCode() {
   sendingCode.value = true;
   try {
     await authStore.sendEmailCode(form.email, form.code, captchaUuid.value);
-    startCountdown();
+    if (active && mountedRegion === currentRegion.value) startCountdown();
   } catch (e) {
     submitError.value = e instanceof Error ? e.message : String(e);
     refreshCaptcha();
@@ -223,18 +238,23 @@ function validate(): boolean {
 }
 
 async function onSubmit() {
+  if (!active || conflict.value || mountedRegion !== currentRegion.value || authStore.restoring) return;
   submitError.value = '';
   if (!validate()) return;
   try {
     await authStore.register(form.email, form.password, form.emailCode, form.code, captchaUuid.value);
-    router.push({ path: '/login', query: { email: form.email } });
+    router.push({ path: '/login', query: { region: currentRegion.value, email: form.email } });
   } catch (e) {
     submitError.value = e instanceof Error ? e.message : String(e);
     refreshCaptcha();
   }
 }
 
-onMounted(refreshCaptcha);
+onMounted(async () => {
+  if (conflict.value) return;
+  await discoverRegion();
+  await refreshCaptcha();
+});
 
 onUnmounted(() => {
   if (countdownTimer !== undefined) {

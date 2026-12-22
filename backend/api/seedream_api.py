@@ -84,23 +84,38 @@ class SeedreamAPI:
         self._window = None
         self._started = False
 
-    def update_platform(self, base_url: str, token: str | None) -> None:
-        """Refresh platform base URL/token (see SeedanceAPI.update_platform)."""
+        self._account = ""
+        self._domestic = True
+
+    def update_platform(self, base_url: str, token: str | None, owner: str | None = None) -> None:
+        """Refresh in place only within one account. Retire old clients before switching."""
         if self._platform_config is None:
             return
-        old_base = self._platform_client.base_url if self._platform_client is not None else None
-        self._platform_config.set(base_url, token)
-        if self._platform_client is None:
-            if self._platform_config.configured():
-                self._platform_client = self._platform_config.client()
-                self._refresh_manager_platform()
+        base = (base_url or "").rstrip("/")
+        account = f"{base}:{owner}" if owner and token else ""
+        domestic = base != "https://us.forfunerai.com/api"
+        changed = self._account != account or self._domestic != domestic
+        if self._platform_client is not None and (changed or self._platform_client.base_url != base):
+            self._platform_client.set_token(None)
+            self._platform_client = None
+            changed = True
+        self._account = account
+        self._domestic = domestic
+        self._platform_config.set(base, token)
+        if self._platform_client is not None:
+            self._platform_client.set_token(token)
+        elif self._platform_config.configured():
+            self._platform_client = self._platform_config.client()
+        if self._external_manager:
             return
-        if (base_url or "").rstrip("/") != old_base:
-            if self._platform_config.configured():
-                self._platform_client = self._platform_config.client()
+        if changed and self._manager is not None:
+            self._manager.set_event_sink(None)
+            self._manager = None
+            self._media_resolver = None
+            if self._window is not None:
+                self.set_window(self._window)
+        else:
             self._refresh_manager_platform()
-            return
-        self._platform_client.set_token(token)
 
     def _refresh_manager_platform(self) -> None:
         """Attach platform support to an already-created manager (post-login)."""
@@ -861,7 +876,7 @@ class SeedreamAPI:
                 if self._storage_locations is not None
                 else ai_pic_cache_root(config.get("cache_dir"))
             )
-            repository = BatchRepository(cache_root)
+            repository = BatchRepository(cache_root, account=self._account, domestic=self._domestic)
             platform = self._build_platform_images()
             self._manager = SeedreamBatchManager(
                 self._new_client(config["api_key"]),

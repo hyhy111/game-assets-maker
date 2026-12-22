@@ -8,7 +8,8 @@
  * - 登出时调用 reset() 清零
  */
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { session } from '@/region';
 import {
   fetchCreditAccount,
   fetchSubscriptionStatus,
@@ -38,37 +39,40 @@ export const useBillingStore = defineStore('billing', () => {
   // Preserve the V2 server order: usable bonus, general, pending, then exhausted.
   const buckets = computed<CreditBucket[]>(() => account.value?.buckets ?? []);
 
+  let generation = 0;
   let accountInflight: Promise<void> | null = null;
   let statusInflight: Promise<void> | null = null;
   let lastActivationRefreshAt = 0;
 
   async function refreshAccount(): Promise<void> {
+    const id = generation;
     if (!accountInflight) {
       accountInflight = fetchCreditAccount()
         .then((data) => {
-          account.value = data;
+          if (id === generation) account.value = data;
         })
         .catch(() => {
           // 未登录/网络错误：保持现状（null 或旧值），由视图层展示 '-'
         })
         .finally(() => {
-          accountInflight = null;
+          if (id === generation) accountInflight = null;
         });
     }
     return accountInflight;
   }
 
   async function refreshSubscriptionStatus(): Promise<void> {
+    const id = generation;
     if (!statusInflight) {
       statusInflight = fetchSubscriptionStatus()
         .then((data) => {
-          subscriptionStatus.value = data;
+          if (id === generation) subscriptionStatus.value = data;
         })
         .catch(() => {
           // 接口未部署/网络错误：保持 null，订阅按钮回退"订阅"原状
         })
         .finally(() => {
-          statusInflight = null;
+          if (id === generation) statusInflight = null;
         });
     }
     return statusInflight;
@@ -102,7 +106,12 @@ export const useBillingStore = defineStore('billing', () => {
     await refreshAll();
   }
 
+  watch(session, reset, { flush: 'sync' });
+
   function reset(): void {
+    generation++;
+    accountInflight = statusInflight = null;
+    lastActivationRefreshAt = 0;
     account.value = null;
     subscriptionStatus.value = null;
   }
