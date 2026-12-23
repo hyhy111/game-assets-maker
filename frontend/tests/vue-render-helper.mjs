@@ -3,7 +3,7 @@ import { createSSRApp, h } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { renderToString } from '@vue/server-renderer';
-import { createServer } from 'vite';
+import { createTestServer } from './vite-test-server.mjs';
 import en from '../src/locales/en.ts';
 import zhCN from '../src/locales/zh-CN.ts';
 
@@ -92,11 +92,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 let vite;
 
 async function getVite() {
-  vite ??= await createServer({
-    appType: 'custom',
-    logLevel: 'silent',
-    server: { middlewareMode: true },
-  });
+  vite ??= await createTestServer();
   return vite;
 }
 

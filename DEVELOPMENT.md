@@ -62,6 +62,10 @@ uv run python scripts/run_tests.py full-local # 完整本地媒体流水线
 uv run python scripts/run_tests.py all-free   # 全部免费测试 + JSON 报告
 ```
 
+默认回归保留所有未标记用例。用 `uv run python -m pytest -q -m "unit or integration"` 选择已分类的单元和集成测试。平台模拟用例在两个系统都运行，只有依赖原生系统能力的用例标记为 `windows` 或 `macos`。`installed` 和 `upgrade` 覆盖安装模式及升级兼容逻辑，发布前仍需实际安装并覆盖升级。`cuda` 和 `mps` 预留给真实硬件推理。
+
+`full-local` 运行全部 `full` 用例。缺少 U²-Net 时会跳过，检查报告中的 SKIP。设置 `GAM_TEST_FFN_SERVER` 为本机服务端仓库的绝对路径可验证价格表 Mapper。前端测试使用独立的 Vite 配置，忽略本机 API 地址。地区测试需要指定地址时，在加载模块前调用 `frontendServer(apiBase)`，并模拟请求。
+
 部分测试依赖视频 fixtures，可用 `python scripts/generate_test_fixtures.py` 重新生成。
 
 ### 打包发行
@@ -190,6 +194,10 @@ uv run python scripts/run_tests.py            # default regression suite (no API
 uv run python scripts/run_tests.py full-local # full local media pipeline
 uv run python scripts/run_tests.py all-free   # all zero-cost tests + JSON report
 ```
+
+Default regression includes unmarked tests. Run `uv run python -m pytest -q -m "unit or integration"` to select explicitly classified unit and integration tests. Simulated platform tests run on both systems. Reserve `windows` and `macos` for native dependencies, and `cuda` and `mps` for real hardware inference. The `installed` and `upgrade` checks cover compatibility logic. Verify actual installation and upgrades before release.
+
+`full-local` runs all `full` tests. Check the report for SKIP when U²-Net is missing. Set `GAM_TEST_FFN_SERVER` to an absolute local server checkout path to verify the price mapper. Frontend tests ignore developer API settings. For region-specific tests, call `frontendServer(apiBase)` before loading modules and mock requests.
 
 Some tests need video fixtures; regenerate them with `python scripts/generate_test_fixtures.py`.
 

@@ -129,7 +129,7 @@ def build_full_local_stages(
                 "-m",
                 "pytest",
                 "-q",
-                str(repo_root / "tests" / "test_full_local_pipeline.py"),
+                str(repo_root / "tests"),
                 "-m",
                 "full",
             ),
@@ -215,8 +215,8 @@ def _isolated_environment(repo_root: Path, workspace: Path) -> dict[str, str]:
             ),
         }
     )
-    environment.pop("ARK_API_KEY", None)
-    environment.pop("SEEDANCE_API_KEY", None)
+    for key in ("GAM_DATA_ROOT", "GAM_DATA_MODE", "VITE_APP_API_BASE_URL", "ARK_API_KEY", "SEEDANCE_API_KEY"):
+        environment.pop(key, None)
     return environment
 
 

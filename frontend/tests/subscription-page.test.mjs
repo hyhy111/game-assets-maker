@@ -1,19 +1,15 @@
 import assert from 'node:assert/strict';
-import { after, beforeEach, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 
 import {
   closeFrontendHarness,
+  frontendServer,
   createScriptedPyWebViewBridge,
   loadFrontendModule,
 } from './scripted-pywebview-bridge.mjs';
 
-const previousBase = process.env.VITE_APP_API_BASE_URL;
-process.env.VITE_APP_API_BASE_URL = 'https://cn.forfunerai.com/api';
-after(async () => {
-  await closeFrontendHarness();
-  if (previousBase === undefined) delete process.env.VITE_APP_API_BASE_URL;
-  else process.env.VITE_APP_API_BASE_URL = previousBase;
-});
+before(() => frontendServer('https://cn.forfunerai.com/api'));
+after(closeFrontendHarness);
 
 beforeEach(() => {
   const storage = new Map([['gam:auth:token', 'test+token&value']]);

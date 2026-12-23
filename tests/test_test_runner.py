@@ -30,6 +30,25 @@ def _zero_cost_python_env(repo_root: Path) -> dict[str, str]:
     }
 
 
+def test_collection_does_not_touch_an_inherited_installed_profile(repo_root: Path, tmp_path: Path) -> None:
+    profile = tmp_path / "installed profile"
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "tests/test_full_local_pipeline.py"],
+        cwd=repo_root,
+        env={
+            **os.environ,
+            "GAM_DATA_MODE": "installed",
+            "GAM_DATA_ROOT": str(profile),
+            "GAM_CONFIG": str(profile / "config.json"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not profile.exists()
+
+
 def test_default_suite_uses_existing_tools_in_a_fixed_order(repo_root: Path) -> None:
     stages = build_default_stages(repo_root, python_executable="python-test", npm_executable="npm-test")
 
@@ -52,7 +71,7 @@ def test_default_suite_uses_existing_tools_in_a_fixed_order(repo_root: Path) -> 
     assert stages[5].command == ("npm-test", "run", "build")
 
 
-def test_full_local_suite_targets_only_the_public_api_pipeline(repo_root: Path) -> None:
+def test_full_local_suite_runs_all_marked_media_tests(repo_root: Path) -> None:
     stages = build_full_local_stages(repo_root, python_executable="python-test")
 
     assert [stage.name for stage in stages] == ["Local Step 1-3 pipeline"]
@@ -61,7 +80,7 @@ def test_full_local_suite_targets_only_the_public_api_pipeline(repo_root: Path) 
         "-m",
         "pytest",
         "-q",
-        str(repo_root / "tests" / "test_full_local_pipeline.py"),
+        str(repo_root / "tests"),
         "-m",
         "full",
     )
@@ -95,6 +114,8 @@ def test_all_free_combines_each_free_stage_once_in_a_fixed_order(repo_root: Path
 def test_all_free_keeps_keys_out_blocks_network_and_skips_missing_local_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    for key in ("GAM_DATA_MODE", "GAM_DATA_ROOT", "VITE_APP_API_BASE_URL"):
+        monkeypatch.setenv(key, "developer-override")
     secret = "all-free-real-key"
     monkeypatch.setenv("ARK_API_KEY", secret)
     monkeypatch.setenv("SEEDANCE_API_KEY", secret)
@@ -105,6 +126,9 @@ def test_all_free_keeps_keys_out_blocks_network_and_skips_missing_local_model(
     def safe_command(stage, *, cwd, env):
         observed_stage_ids.append(stage.stage_id)
         assert env["GAM_ZERO_COST"] == "1"
+        assert "GAM_DATA_ROOT" not in env
+        assert "GAM_DATA_MODE" not in env
+        assert "VITE_APP_API_BASE_URL" not in env
         assert "zero_cost_sitecustomize" in env["PYTHONPATH"]
         assert "zero_cost_node_guard.cjs" in env["NODE_OPTIONS"]
         assert env.get("ARK_API_KEY") is None

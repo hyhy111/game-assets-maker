@@ -17,6 +17,8 @@ from backend.core import gpu_runtime
 from src.utils import file_operations
 from tests.test_file_operations import windows_error
 
+pytestmark = pytest.mark.integration
+
 
 def wait_finished(api):
     # Join background work before fixture teardown; assertions use the public API.

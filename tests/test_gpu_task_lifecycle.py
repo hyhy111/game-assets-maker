@@ -11,9 +11,11 @@ from backend.api.process_api import ProcessAPI
 from backend.core import gpu_runtime
 from tests.test_model_preloader import FakeModelLoader
 
+pytestmark = pytest.mark.integration
+
 
 @pytest.fixture
-def workflow(tmp_path, monkeypatch):
+def workflow(tmp_path, monkeypatch, windows_lite_model):
     monkeypatch.setenv("GAM_DATA_ROOT", str(tmp_path))
     monkeypatch.setenv("GAM_DATA_MODE", "installed")
     monkeypatch.setattr(gpu_runtime, "runtime_status", lambda: {"phase": "ready"})
@@ -22,7 +24,7 @@ def workflow(tmp_path, monkeypatch):
     frames = project / "output/01_frames"
     frames.mkdir(parents=True)
     for index in range(3):
-        Image.new("RGBA", (24, 16), "green").save(frames / f"{index}.png")
+        Image.new("RGBA", (24, 16), "green").save(frames / f"frame_{index:06d}.png")
     for directory in ["02_no_bg", "03_hole_punched"]:
         output = project / "output" / directory
         output.mkdir()
@@ -103,7 +105,9 @@ def test_failed_gpu_frame_and_remaining_frames_retry_same_model_on_cpu(workflow,
     assert all(path.endswith(f"{model}.onnx") for path in cpu_calls)
     assert len(workers) == 1 and workers[0].process.poll() is not None
     assert api.get_step_params("hero/idle", 2)["result_model"] == model
-    assert sorted(p.name for p in (project / "output/02_no_bg").glob("*.png")) == ["0.png", "1.png", "2.png"]
+    assert sorted(p.name for p in (project / "output/02_no_bg").glob("*.png")) == [
+        f"frame_{index:06d}.png" for index in range(3)
+    ]
 
 
 def test_malformed_worker_response_is_classified_and_reaped(tmp_path):
@@ -217,9 +221,9 @@ for index,line in enumerate(sys.stdin):
     api.tasks[task].future.result(timeout=10)
     assert api.get_task_status(task)["status"] == "completed"
     assert len(cpu_calls) == 2
-    with Image.open(project / "output/02_no_bg/0.png") as first:
+    with Image.open(project / "output/02_no_bg/frame_000000.png") as first:
         assert first.getpixel((0, 0))[3] == 77
-    with Image.open(project / "output/02_no_bg/1.png") as retried:
+    with Image.open(project / "output/02_no_bg/frame_000001.png") as retried:
         assert retried.getpixel((0, 0))[3] == 127
 
 

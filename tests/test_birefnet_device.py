@@ -6,6 +6,8 @@ from PIL import Image
 
 from backend.core import birefnet
 
+pytestmark = pytest.mark.unit
+
 
 class _Flag:
     def __init__(self, available: bool) -> None:
