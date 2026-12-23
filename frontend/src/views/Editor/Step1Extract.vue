@@ -67,8 +67,8 @@
               data-test="set-start-frame"
               @click="setStartToCurrent"
             >
-              <ArrowRightFromLine
-                class="w-5 h-5 text-green-500"
+              <Circle
+                class="w-5 h-5 text-green-500 fill-green-500"
                 aria-hidden="true"
               />
             </button>
@@ -97,8 +97,8 @@
               data-test="set-end-frame"
               @click="setEndToCurrent"
             >
-              <ArrowLeftFromLine
-                class="w-5 h-5 text-red-500"
+              <Circle
+                class="w-5 h-5 text-red-500 fill-red-500"
                 aria-hidden="true"
               />
             </button>
@@ -154,7 +154,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import { CheckCircle, Calculator, ArrowRightFromLine, ArrowLeftFromLine, Layers } from 'lucide-vue-next';
+import { CheckCircle, Calculator, Circle, Layers } from 'lucide-vue-next';
 import { useProjectStore } from '@/stores/project';
 import { useProcessStore } from '@/stores/process';
 import { usePlayerStore } from '@/stores/player';

@@ -850,10 +850,12 @@ export default {
     pause: '暂停',
     retry: '重试',
     background: '切换预览背景',
-    zoom: '切换预览缩放',
     current: '第 {n} 帧',
   },
   batchTrim: {
+    unavailableSelection: '以下动作在当前抠图方式下没有可导出的帧。请返回步骤 02，切换到已有结果的抠图方式，或使用当前方式抠图。',
+    reselect: '重新选择',
+    checkFailed: '无法检查所选动作的抠图结果，请重试。',
     title: '统一裁切',
     subtitle: '批量裁剪多个项目的透明边距',
     roleSelection: '{total} 个动画 · {selected} 已选',

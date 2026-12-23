@@ -780,6 +780,9 @@ export default {
     }
   },
   "batchTrim": {
+    "unavailableSelection": "Các hoạt ảnh sau không có khung hình nào để xuất với phương pháp tách nền hiện tại. Hãy chọn lại hoặc quay về bước 02 và chuyển sang phương pháp đã có kết quả. Nếu chưa tách nền, hãy thực hiện tại bước đó.",
+    "reselect": "Chọn lại",
+    "checkFailed": "Không thể kiểm tra kết quả tách nền. Vui lòng thử lại.",
     "title": "Batch Trim",
     "subtitle": "Những lề cắt tỉa trong suốt từ nhiều dự án",
     "roleSelection": "{total} động {selected} Đã chọn",

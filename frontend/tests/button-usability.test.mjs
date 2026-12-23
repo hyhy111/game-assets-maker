@@ -27,14 +27,14 @@ test('both batch trim modes expose the shared delayed tooltip on the homepage an
   }
 });
 
-test('start and end frame controls differ by direction as well as color', async () => {
+test('start and end frame controls use solid green and red dots with accessible labels', async () => {
   const html = await renderSfc('views/Editor/Step1Extract.vue');
   const start = html.match(/<button[^>]*data-test="set-start-frame"[^>]*>([\s\S]*?)<\/button>/)?.[1];
   const end = html.match(/<button[^>]*data-test="set-end-frame"[^>]*>([\s\S]*?)<\/button>/)?.[1];
-  assert.match(start, /lucide-arrow-right-from-line/);
-  assert.match(start, /text-green-500/);
-  assert.match(end, /lucide-arrow-left-from-line/);
-  assert.match(end, /text-red-500/);
+  assert.match(start, /lucide-circle/);
+  assert.match(start, /fill-green-500/);
+  assert.match(end, /lucide-circle/);
+  assert.match(end, /fill-red-500/);
   assert.match(html, /aria-label="将当前帧设为起始帧"/);
   assert.match(html, /aria-label="将当前帧设为结束帧"/);
 });

@@ -780,6 +780,9 @@ export default {
     }
   },
   "batchTrim": {
+    "unavailableSelection": "Aucune image de ces animations ne peut être exportée avec la méthode de détourage actuelle. Modifiez la sélection ou revenez à l’étape 02 pour choisir une méthode qui a déjà donné des résultats. Si nécessaire, effectuez le détourage à cette étape.",
+    "reselect": "Modifier la sélection",
+    "checkFailed": "Impossible de vérifier les images détourées. Veuillez réessayer.",
     "title": "Trim lot",
     "subtitle": "Marges transparentes de cultures par lots de plusieurs projets",
     "roleSelection": "{total} animation(s) · {selected} sélectionné(s)",

@@ -94,7 +94,7 @@ Windows 会在步骤 02 检测 NVIDIA 显卡与驱动。兼容当前 CUDA 组件
 - **统一包围盒**：各帧使用相同画布尺寸，便于直接播放帧序列。
 - **逐帧紧致裁剪**：缩小每帧透明边缘，同时保存 `_frame_data.json`；导入引擎时应保留偏移，避免角色抖动。
 
-完成后从结果页打开输出目录，取得 PNG 帧序列及相关 JSON。有音效时间线时一并保留 `_audio_timeline.json` 与音频文件。Godot 4 导入可使用下方的 `gam-export` Skill；其他引擎需自行配置帧序列与偏移。
+完成后从结果页打开输出目录，取得 PNG 帧序列及相关 JSON。两种裁剪方式都会把每个动作的步骤 02/03 预览帧率写入 `_animation.json`。导入时保留此文件，有音效时一并保留 `_audio_timeline.json` 与音频文件。Godot 4 导入可使用下方的 `gam-export` Skill；其他引擎需自行配置帧序列与偏移。
 
 #### 可选：配置 AI 生成
 
@@ -231,7 +231,7 @@ Both paths use the selected crop mode. Open the output directory or copy the Age
 - **Shared bounding box**: all frames keep the same canvas size for straightforward sequence playback.
 - **Tight per-frame crops**: save space and retain offsets in `_frame_data.json`; apply them in your engine to prevent jitter.
 
-Open the output directory from the results to get the PNG sequence and related JSON. Keep `_audio_timeline.json` and audio files when present. Use the `gam-export` Skill below for Godot 4; configure frame sequences and offsets yourself in other engines.
+Open the output directory from the results to get the PNG sequence and related JSON. Both crop modes save each action’s Step 02/03 preview frame rate in `_animation.json`. Keep that file along with `_audio_timeline.json` and audio files when present. Use the `gam-export` Skill below for Godot 4. Configure frame sequences and offsets yourself in other engines.
 
 #### Optional: AI setup
 

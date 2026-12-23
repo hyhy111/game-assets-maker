@@ -40,6 +40,30 @@ def _config(project: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def export_step_config(project: Path) -> dict[str, Any]:
+    """Read pre-migration projects without changing their settings during export."""
+    config = _config(project)
+    if "step2" not in config and "step3" not in config:
+        for key in ("step2", "step3"):
+            legacy = project / "cache" / f"{key}_params.json"
+            try:
+                params = json.loads(legacy.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(params, dict):
+                config[key] = params
+    return config
+
+
+def output_preview_fps(config: dict[str, Any]) -> int | float:
+    """Steps 2 and 3 share a rate. Prefer Step 2 if older saves disagree."""
+    for key in ("step2", "step3"):
+        value = config.get(key, {}).get("fps")
+        if type(value) in (int, float) and 1 <= value <= 60:
+            return value
+    return 10
+
+
 def source_frames(project: Path) -> list[Path]:
     return sorted((project / "output" / "01_frames").glob("frame_*.png"), key=lambda path: path.name)
 

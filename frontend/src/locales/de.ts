@@ -780,6 +780,9 @@ export default {
     }
   },
   "batchTrim": {
+    "unavailableSelection": "Für diese Animationen sind mit der aktuellen Methode zur Hintergrundentfernung keine Bilder zum Exportieren verfügbar. Ändere die Auswahl oder wechsle in Schritt 02 zu einer Methode mit vorhandenen Ergebnissen. Falls nötig, entferne dort zuerst den Hintergrund.",
+    "reselect": "Auswahl ändern",
+    "checkFailed": "Die Bilder ohne Hintergrund konnten nicht geprüft werden. Bitte erneut versuchen.",
     "title": "Chargentrimm",
     "subtitle": "Durchsichtige Margen für Chargenkulturen aus mehreren Projekten",
     "roleSelection": "{total} Animation(en) · {selected} selected",

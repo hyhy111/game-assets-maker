@@ -241,3 +241,109 @@ test('the comparison label fades out at the midpoint before switching sides', as
   dialog.enabled.value = [];
   assert.deepEqual(dialog.comparisonTag.value, { adjusted: false, opacity: 1 });
 });
+
+async function renderCalibration(step, configure, projectIds = ['hero/idle']) {
+  return renderSfc('components/project-manager/TrimExportDialog.vue', {
+    props: { roleName: 'hero', projectIds, mode: 'global', busy: false },
+    configureSetup(dialog) {
+      // Render the dialog slots inline because Headless UI mounts its portal only in the browser.
+      for (const name of ['Dialog', 'DialogPanel', 'DialogTitle']) {
+        Object.defineProperty(dialog, name, { value: (_, { slots }) => slots.default() });
+      }
+      dialog.actions.value = [{
+        projectId: 'hero/idle', name: 'idle',
+        frames: [{ key: '1.png', url: '/1.png' }, { key: '2.png', url: '/2.png' }],
+      }];
+      dialog.enabled.value = ['hero/idle'];
+      dialog.step.value = step;
+      configure(dialog);
+    },
+  });
+}
+
+test('calibration playback keeps export available while fetching another frame with the same settings', async () => {
+  for (const state of ['playback', 'initial', 'strength', 'selection']) {
+    const html = await renderCalibration(2, dialog => {
+      if (state !== 'initial') {
+        dialog.preview.value = { original: '/1.png', adjusted: '/adjusted.png', calibrationKey: dialog.calibrationKey.value };
+      }
+      dialog.playing.value = true;
+      dialog.frameIndex.value = 1;
+      dialog.pending.value = true;
+      if (state === 'strength') dialog.strength.value = 70;
+      if (state === 'selection') dialog.enabled.value = [];
+    });
+    const output = html.match(/<footer[\s\S]*?<\/footer>/)[0].match(/<button\b[^>]*>/g).at(-1);
+    assert.equal(html.includes('animate-spin'), state !== 'playback', state);
+    assert.equal(/\sdisabled(?:\s|>)/.test(output), state !== 'playback', state);
+  }
+});
+
+test('only comparison has playback shortcuts and neither preview has zoom controls', async () => {
+  for (const step of [1, 2]) {
+    const html = await renderCalibration(step, () => {});
+    assert.doesNotMatch(html, /切换预览缩放|--preview-zoom|<button[^>]*>\s*(100|200)%/);
+    for (const key of ['ArrowLeft', 'Space', 'ArrowRight']) {
+      assert.equal(html.includes(`aria-keyshortcuts="${key}"`), step === 2);
+    }
+  }
+});
+
+test('comparison shortcuts toggle once per Space press and pause on frame changes', async () => {
+  let dialog;
+  await renderCalibration(1, value => { dialog = value; });
+  const press = (key, options = {}) => {
+    const event = { key, preventDefault() { this.defaultPrevented = true; }, ...options };
+    dialog.onPreviewKeydown(event);
+    return event.defaultPrevented;
+  };
+  assert.ok(!press(' '));
+  dialog.compare();
+  assert.ok(press(' '));
+  assert.ok(press(' ', { repeat: true }));
+  assert.equal(dialog.playing.value, true);
+  assert.ok(!press('ArrowRight', { metaKey: true }));
+  assert.ok(press('ArrowLeft'));
+  assert.equal(dialog.playing.value, false);
+  assert.equal(dialog.frameIndex.value, 1);
+  assert.ok(press('ArrowRight'));
+  assert.equal(dialog.frameIndex.value, 0);
+});
+
+test('trim checks every selected animation before offering either export mode', async () => {
+  const ids = ['hero/idle', 'hero/walk'];
+  const idle = { projectId: ids[0], status: 'fallback', frameCount: 2 };
+  const walk = { projectId: ids[1], status: 'available', frameCount: 3 };
+  const missing = { projectId: ids[1], status: 'unavailable', frameCount: 0 };
+  const bridge = createScriptedPyWebViewBridge({
+    check_projects_for_trim: [
+      { resolve: [idle, missing] },
+      { resolve: [{ ...missing, projectId: ids[0] }, missing] },
+      { reject: new Error('offline') },
+      { resolve: [idle, walk] },
+    ],
+  });
+  let dialog;
+  const initial = await renderCalibration(0, value => { dialog = value; }, ids);
+  assert.doesNotMatch(initial, /trim-match|trim-direct/);
+  const renderStatus = () => renderCalibration(0, value => {
+    for (const name of ['total', 'unavailableIds', 'checkFailed']) value[name].value = dialog[name].value;
+  }, ids);
+  for (const expected of [[ids[1]], ids]) {
+    await dialog.checkSelection();
+    assert.deepEqual(dialog.unavailableIds.value, expected);
+    const warning = await renderStatus();
+    assert.match(warning, /当前抠图方式下没有可导出的帧.*步骤 02.*切换到已有结果的抠图方式.*hero\/walk.*重新选择/s);
+    assert.doesNotMatch(warning, /trim-match|trim-direct/);
+  }
+  await dialog.checkSelection();
+  const failed = await renderStatus();
+  assert.match(failed, /无法检查/);
+  assert.doesNotMatch(failed, /trim-match|trim-direct/);
+  await dialog.checkSelection();
+  const ready = await renderStatus();
+  assert.match(ready, /5 帧/);
+  assert.match(ready, /trim-match/);
+  assert.match(ready, /trim-direct/);
+  assert.ok(bridge.calls.every(call => call.method === 'check_projects_for_trim'));
+});

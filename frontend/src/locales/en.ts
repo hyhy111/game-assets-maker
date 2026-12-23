@@ -853,10 +853,12 @@ export default {
     pause: 'Pause',
     retry: 'Retry',
     background: 'Change preview background',
-    zoom: 'Toggle preview zoom',
     current: 'Frame {n}',
   },
   batchTrim: {
+    unavailableSelection: 'The current cutout method has no frames to export for these animations. In Step 02, switch to a method with existing results or run the current method.',
+    reselect: 'Change selection',
+    checkFailed: 'Could not check the selected animations for cutout frames. Please try again.',
     title: 'Batch Trim',
     subtitle: 'Batch crop transparent margins from multiple projects',
     roleSelection: '{total} animation(s) · {selected} selected',

@@ -29,12 +29,54 @@
           </button>
         </header>
         <div
-          v-if="!step"
+          v-if="!step && (total === null || unavailableIds.length)"
+          class="space-y-4 p-5"
+        >
+          <template v-if="unavailableIds.length">
+            <p role="alert">
+              {{ t('batchTrim.unavailableSelection') }}
+            </p>
+            <ul class="max-h-48 space-y-1 overflow-y-auto rounded-lg bg-dark-bg p-3 text-gray-300">
+              <li
+                v-for="id in unavailableIds"
+                :key="id"
+                class="break-all"
+              >
+                {{ id }}
+              </li>
+            </ul>
+            <div class="flex justify-end">
+              <Button @click="close">
+                {{ t('batchTrim.reselect') }}
+              </Button>
+            </div>
+          </template>
+          <div
+            v-else-if="checkFailed"
+            class="flex items-center justify-between gap-3"
+          >
+            <p role="alert">
+              {{ t('batchTrim.checkFailed') }}
+            </p>
+            <Button @click="checkSelection">
+              {{ t('common.refresh') }}
+            </Button>
+          </div>
+          <p
+            v-else
+            role="status"
+            class="text-gray-300"
+          >
+            {{ t('common.loading') }}
+          </p>
+        </div>
+        <div
+          v-else-if="!step"
           class="space-y-4 p-5"
         >
           <p class="break-all">
             {{ roleName }}　·　{{ t('calibration.count', { count: projectIds.length }) }}
-            <span v-if="total !== null">　·　{{ t('calibration.frames', { count: total }) }}</span>
+            <span>　·　{{ t('calibration.frames', { count: total }) }}</span>
           </p>
           <button
             class="choice border-primary/50 bg-primary/10 text-primary"
@@ -84,22 +126,13 @@
                 <h3 class="truncate">
                   {{ step === 1 ? referenceLabel : current.name }}
                 </h3>
-                <div class="flex items-center gap-2">
-                  <button
-                    :title="t('calibration.zoom')"
-                    class="w-12 text-gray-300"
-                    @click="zoom = zoom === 1 ? 2 : 1"
-                  >
-                    {{ zoom * 100 }}%
-                  </button>
-                  <button
-                    :aria-label="t('calibration.background')"
-                    class="rounded bg-white/10 p-1.5"
-                    @click="background = (background + 1) % 3"
-                  >
-                    <Contrast class="h-4 w-4" />
-                  </button>
-                </div>
+                <button
+                  :aria-label="t('calibration.background')"
+                  class="rounded bg-white/10 p-1.5"
+                  @click="background = (background + 1) % 3"
+                >
+                  <Contrast class="h-4 w-4" />
+                </button>
               </div>
               <div
                 class="stage relative flex-1 overflow-hidden"
@@ -166,7 +199,7 @@
                   </Button>
                 </div>
                 <Loader2
-                  v-else-if="pending"
+                  v-else-if="pending && !previewReady"
                   class="absolute bottom-3 right-3 h-5 w-5 animate-spin text-primary"
                 />
               </div>
@@ -176,13 +209,18 @@
               >
                 <button
                   :aria-label="t('calibration.prev')"
+                  class="control-tooltip"
+                  :data-tooltip="t('player.previousFrame')"
+                  aria-keyshortcuts="ArrowLeft"
                   @click="move(-1)"
                 >
                   <SkipBack class="h-4 w-4" />
                 </button>
                 <button
                   :aria-label="t(playing ? 'calibration.pause' : 'calibration.play')"
-                  class="rounded-full bg-white/10 p-2"
+                  class="control-tooltip rounded-full bg-white/10 p-2"
+                  :data-tooltip="t(playing ? 'player.pause' : 'player.play')"
+                  aria-keyshortcuts="Space"
                   @click="playing = !playing"
                 >
                   <Pause
@@ -195,6 +233,9 @@
                 </button>
                 <button
                   :aria-label="t('calibration.nextFrame')"
+                  class="control-tooltip"
+                  :data-tooltip="t('player.nextFrame')"
+                  aria-keyshortcuts="ArrowRight"
                   @click="move(1)"
                 >
                   <SkipForward class="h-4 w-4" />
@@ -377,7 +418,7 @@
             <Button
               v-else
               :loading="busy"
-              :disabled="!preview || previewFailed || pending || !enabled.length || !strength"
+              :disabled="!previewReady || !enabled.length || !strength"
               @click="submit"
             >
               {{ t(busy ? 'calibration.exporting' : 'calibration.output') }}
@@ -390,7 +431,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/vue';
 import { ChevronsLeftRight, Contrast, FolderOutput, Loader2, Palette, Pause, Play, SkipBack, SkipForward, X } from 'lucide-vue-next';
 import { useI18n } from 'vue-i18n';
@@ -406,6 +447,8 @@ const emit = defineEmits<{ close: []; export: [calibration?: TrimCalibration] }>
 const { t } = useI18n();
 const step = ref(0);
 const total = ref<number | null>(null);
+const checkFailed = ref(false);
+const unavailableIds = ref<string[]>([]);
 const loading = ref(false);
 const loadFailed = ref(false);
 const actions = ref<Action[]>([]);
@@ -421,12 +464,11 @@ const current = computed(() => available.value[actionIndex.value]);
 const frameIndex = ref(0);
 const enabled = ref<string[]>([]);
 const strength = ref(100);
-const zoom = ref(1);
 const background = ref(0);
 const divider = ref(50);
 const playing = ref(false);
 const pending = ref(false);
-const preview = ref<TrimPreview>();
+const preview = ref<TrimPreview & { calibrationKey: string }>();
 const previewFailed = ref(false);
 const retry = ref(0);
 
@@ -450,15 +492,31 @@ const calibration = computed<TrimCalibration>(() => ({
   strength: strength.value / 100,
   skipped: props.projectIds.filter(id => !enabled.value.includes(id)),
 }));
+// Another frame can load in the background while the displayed calibration is still valid.
+const calibrationKey = computed(() => JSON.stringify(calibration.value));
+const previewReady = computed(() => !!preview.value && preview.value.calibrationKey === calibrationKey.value);
 
-onMounted(async () => {
+async function checkSelection() {
+  total.value = null;
+  unavailableIds.value = [];
+  checkFailed.value = false;
   try {
     const statuses = await api.batchTrim.checkProjects(props.projectIds);
+    const usable = new Set(statuses
+      .filter(item => (item.status === 'available' || item.status === 'fallback') && item.frameCount > 0)
+      .map(item => item.projectId));
+    unavailableIds.value = props.projectIds.filter(id => !usable.has(id));
     total.value = statuses.reduce((sum, item) => sum + item.frameCount, 0);
   } catch {
-    // A missing count must not block the existing direct export.
+    checkFailed.value = true;
   }
+}
+
+onMounted(() => {
+  void checkSelection();
+  window.addEventListener('keydown', onPreviewKeydown);
 });
+onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown));
 
 async function start() {
   step.value = 1;
@@ -495,6 +553,23 @@ function move(delta: number) {
   frameIndex.value = (frameIndex.value + delta + count) % count;
 }
 
+function onPreviewKeydown(event: KeyboardEvent) {
+  if (step.value !== 2 || props.busy || !current.value || event.defaultPrevented || event.isComposing
+    || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const target = event.target;
+  if (target && target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) {
+    // Keep arrow keys on the slider, but allow playback after dragging it.
+    if (event.key !== ' ' || !target.matches('input[type="range"]')) return;
+  }
+  if (event.key === ' ') {
+    event.preventDefault();
+    if (!event.repeat) playing.value = !playing.value;
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault();
+    move(event.key === 'ArrowLeft' ? -1 : 1);
+  }
+}
+
 function close() {
   if (!props.busy) emit('close');
 }
@@ -524,6 +599,7 @@ watch([step, actionIndex, frameIndex, strength, enabled, retry], (_, previous, c
   const action = current.value;
   const key = action.frames[frameIndex.value].key;
   const options = calibration.value;
+  const optionsKey = calibrationKey.value;
   let stale = false;
   previewFailed.value = false;
   pending.value = true;
@@ -531,9 +607,10 @@ watch([step, actionIndex, frameIndex, strength, enabled, retry], (_, previous, c
   const timer = window.setTimeout(async () => {
     try {
       const result = await api.batchTrim.previewColor(action.projectId, key, options);
-      if (!stale) preview.value = result;
+      if (!stale) preview.value = { ...result, calibrationKey: optionsKey };
     } catch {
       if (!stale) {
+        preview.value = undefined;
         previewFailed.value = true;
         playing.value = false;
       }
@@ -572,7 +649,6 @@ watch([playing, pending], (_, __, cleanup) => {
 }
 .stage img {
   @apply absolute inset-0 h-full w-full object-contain;
-  transform: scale(v-bind(zoom));
 }
 .checker {
   background: repeating-conic-gradient(#303033 0 25%, #29292c 0 50%) 0 0 / 24px 24px;

@@ -780,6 +780,9 @@ export default {
     }
   },
   "batchTrim": {
+    "unavailableSelection": "Con il metodo di rimozione dello sfondo attuale, queste animazioni non hanno fotogrammi esportabili. Modifica la selezione o torna al passaggio 02 e scegli un metodo con risultati disponibili. Se necessario, rimuovi prima lo sfondo.",
+    "reselect": "Modifica selezione",
+    "checkFailed": "Impossibile verificare i fotogrammi senza sfondo. Riprova.",
     "title": "Batch Trim",
     "subtitle": "Tagliere i margini trasparenti delle colture da più progetti",
     "roleSelection": "{total} animazione(i) · {selected} selezionato",

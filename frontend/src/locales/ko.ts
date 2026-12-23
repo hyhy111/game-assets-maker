@@ -780,6 +780,9 @@ export default {
     }
   },
   "batchTrim": {
+    "unavailableSelection": "다음 애니메이션은 현재 배경 제거 방식으로 내보낼 수 있는 프레임이 없습니다. 다시 선택하거나 02단계에서 기존 결과가 있는 방식으로 전환하세요. 아직 배경을 제거하지 않았다면 먼저 제거하세요.",
+    "reselect": "다시 선택",
+    "checkFailed": "배경 제거 결과를 확인할 수 없습니다. 다시 시도하세요.",
     "title": "일괄 자르기",
     "subtitle": "여러 프로젝트에서 대량 투명 마진",
     "roleSelection": "{total} 애니메이션(s) · {selected} 선택",
