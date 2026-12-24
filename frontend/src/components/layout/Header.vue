@@ -86,6 +86,9 @@
           :subscribe-title="subscribeTitle"
           :expiry-text="expiryText"
           :subscribe-error="subscribeError"
+          :can-purchase="canPurchase"
+          :checking-purchase="checking"
+          @open="refreshAvailability"
           @subscribe="goSubscribe"
           @logout="handleLogout"
         />
@@ -162,7 +165,9 @@ import { useBillingStore } from '@/stores/billing';
 import { useUpdateStore } from '@/stores/updates';
 import { api } from '@/api';
 import LanguageMenu from './LanguageMenu.vue';
-import { openSubscriptionPage } from '@/composables/useSubscriptionPage';
+import { NETWORK_ERROR } from '@/api/http';
+import { openSubscriptionPage, PURCHASE_UNAVAILABLE, useSubscriptionAvailability } from '@/composables/useSubscriptionPage';
+import { session } from '@/region';
 import { decideActivationRefresh } from '@/window-activation';
 import CreditDetailPopover from './CreditDetailPopover.vue';
 
@@ -257,8 +262,15 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange);
 });
 
+const { canPurchase, checking, refreshAvailability, invalidate } = useSubscriptionAvailability();
 const subscribeError = ref('');
+let openingEpoch: number | null = null;
 let subscribeErrorTimer: ReturnType<typeof setTimeout> | null = null;
+
+watch(session, () => {
+  subscribeError.value = '';
+  subOpenedAt.value = 0;
+});
 
 function showSubscribeError(msg: string) {
   subscribeError.value = msg;
@@ -267,14 +279,26 @@ function showSubscribeError(msg: string) {
 }
 
 async function goSubscribe() {
+  const epoch = session.value;
+  if (!canPurchase.value || openingEpoch === epoch) return;
+  openingEpoch = epoch;
   try {
     await openSubscriptionPage();
+    if (session.value !== epoch) return;
     subscribeError.value = '';
     // 记录开窗时间；用户付完款关窗回来后 focus 刷新余额与订阅状态
     subOpenedAt.value = Date.now();
   } catch (e) {
+    if (session.value !== epoch) return;
     const msg = e instanceof Error ? e.message : String(e);
-    showSubscribeError(msg === 'NETWORK_ERROR' ? t('common.networkError') : msg);
+    if (msg === PURCHASE_UNAVAILABLE) {
+      invalidate();
+      subscribeError.value = '';
+      return;
+    }
+    showSubscribeError(msg === NETWORK_ERROR ? t('auth.networkError') : t('auth.requestFailed'));
+  } finally {
+    if (openingEpoch === epoch) openingEpoch = null;
   }
 }
 

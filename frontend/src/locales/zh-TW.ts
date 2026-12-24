@@ -157,6 +157,7 @@ export default {
     "emptyAction": "去訂閱或購買積分包"
   },
   "auth": {
+    "requestFailed": "無法完成請求，請稍後再試。",
     "loginTitle": "登入",
     "registerTitle": "註冊",
     "email": "郵箱",

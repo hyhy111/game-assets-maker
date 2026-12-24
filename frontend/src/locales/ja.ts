@@ -157,6 +157,7 @@ export default {
     "emptyAction": "パックを購読または購入"
   },
   "auth": {
+    "requestFailed": "リクエストを処理できませんでした。しばらくしてからもう一度お試しください。",
     "loginTitle": "ログイン",
     "registerTitle": "新規登録",
     "email": "メールアドレス",

@@ -157,6 +157,7 @@ export default {
     "emptyAction": "Abonnez-vous ou achetez un pack"
   },
   "auth": {
+    "requestFailed": "Impossible de traiter votre demande. Veuillez réessayer plus tard.",
     "loginTitle": "Se connecter",
     "registerTitle": "Créer un compte",
     "email": "E-mail",

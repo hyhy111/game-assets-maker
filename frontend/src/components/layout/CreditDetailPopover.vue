@@ -17,6 +17,8 @@ import CreditBucketRow from './CreditBucketRow.vue';
 import { useCreditUsageStore } from '@/stores/creditUsage';
 
 const props = withDefaults(defineProps<{
+  canPurchase: boolean;
+  checkingPurchase: boolean;
   email?: string;
   userInitial?: string;
   subscribeLabel?: string;
@@ -33,6 +35,7 @@ const props = withDefaults(defineProps<{
 });
 
 const emit = defineEmits<{
+  (e: 'open'): void;
   (e: 'subscribe'): void;
   (e: 'logout'): void;
 }>();
@@ -49,10 +52,11 @@ const availableLabel = computed(() => billingStore.totalAvailable === null
   : billingStore.totalAvailable.toLocaleString(locale.value));
 const subscriptionActionLabel = computed(() => props.subscribeLabel || t('header.subscribe'));
 const subscriptionActionTitle = computed(() => props.subscribeTitle || subscriptionActionLabel.value);
+const purchaseStatus = computed(() => props.checkingPurchase ? t('common.loading') : t('auth.purchaseUnavailable'));
 const accountAriaLabel = computed(() => [
   props.email || t('auth.loggedInAs'),
   `${t('header.creditBalance')} ${availableLabel.value}`,
-  subscriptionActionTitle.value,
+  props.canPurchase ? subscriptionActionTitle.value : '',
 ].filter(Boolean).join(' · '));
 
 function bonusDetail(bucketId: string) {
@@ -60,6 +64,7 @@ function bonusDetail(bucketId: string) {
 }
 
 function onOpen() {
+  emit('open');
   billingStore.refreshAccount();
   void creditUsage.refresh();
 }
@@ -120,9 +125,11 @@ function onLogout() {
     >
       <PopoverPanel
         class="absolute right-0 z-50 mt-2 max-h-[calc(100vh-5rem)] w-[350px] max-w-[calc(100vw-1rem)] origin-top-right overflow-y-auto rounded-xl border border-dark-border bg-dark-surface shadow-lg shadow-black/50 focus:outline-none"
-        @vue:mounted="onOpen"
       >
-        <div class="flex items-center gap-3 border-b border-dark-border px-4 py-3">
+        <div
+          class="flex items-center gap-3 border-b border-dark-border px-4 py-3"
+          @vue:mounted="onOpen"
+        >
           <span
             class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-dark-bg"
             aria-hidden="true"
@@ -172,9 +179,9 @@ function onLogout() {
               </p>
             </div>
             <span
-              v-if="currentRegion === 'US'"
+              v-if="!canPurchase"
               class="text-xs text-gray-400"
-            >{{ t('auth.purchaseUnavailable') }}</span>
+            >{{ purchaseStatus }}</span>
             <button
               v-else
               type="button"
@@ -203,7 +210,7 @@ function onLogout() {
             {{ t('billing.empty') }}
           </p>
           <button
-            v-if="currentRegion === 'CN'"
+            v-if="canPurchase"
             type="button"
             class="mt-3 rounded-lg border border-primary/40 px-4 py-1.5 text-xs text-primary transition-colors hover:bg-primary/10"
             data-test="credit-empty-subscribe"

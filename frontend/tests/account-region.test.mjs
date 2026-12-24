@@ -18,6 +18,7 @@ async function setup(entries = {}) {
     set_platform_config: Array.from({ length: 15 }, () => ({ resolve: { success: true } })),
     decrypt_credential: [{ resolve: JSON.stringify({ email: 'sample@example.org', password: 'fixture' }) }],
     encrypt_credential: [{ resolve: 'sealed' }],
+    open_subscription_window: [{ resolve: true }],
   });
   setActivePinia(createPinia());
   const region = await loadFrontendModule('/src/region.ts');
@@ -117,7 +118,7 @@ test('invalid recommendation, network failure, then US suggestion', async () => 
   assert.equal(region.currentRegion.value, 'US');
 });
 
-test('US session never populates old keys or opens checkout, survives restart', async () => {
+test('US session keeps its own keys and blocks checkout when the flag is missing', async () => {
   const { auth, region, bridge } = await setup();
   region.rememberRegion('US');
   const calls = [];
@@ -136,6 +137,131 @@ test('US session never populates old keys or opens checkout, survives restart', 
   assert.equal(storage.get('gam:us:v1:auth:logged-out'), '1');
   assert.equal(storage.get('gam:us:v1:auth:credentials'), 'sealed');
 });
+
+const usCheckout = 'https://us.forfunerai.com/subscription/index.html';
+const usConfig = { url: usCheckout, purchaseEnabled: true };
+const windowCalls = bridge => bridge.calls.filter(c => c.method === 'open_subscription_window');
+
+test('CN menu stays available without a flag check and ignores the US gate', async () => {
+  const { bridge, auth } = await setup({ 'gam:auth:token': 'cn', 'gam:locale': 'zh-CN' });
+  globalThis.fetch = async () => ok({ user: { userId: '7' } });
+  await auth.init();
+  const page = await loadFrontendModule('/src/composables/useSubscriptionPage.ts');
+  const { canPurchase, refreshAvailability } = page.useSubscriptionAvailability();
+  let count = 0;
+  globalThis.fetch = async () => {
+    count++;
+    return ok({ url: 'https://cn.forfunerai.com/subscription/', purchaseEnabled: false });
+  };
+  await refreshAvailability();
+  assert.equal(canPurchase.value, true);
+  assert.equal(count, 0);
+  await page.openSubscriptionPage();
+  assert.equal(count, 1);
+  assert.deepEqual(windowCalls(bridge)[0].args, ['https://cn.forfunerai.com/subscription/?lang=zh#token=cn']);
+});
+
+test('US checkout checks availability twice and opens the isolated English page with a fragment token', async () => {
+  const { auth, bridge } = await setup({ 'gam:us:v1:auth:token': 'us+token&value', 'gam:locale': 'zh-CN' });
+  globalThis.fetch = async () => ok({ user: { userId: '7' } });
+  await auth.init();
+  const page = await loadFrontendModule('/src/composables/useSubscriptionPage.ts');
+  const { canPurchase, refreshAvailability } = page.useSubscriptionAvailability();
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push([url, init.cache, init.redirect, init.headers.get('Authorization')]);
+    return ok(usConfig);
+  };
+  assert.equal(canPurchase.value, false);
+  await refreshAvailability();
+  assert.equal(canPurchase.value, true);
+  assert.deepEqual(windowCalls(bridge), []);
+  await page.openSubscriptionPage();
+  assert.deepEqual(requests, Array(2).fill([
+    'https://us.forfunerai.com/api/app/config/subscription-page-url', 'no-store', 'error', 'Bearer us+token&value',
+  ]));
+  assert.deepEqual(windowCalls(bridge), [{
+    method: 'open_subscription_window',
+    args: [usCheckout + '?lang=en#token=us%2Btoken%26value'],
+  }]);
+});
+
+test('US checkout requires top-level boolean true and the exact same-region HTTPS endpoint', async () => {
+  const { bridge } = await setup({ 'gam:us:v1:auth:token': 'us' });
+  const page = await loadFrontendModule('/src/composables/useSubscriptionPage.ts');
+  const { canPurchase, refreshAvailability } = page.useSubscriptionAvailability();
+  const denied = [
+    { data: usConfig }, { purchaseEnabled: true }, { url: usCheckout },
+    ...[null, 1, false, 'true'].map(purchaseEnabled => ({ ...usConfig, purchaseEnabled })),
+    ...[
+      'https://cn.forfunerai.com/subscription/index.html',
+      'https://www.forfunerai.com/subscription/index.html',
+      'https://ffnapp.forfunerai.com/subscription/index.html',
+      'https://us.forfunerai.com.invalid.example/subscription/index.html',
+      'https://user@us.forfunerai.com/subscription/index.html',
+      'http://us.forfunerai.com/subscription/index.html',
+      'https://us.forfunerai.com/subscription/',
+      usCheckout + '?redirect=elsewhere', usCheckout + '#token=other',
+    ].map(url => ({ ...usConfig, url })),
+  ];
+  for (const config of denied) {
+    globalThis.fetch = async () => ok(config);
+    await refreshAvailability();
+    assert.equal(canPurchase.value, false);
+    await assert.rejects(page.openSubscriptionPage(), /unavailable/);
+  }
+  assert.deepEqual(windowCalls(bridge), []);
+});
+
+test('late US availability cannot override a closed gate or authorize a subsequent click', async () => {
+  const { bridge } = await setup({ 'gam:us:v1:auth:token': 'us' });
+  const page = await loadFrontendModule('/src/composables/useSubscriptionPage.ts');
+  const { canPurchase, checking, refreshAvailability } = page.useSubscriptionAvailability();
+  let finish;
+  globalThis.fetch = () => new Promise(resolve => { finish = resolve; });
+  const slow = refreshAvailability();
+  assert.equal(checking.value, true);
+  globalThis.fetch = async () => ok({ ...usConfig, purchaseEnabled: false });
+  await refreshAvailability();
+  finish(ok(usConfig));
+  await slow;
+  assert.equal(checking.value, false);
+  assert.equal(canPurchase.value, false);
+  globalThis.fetch = async () => ok(usConfig);
+  await refreshAvailability();
+  assert.equal(canPurchase.value, true);
+  globalThis.fetch = async () => ok({ ...usConfig, purchaseEnabled: false });
+  await assert.rejects(page.openSubscriptionPage(), /unavailable/);
+  globalThis.fetch = async () => { throw Error('offline'); };
+  await refreshAvailability();
+  assert.equal(canPurchase.value, false);
+  assert.deepEqual(windowCalls(bridge), []);
+});
+
+for (const change of ['logout', 'account switch', 'region switch and return', 'token replacement']) {
+  test('late US checkout is discarded after ' + change, async () => {
+    const { auth, region, bridge } = await setup({ 'gam:us:v1:auth:token': 'old-us' });
+    const page = await loadFrontendModule('/src/composables/useSubscriptionPage.ts');
+    const { canPurchase, refreshAvailability } = page.useSubscriptionAvailability();
+    const pending = [];
+    globalThis.fetch = () => new Promise(resolve => pending.push(resolve));
+    const availability = refreshAvailability();
+    const checkout = page.openSubscriptionPage();
+    globalThis.fetch = async () => ok({ token: 'new-us', user: { userId: '8' } });
+    if (change === 'logout') await auth.logout();
+    if (change === 'account switch') await auth.login('new@example.org', 'fixture');
+    if (change === 'region switch and return') {
+      region.rememberRegion('CN');
+      region.rememberRegion('US');
+    }
+    if (change === 'token replacement') storage.set('gam:us:v1:auth:token', 'different');
+    for (const finish of pending) finish(ok(usConfig));
+    await assert.rejects(checkout, /Session changed/);
+    await availability;
+    assert.equal(canPurchase.value, false);
+    assert.deepEqual(windowCalls(bridge), []);
+  });
+}
 
 test('conflicting tokens stop recovery', async () => {
   const { auth, region } = await setup({ 'gam:auth:token': 'cn', 'gam:us:v1:auth:token': 'us' });

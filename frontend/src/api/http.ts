@@ -161,8 +161,9 @@ async function request<T>(path: string, init: RequestInit, options: InternalOpti
   return body as T;
 }
 
-export function httpGet<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  return request<T>(path, { method: 'GET' }, options);
+export function httpGet<T>(path: string, options: RequestOptions & { cache?: RequestCache } = {}): Promise<T> {
+  const { cache, ...requestOptions } = options;
+  return request<T>(path, { method: 'GET', cache }, requestOptions);
 }
 
 export function httpPost<T>(path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {

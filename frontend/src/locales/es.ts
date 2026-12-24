@@ -157,6 +157,7 @@ export default {
     "emptyAction": "Suscríbete o compra un paquete"
   },
   "auth": {
+    "requestFailed": "No se pudo completar la solicitud. Vuelve a intentarlo más tarde.",
     "loginTitle": "Iniciar sesión",
     "registerTitle": "Registrarse",
     "email": "Correo electrónico",

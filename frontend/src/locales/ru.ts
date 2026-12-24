@@ -157,6 +157,7 @@ export default {
     "emptyAction": "Подписаться или купить пакет"
   },
   "auth": {
+    "requestFailed": "Не удалось выполнить запрос. Повторите попытку позже.",
     "loginTitle": "Войти",
     "registerTitle": "Регистрация",
     "email": "Эл. почта",
