@@ -122,10 +122,15 @@ def test_seedance_startup_keeps_aged_media_with_legacy_retention(tmp_path, runti
     task = repository.create_draft(SeedanceRequest(first_frame=source, prompt="keep me"))
     old = datetime.now(UTC) - timedelta(days=180)
     task = _succeeded_task(repository, task, finished_at=old.isoformat())
+    # An incomplete result would trigger download recovery instead of testing retention.
+    video = _video_bytes(tmp_path / "remote.mp4")
+    transport = FakeDownloadTransport({"https://downloads.example/video.mp4": video})
+    task = ResultDownloader(repository, transport).download_task(task)
     files = [
         _write_image(repository.resolve_asset(task.local_id, f"output/{name}"))
         for name in ("thumbnail.jpg", "continuation_frame.png", "returned_last_frame.png")
     ]
+    files.append(repository.resolve_asset(task.local_id, task.output_paths["video"]))
     for path in files:
         utime(path, (old.timestamp(), old.timestamp()))
     expected = [path.read_bytes() for path in files]

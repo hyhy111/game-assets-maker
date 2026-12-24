@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestServer } from './vite-test-server.mjs';
 
 const storage = new Map();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -11,11 +11,7 @@ Object.defineProperty(globalThis, 'localStorage', {
   },
 });
 
-const vite = await createServer({
-  appType: 'custom',
-  logLevel: 'silent',
-  server: { middlewareMode: true },
-});
+const vite = await createTestServer();
 
 after(() => vite.close());
 

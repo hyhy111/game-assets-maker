@@ -781,6 +781,9 @@ export default {
     }
   },
   "batchTrim": {
+    "unavailableSelection": "Estas animações não têm quadros para exportar com o método atual de remoção de fundo. Altere a seleção ou volte à etapa 02 e escolha um método que já tenha resultados. Se ainda não removeu o fundo, faça isso nessa etapa.",
+    "reselect": "Alterar seleção",
+    "checkFailed": "Não foi possível verificar os quadros sem fundo. Tente novamente.",
     "title": "Lote aparar",
     "subtitle": "Margens transparentes de vários projetos.",
     "roleSelection": "{total} animação(s) · {selected} selecionado",

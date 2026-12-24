@@ -12,9 +12,8 @@ import pytest
 from src.utils.agent_launcher import install_agent_launcher, register_packaged_agent_launcher
 
 
+@pytest.mark.windows
 def test_windows_launcher_forwards_arguments_output_exit_code_and_environment(tmp_path, monkeypatch):
-    if sys.platform != "win32":
-        pytest.skip("Requires Windows command and PowerShell runtimes")
     root = tmp_path / "用户's data & space"
     monkeypatch.setenv("GAM_DATA_ROOT", str(root))
     monkeypatch.setenv("GAM_CONFIG", str(root / "custom-config.json"))
@@ -82,6 +81,7 @@ def test_mac_launcher_quotes_bundle_paths_and_preserves_arguments(tmp_path, monk
         assert launcher.stat().st_mode & 0o100
 
 
+@pytest.mark.installed
 @pytest.mark.parametrize("platform", ["win32", "darwin"])
 @pytest.mark.parametrize("entrypoint", ["gui", "cli"])
 def test_installed_entrypoints_register_launcher_outside_bundle(tmp_path, platform, entrypoint, repo_root):

@@ -1,8 +1,22 @@
 """Public offline GPU preparation contract."""
 
+import sys
+from types import SimpleNamespace
+
 import pytest
 
 from backend.core.gpu_runtime import activate_runtime, runtime_status
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def windows_runtime(monkeypatch):
+    """Exercise the Windows wheel validation path with local, offline components."""
+    from backend.core import gpu_runtime
+
+    windows = SimpleNamespace(platform="win32", version_info=sys.version_info, maxsize=sys.maxsize)
+    monkeypatch.setattr(gpu_runtime, "sys", windows)
 
 
 def test_windows_bundle_uses_runtime_beside_executable_and_honors_override(monkeypatch, tmp_path):
@@ -26,16 +40,14 @@ def test_windows_bundle_uses_runtime_beside_executable_and_honors_override(monke
 
 
 @pytest.mark.parametrize("mutation", ["delete", "wrong_digest", "wrong_size"])
+@pytest.mark.usefixtures("windows_lite_model")
 def test_gpu_adapter_rejects_changed_model_before_sending_frame(monkeypatch, tmp_path, mutation):
-    import sys
-
     import onnxruntime
 
     from backend.api.process_api import ProcessAPI
     from backend.core import birefnet_onnx, gpu_runtime
     from tests.test_onnx_model_workflow import wait_ready
 
-    monkeypatch.setattr("sys.platform", "win32")
     monkeypatch.setenv("GAM_DATA_ROOT", str(tmp_path))
     monkeypatch.setenv("GAM_DATA_MODE", "installed")
     digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -73,6 +85,7 @@ def test_gpu_adapter_rejects_changed_model_before_sending_frame(monkeypatch, tmp
 
 
 @pytest.mark.parametrize("preparation_phase", ["ready", "downloading", "failed"])
+@pytest.mark.usefixtures("windows_lite_model")
 def test_lite_uses_task_device_snapshot_and_closes_worker(monkeypatch, tmp_path, preparation_phase):
     import time
 
@@ -84,13 +97,12 @@ def test_lite_uses_task_device_snapshot_and_closes_worker(monkeypatch, tmp_path,
 
     monkeypatch.setenv("GAM_DATA_ROOT", str(tmp_path))
     monkeypatch.setenv("GAM_DATA_MODE", "installed")
-    monkeypatch.setattr("sys.platform", "win32")
     project = tmp_path / "hero/idle"
     (project / "cache").mkdir(parents=True)
     frames = project / "output/01_frames"
     frames.mkdir(parents=True)
     for index in range(2):
-        Image.new("RGBA", (24, 16), "green").save(frames / f"{index}.png")
+        Image.new("RGBA", (24, 16), "green").save(frames / f"frame_{index:06d}.png")
     ready = False
     calls = []
     closed = []
@@ -135,7 +147,7 @@ def test_lite_uses_task_device_snapshot_and_closes_worker(monkeypatch, tmp_path,
             assert api.get_task_status(task)["status"] == "completed"
             assert api.get_task_status(task)["execution_device"] == device
             assert calls[-2:] == [(device, model), (device, model)]
-            with Image.open(project / "output/02_no_bg/1.png") as result:
+            with Image.open(project / "output/02_no_bg/frame_000001.png") as result:
                 assert result.size == (24, 16) and result.getpixel((0, 0))[3] == alpha
             assert api.get_step_params("hero/idle", 2)["result_model"] == model
         assert len(closed) == 1
@@ -143,6 +155,7 @@ def test_lite_uses_task_device_snapshot_and_closes_worker(monkeypatch, tmp_path,
         api.shutdown()
 
 
+@pytest.mark.usefixtures("windows_runtime")
 def test_incomplete_cache_does_not_enable_gpu_or_remove_cpu(monkeypatch, tmp_path):
     monkeypatch.setenv("GAM_DATA_ROOT", str(tmp_path / "中文 用户"))
     result = activate_runtime(cache_dir=tmp_path / "empty")
@@ -153,10 +166,6 @@ def test_incomplete_cache_does_not_enable_gpu_or_remove_cpu(monkeypatch, tmp_pat
 
 
 def test_worker_process_failure_is_reported_and_process_closed(tmp_path):
-    import sys
-
-    import pytest
-
     from backend.core.gpu_runtime import GPURuntimeError, GPUWorker
 
     with (
@@ -167,6 +176,7 @@ def test_worker_process_failure_is_reported_and_process_closed(tmp_path):
     assert worker.process.poll() is not None
 
 
+@pytest.mark.usefixtures("windows_runtime")
 def test_cancelled_preparation_preserves_cache_and_cpu(monkeypatch, tmp_path):
     import threading
 
@@ -179,10 +189,7 @@ def test_cancelled_preparation_preserves_cache_and_cpu(monkeypatch, tmp_path):
 
 
 def test_worker_cancellation_terminates_blocked_native_process(tmp_path):
-    import sys
     import threading
-
-    import pytest
 
     from backend.core.gpu_runtime import GPURuntimeError, GPUWorker
 
@@ -194,6 +201,7 @@ def test_worker_cancellation_terminates_blocked_native_process(tmp_path):
         assert worker.process.poll() is not None
 
 
+@pytest.mark.usefixtures("windows_runtime", "windows_lite_model")
 def test_public_process_api_reports_component_failure_without_blocking_model(monkeypatch, tmp_path):
     import time
 
@@ -213,6 +221,7 @@ def test_public_process_api_reports_component_failure_without_blocking_model(mon
         api.shutdown()
 
 
+@pytest.mark.usefixtures("windows_runtime")
 def test_checked_archive_cannot_escape_preparation_directory(monkeypatch, tmp_path):
     import hashlib
     import zipfile
@@ -241,6 +250,7 @@ def test_checked_archive_cannot_escape_preparation_directory(monkeypatch, tmp_pa
     assert not list((tmp_path / "user data").rglob("escaped.txt"))
 
 
+@pytest.mark.usefixtures("windows_runtime")
 def test_complete_size_with_wrong_digest_is_never_unpacked(monkeypatch, tmp_path):
     from backend.core import gpu_runtime
 
@@ -263,6 +273,7 @@ def test_complete_size_with_wrong_digest_is_never_unpacked(monkeypatch, tmp_path
     assert not (tmp_path / "user").exists()
 
 
+@pytest.mark.usefixtures("windows_runtime")
 def test_ready_runtime_detects_same_size_damage(monkeypatch, tmp_path):
     import hashlib
     import json

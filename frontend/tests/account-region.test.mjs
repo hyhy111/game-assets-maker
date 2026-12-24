@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPinia, setActivePinia } from 'pinia';
-import { createScriptedPyWebViewBridge, loadFrontendModule, closeFrontendHarness } from './scripted-pywebview-bridge.mjs';
+import { createScriptedPyWebViewBridge, frontendServer, loadFrontendModule, closeFrontendHarness } from './scripted-pywebview-bridge.mjs';
 
 afterEach(closeFrontendHarness);
 const storage = new Map();
@@ -26,34 +26,39 @@ async function setup(entries = {}) {
   return { region, auth: useAuthStore(), bridge };
 }
 
-test('CN migration keeps legacy sessions until logout or 401 and remembers new sessions', async () => {
+test('default test server ignores inherited developer API settings', async t => {
   const previous = process.env.VITE_APP_API_BASE_URL;
-  const cn = 'https://cn.forfunerai.com/api';
-  const old = 'https://ffnapp.forfunerai.com';
-  process.env.VITE_APP_API_BASE_URL = cn;
-  try {
-    const { region, auth } = await setup({ 'gam:auth:token': 'old', 'gam:auth:credentials': 'sealed' });
-    const urls = [];
-    globalThis.fetch = async url => {
-      urls.push(url);
-      return urls.length === 1 ? ok({ code: 401 }) : ok({ token: 'new', user: { userId: '7' } });
-    };
-    assert.equal(region.apiBase(), old);
-    await auth.init();
-    assert.equal(urls[0], old + '/getInfo');
-    assert.equal(urls[1], cn + '/login');
-    assert.equal(auth.token, 'new');
-    assert.equal(storage.get('gam:auth:issuer'), cn);
-    assert.equal(region.apiBase(), cn);
-    await auth.logout();
-    assert.equal(region.apiBase(), cn);
-    assert.equal(storage.has('gam:auth:issuer'), false);
-    storage.set('gam:auth:token', 'stale');
-    assert.equal(region.apiBase(), cn);
-  } finally {
+  t.after(() => {
     if (previous === undefined) delete process.env.VITE_APP_API_BASE_URL;
     else process.env.VITE_APP_API_BASE_URL = previous;
-  }
+  });
+  process.env.VITE_APP_API_BASE_URL = 'https://developer.invalid/api';
+  const { region } = await setup();
+  assert.equal(region.apiBase(), 'http://127.0.0.1:8081');
+});
+
+test('CN migration keeps legacy sessions until logout or 401 and remembers new sessions', async () => {
+  const cn = 'https://cn.forfunerai.com/api';
+  const old = 'https://ffnapp.forfunerai.com';
+  await frontendServer(cn);
+  const { region, auth } = await setup({ 'gam:auth:token': 'old', 'gam:auth:credentials': 'sealed' });
+  const urls = [];
+  globalThis.fetch = async url => {
+    urls.push(url);
+    return urls.length === 1 ? ok({ code: 401 }) : ok({ token: 'new', user: { userId: '7' } });
+  };
+  assert.equal(region.apiBase(), old);
+  await auth.init();
+  assert.equal(urls[0], old + '/getInfo');
+  assert.equal(urls[1], cn + '/login');
+  assert.equal(auth.token, 'new');
+  assert.equal(storage.get('gam:auth:issuer'), cn);
+  assert.equal(region.apiBase(), cn);
+  await auth.logout();
+  assert.equal(region.apiBase(), cn);
+  assert.equal(storage.has('gam:auth:issuer'), false);
+  storage.set('gam:auth:token', 'stale');
+  assert.equal(region.apiBase(), cn);
 });
 
 // v1.0.4 and v1.0.5 both use these three storage keys and set_platform_config(base_url, token).
@@ -404,29 +409,30 @@ test('authentication views share a selector and changing region invalidates old 
 });
 
 test('delayed bridge sync serializes logout ahead of next identity', async t => {
-  const { region, auth } = await setup({ 'gam:auth:token': 'cn' });
-  await new Promise(resolve => setImmediate(resolve));
-  let release;
+  const { region, auth, bridge } = await setup({ 'gam:auth:token': 'cn' });
+  await t.waitFor(() => assert.ok(bridge.calls.some(c => c.method === 'set_platform_config')));
+  const pending = Promise.withResolvers();
   const { calls } = createScriptedPyWebViewBridge({
     set_platform_config: [
-      { resolve: () => new Promise(resolve => { release = resolve; }) },
+      { resolve: () => pending.promise },
       ...Array.from({ length: 10 }, () => ({ resolve: { success: true } })),
     ],
   });
+  const syncCalls = () => calls.filter(c => c.method === 'set_platform_config').map(c => c.args);
   globalThis.fetch = async () => ok({ user: { userId: '7' }, token: 'us' });
   await auth.init();
-  await new Promise(resolve => setImmediate(resolve));
+  await t.waitFor(() => assert.equal(syncCalls()[0]?.[1], 'cn'));
   await auth.logout();
   region.rememberRegion('US');
   await auth.login('sample@example.org', 'fixture');
-  assert.equal(calls.length, 1);
+  assert.equal(syncCalls().length, 1);
   assert.equal(region.platformReady.value, false);
-  release({ success: true });
+  pending.resolve({ success: true });
   await t.waitFor(() => assert.equal(region.platformReady.value, true));
-  const sync = calls.map(c => c.args);
+  const sync = syncCalls();
   assert.equal(sync[0][1], 'cn');
   assert.equal(sync[1][1], null);
-  assert.equal(sync.at(-1)[1], 'us');
+  assert.deepEqual(sync.at(-1), ['https://us.forfunerai.com/api', 'us', '7']);
   assert.equal(sync.every(([base, token]) => !token || base.includes('us.forfunerai.com') === (token === 'us')), true);
   assert.equal(region.platformReady.value, true);
 });

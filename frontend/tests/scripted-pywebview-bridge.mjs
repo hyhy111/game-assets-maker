@@ -1,14 +1,11 @@
-import { createServer } from 'vite';
+import { createTestServer } from './vite-test-server.mjs';
 
 let vite;
 let restoreWindow;
 
-async function frontendServer() {
-  vite ??= await createServer({
-    appType: 'custom',
-    logLevel: 'silent',
-    server: { middlewareMode: true },
-  });
+export async function frontendServer(apiBase) {
+  if (vite && apiBase) throw new Error('Configure the test API before loading modules');
+  vite ??= await createTestServer(apiBase);
   return vite;
 }
 

@@ -41,6 +41,7 @@ from backend.core.step_sources import (
     AI_LAYER_MODEL,
     Step2Inputs,
     current_frame_fingerprint,
+    output_preview_fps,
     parameter_lock,
     source_identity,
     step2_inputs,
@@ -862,8 +863,7 @@ class ProcessAPI:
         saved = config.get(f"step{step}", {})
         params = {**self.DEFAULT_STEP_PARAMS.get(step, {}), **saved}
         if step in (2, 3):
-            # Older projects can contain different rates for the two output previews.
-            params["fps"] = config.get("step2", {}).get("fps") or config.get("step3", {}).get("fps") or 10
+            params["fps"] = output_preview_fps(config)
         if step == 2 and params.get("model") not in {*background_models(), AI_LAYER_MODEL}:
             params["model"] = load_app_config()["processing"]["background_model"]
         if step == 2 and is_birefnet(params.get("model")) and "defringe_enabled" not in saved:

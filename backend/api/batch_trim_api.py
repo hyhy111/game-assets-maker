@@ -22,7 +22,7 @@ from backend.api.project_paths import (
 )
 from backend.api.trim_color import TRIM_IMAGE_EXTENSIONS, TrimColors
 from backend.core.color_calibration import ColorMapping
-from backend.core.step_sources import step2_source, step3_source_matches
+from backend.core.step_sources import export_step_config, output_preview_fps, step2_source, step3_source_matches
 from src.utils.app_config import default_projects_root
 
 
@@ -182,15 +182,22 @@ class BatchTrimAPI:
         max_bottom = max(f["bbox"][3] for f in frames_data)
         return min_left, min_top, max_right, max_bottom
 
-    def _export_audio_clips(
+    def _export_animation_metadata(
         self,
         project_id: str,
         source_dir: Path,
         output_dir: Path,
         exported_source_files: list[str],
     ) -> dict[str, Any]:
-        """Export timeline Audio Clips as WAV files beside the animation frames."""
+        """Keep the exported playback rate independent of audio availability and source FPS."""
         _, action, project_path = self._get_project_info(project_id)
+        config = export_step_config(project_path)
+        animation_fps = output_preview_fps(config)
+        if exported_source_files:
+            (output_dir / "_animation.json").write_text(
+                json.dumps({"version": 1, "animation_fps": animation_fps}, indent=2), encoding="utf-8"
+            )
+
         timeline_path = project_path / "cache" / "audio_timeline.json"
         source_wav = project_path / "cache" / "01_audio" / "source.wav"
         if not timeline_path.exists() or not source_wav.exists():
@@ -203,8 +210,6 @@ class BatchTrimAPI:
             if not clips or source_fps <= 0:
                 return {"count": 0, "skipped": len(clips), "errors": []}
 
-            config_path = project_path / "cache" / "steps_config.json"
-            config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
             step1 = config.get("step1", {})
             start_frame = int(step1.get("start_frame", 0))
             frame_interval = max(1, int(step1.get("frame_interval", 1)))
@@ -282,7 +287,7 @@ class BatchTrimAPI:
                     "version": 1,
                     "project_id": project_id,
                     "source_fps": source_fps,
-                    "animation_fps": step1.get("fps"),
+                    "animation_fps": animation_fps,
                     "frame_interval": frame_interval,
                     "clips": manifest_clips,
                 }
@@ -380,7 +385,7 @@ class BatchTrimAPI:
             if failed_frames:
                 result["failedFrames"] = failed_frames
 
-            audio = self._export_audio_clips(project_id, source_dir, output_dir, exported_source_files)
+            audio = self._export_animation_metadata(project_id, source_dir, output_dir, exported_source_files)
             self._add_audio_export_result(result, audio)
 
             return result
@@ -513,7 +518,7 @@ class BatchTrimAPI:
             if failed_frames:
                 result["failedFrames"] = failed_frames
 
-            audio = self._export_audio_clips(project_id, source_dir, output_dir, exported_source_files)
+            audio = self._export_animation_metadata(project_id, source_dir, output_dir, exported_source_files)
             self._add_audio_export_result(result, audio)
 
             return result

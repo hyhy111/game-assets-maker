@@ -128,6 +128,45 @@ def test_permission_revocation_and_source_are_checked_after_dispatch(config_path
     assert server.operations.status("queued")["error"]["code"] == code
 
 
+@pytest.mark.parametrize("kind", ["image", "video"])
+@pytest.mark.parametrize("source", ["api-key", "forfuner-ai"])
+def test_planned_generation_uses_only_approved_source(config_path, monkeypatch, tmp_path, kind, source):
+    from test_agent_navigation import BrowserWindow
+
+    from backend.agent_control.server import AgentControlServer
+    from src.agent_tools.ui_client import AgentUIClient
+    from src.cli.agent import _build_parser, run
+
+    api = API()
+    api.save_cli_generation_enabled(True, True)
+    operations = AgentControlServer(BrowserWindow(), api=api, port=0).operations
+    operations.timeout = 0
+    calls = []
+
+    def create(data, actual):
+        calls.append((data, actual))
+        return {"success": True, "task" if kind == "video" else "batch": {"local_id": "fixture"}}
+
+    def operation(_client, request):
+        assert request["operation"] == "generation.submit_checked"
+        return operations.execute(request)
+
+    monkeypatch.setattr(AgentUIClient, "operation", operation)
+    monkeypatch.setattr(api, "seedream_create_batch" if kind == "image" else "seedance_create_task", create)
+    path = tmp_path / "request.json"
+    path.write_text('{"prompt":"test"}')
+    args = ["generation", kind, "--request-json", str(path), "--request-id", "planned", "--expected-source", "api-key"]
+    run(_build_parser().parse_args(args))
+    result = api.agent_submit_generation("planned", source)
+    assert api.agent_submit_generation("planned", source) == result
+    if source == "api-key":
+        assert result["success"]
+        assert calls == [({"prompt": "test"}, source)]
+    else:
+        assert result["error"]["code"] == "GENERATION_SOURCE_MISMATCH"
+        assert not calls
+
+
 def test_submitted_task_is_recoverable_without_browser_ack(config_path, monkeypatch, tmp_path):
     from PIL import Image
     from test_agent_navigation import BrowserWindow

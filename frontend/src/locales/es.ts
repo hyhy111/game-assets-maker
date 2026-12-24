@@ -781,6 +781,9 @@ export default {
     }
   },
   "batchTrim": {
+    "unavailableSelection": "No hay fotogramas para exportar con el método actual de eliminación de fondo en estas animaciones. Cambia la selección o vuelve al paso 02 y elige un método con resultados disponibles. Si aún no has eliminado el fondo, hazlo allí.",
+    "reselect": "Cambiar selección",
+    "checkFailed": "No se pudieron comprobar los fotogramas sin fondo. Inténtalo de nuevo.",
     "title": "Batch Trim",
     "subtitle": "Margenes transparentes de cultivos de lotes de múltiples proyectos",
     "roleSelection": "{total} animación(s) · {selected} seleccionada",

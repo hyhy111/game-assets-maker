@@ -1,3 +1,4 @@
+import { createTestServer } from './vite-test-server.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, test } from 'node:test';
@@ -83,7 +84,7 @@ test('Seedream create page with regenerate query does not auto-submit', async ()
 
 // Verify the duplicateBatchSequence helper from seedream-ui.ts directly.
 test('duplicateBatchSequence returns circle numbers for matching params', async () => {
-  const server = await import('vite').then(v => v.createServer({ appType: 'custom', logLevel: 'silent', server: { middlewareMode: true } }));
+  const server = await createTestServer();
   try {
     const mod = await server.ssrLoadModule('/src/seedream-ui.ts');
     const batches = [
@@ -100,7 +101,7 @@ test('duplicateBatchSequence returns circle numbers for matching params', async 
 });
 
 test('duplicateBatchSequence returns empty for unique params', async () => {
-  const server = await import('vite').then(v => v.createServer({ appType: 'custom', logLevel: 'silent', server: { middlewareMode: true } }));
+  const server = await createTestServer();
   try {
     const mod = await server.ssrLoadModule('/src/seedream-ui.ts');
     const batches = [
@@ -115,7 +116,7 @@ test('duplicateBatchSequence returns empty for unique params', async () => {
 });
 
 test('duplicateBatchSequence prefers backend-provided sequence', async () => {
-  const server = await import('vite').then(v => v.createServer({ appType: 'custom', logLevel: 'silent', server: { middlewareMode: true } }));
+  const server = await createTestServer();
   try {
     const mod = await server.ssrLoadModule('/src/seedream-ui.ts');
     const batches = [

@@ -5,6 +5,8 @@ import pytest
 
 from backend.core import cuda_compatibility
 
+pytestmark = pytest.mark.unit
+
 
 @pytest.mark.parametrize(
     ("capability", "version", "state"),

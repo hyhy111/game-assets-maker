@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.installed
+
 OVERRIDE_ENV_VARS = (
     "GAM_CONFIG",
     "GAM_DATA_MODE",

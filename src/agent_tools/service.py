@@ -416,7 +416,9 @@ class AgentWorkflowService:
             }
         )
 
-    def generation_submit(self, kind: str, request: dict[str, Any], request_id: str | None = None) -> dict[str, Any]:
+    def generation_submit(
+        self, kind: str, request: dict[str, Any], request_id: str | None = None, expected_source: str | None = None
+    ) -> dict[str, Any]:
         from uuid import uuid4
 
         if kind == "video":
@@ -424,13 +426,17 @@ class AgentWorkflowService:
                 validate_video_duration(request.get("duration", 5))
             except ValidationError as error:
                 return error_response("generation.submit", error.code, str(error), {"field": error.field})
+        payload = {"kind": kind, "request": request}
+        if expected_source is not None:
+            payload["expected_source"] = expected_source
         client = AgentUIClient(host=self.ui_client.host, port=self.ui_client.port, timeout=15)
         return client.operation(
             {
                 "request_id": request_id or str(uuid4()),
-                "operation": "generation.submit",
+                # Older control servers must reject guarded submissions instead of ignoring the constraint.
+                "operation": "generation.submit_checked" if expected_source is not None else "generation.submit",
                 "projects_root": str(self._storage_locations.projects_root),
-                "payload": {"kind": kind, "request": request},
+                "payload": payload,
             }
         )
 

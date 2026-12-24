@@ -283,6 +283,9 @@ def _build_parser() -> argparse.ArgumentParser:
     for kind in ("image", "video"):
         create = generation_subparsers.add_parser(kind, help="提交 AI 任务；须设置开启并取得当前对话首次确认")
         create.add_argument("--request-json", required=True, help="本地 JSON 请求文件")
+        create.add_argument(
+            "--expected-source", choices=("forfuner-ai", "api-key"), help="仅当界面计费渠道与授权一致时提交"
+        )
         create.add_argument("--request-id")
     seedream = subparsers.add_parser("seedream")
     seedream_subparsers = seedream.add_subparsers(dest="seedream_command", required=True)
@@ -525,7 +528,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     "generation.submit", "INPUT_INVALID", "Provide a readable JSON object request file"
                 )
             kind = args.generation_command if args.command == "generation" else "image"
-            return service.generation_submit(kind, request, args.request_id)
+            return service.generation_submit(kind, request, args.request_id, getattr(args, "expected_source", None))
 
         if args.command == "seedance":
             if args.seedance_command == "create":

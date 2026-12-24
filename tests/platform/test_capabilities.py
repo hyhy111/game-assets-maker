@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pytest
 from platform_test_helpers import FakeTransport, ajax_error, ajax_ok, reset_trace_logger
 
@@ -94,7 +97,8 @@ def test_capabilities_request_is_logged_without_token(monkeypatch, tmp_path):
 # --------------------------------------------------------------------------
 
 
-def test_capabilities_spec_excludes_disabled_rows():
+@pytest.mark.integration
+def test_capabilities_spec_excludes_disabled_rows(repo_root):
     """下架 = 把该模型的行全部置停用；能力清单只认 status='1'，故该模型随之消失。
 
     这是"下架"能生效的机制保证——客户端不需要任何额外逻辑，
@@ -102,13 +106,13 @@ def test_capabilities_spec_excludes_disabled_rows():
     """
     # 只有生效行会进入 selectEffectiveCapabilities（见 Mapper XML 的 where status='1'）。
     # 这里锁住"清单按 status 过滤"这一契约：若日后改成不过滤，下架会静默失效。
-    from pathlib import Path
-
-    xml = Path("../RuoYi-Vue/ruoyi-business/src/main/resources/mapper/business/AppGenPriceMapper.xml")
+    server = os.environ.get("GAM_TEST_FFN_SERVER")
+    root = Path(server) if server else repo_root.parent / "RuoYi-Vue"
+    xml = root / "ruoyi-business/src/main/resources/mapper/business/AppGenPriceMapper.xml"
     if not xml.is_file():
-        xml = Path("I:/heyang/code/RuoYi-Vue/ruoyi-business/src/main/resources/mapper/business/AppGenPriceMapper.xml")
-    if not xml.is_file():
-        pytest.skip("External RuoYi server mapper is not available in this checkout")
+        if server:
+            pytest.fail(f"Missing AppGenPriceMapper.xml under GAM_TEST_FFN_SERVER: {root}")
+        pytest.skip("Set GAM_TEST_FFN_SERVER to the local server checkout for the mapper contract")
     text = xml.read_text(encoding="utf-8")
     start = text.index('id="selectEffectiveCapabilities"')
     block = text[start : text.index("</select>", start)]

@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.skipif(
-    sys.platform != "darwin" or importlib.util.find_spec("WebKit") is None,
-    reason="Requires the macOS WebKit desktop renderer",
-)
+pytestmark = [
+    pytest.mark.macos,
+    pytest.mark.skipif(importlib.util.find_spec("WebKit") is None, reason="Requires the WebKit desktop renderer"),
+]
 
 
 def test_role_scrollbar_keeps_custom_width_and_native_scrolling():

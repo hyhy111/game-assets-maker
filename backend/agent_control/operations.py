@@ -69,6 +69,12 @@ class AgentOperations:
             return error_response(operation, "INPUT_INVALID", "request_id must be a non-empty string (max 128)")
         if not isinstance(operation, str):
             return error_response("unknown", "INPUT_INVALID", "Operation must be a string")
+        if operation == "generation.submit_checked":
+            payload = request.get("payload")
+            if not isinstance(payload, dict) or payload.get("expected_source") not in ("api-key", "forfuner-ai"):
+                return error_response(operation, "INPUT_INVALID", "A billing source is required")
+            operation = "generation.submit"
+            request = {**request, "operation": operation}
         if operation not in {
             "ui.navigate",
             "generation.submit",
@@ -106,7 +112,7 @@ class AgentOperations:
         if operation == "generation.permission":
             from src.utils.app_config import cli_generation_enabled
 
-            return success_response(operation, {"enabled": cli_generation_enabled()})
+            return success_response(operation, {"enabled": cli_generation_enabled(), "supports_expected_source": True})
         if operation == "credit.account":
             if self.api is None or not hasattr(self.api, "get_credit_account"):
                 return error_response(operation, "UI_NOT_RUNNING", "Desktop application is not ready")
@@ -408,6 +414,8 @@ class AgentOperations:
             result = {"success": False, "error": {"code": "CLI_GENERATION_DISABLED"}}
         elif source not in ("api-key", "forfuner-ai"):
             result = {"success": False, "error": {"code": "GENERATION_SOURCE_UNAVAILABLE"}}
+        elif payload.get("expected_source", source) != source:
+            result = {"success": False, "error": {"code": "GENERATION_SOURCE_MISMATCH"}}
         elif self.api is None:
             result = {"success": False, "error": {"code": "UI_NOT_RUNNING"}}
         else:

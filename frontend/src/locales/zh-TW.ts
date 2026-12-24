@@ -781,6 +781,9 @@ export default {
     }
   },
   "batchTrim": {
+    "unavailableSelection": "以下動作在目前的去背方式下沒有可匯出的影格。請回到步驟 02，切換至已有結果的去背方式，或使用目前的方式去背。",
+    "reselect": "重新選擇",
+    "checkFailed": "無法檢查所選動作的去背結果，請重試。",
     "title": "統一裁切",
     "subtitle": "批次裁剪多個專案的透明邊距",
     "roleSelection": "{total} 個動畫 · {selected} 已選",

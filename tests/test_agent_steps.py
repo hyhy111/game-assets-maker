@@ -1,6 +1,7 @@
 """Validate saved parameters through the public processing APIs."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -148,6 +149,47 @@ def test_invalid_manual_selection_preserves_previous_output(tmp_path, overrides)
     assert previous.read_bytes() == b"previous output"
 
 
+@pytest.mark.parametrize("mode", ["global", "individual"])
+def test_silent_trim_preserves_each_output_preview_rate(tmp_path, mode):
+    from PIL import Image
+
+    from backend.api.batch_trim_api import BatchTrimAPI
+
+    rates = {
+        "Idle": ({"step2": {"fps": 6}, "step3": {"fps": 14}}, 6),
+        "Walk": ({}, 10),
+        "Attack": ({"step3": {"fps": 15}}, 15),
+        "Legacy": ({}, 9),
+        "DamagedLegacy": ({}, 8),
+    }
+    for action, (params, _) in rates.items():
+        project = tmp_path / "hero" / action
+        cache = project / "cache"
+        cache.mkdir(parents=True)
+        (cache / "steps_config.json").write_text(json.dumps({"step1": {"fps": 30}, **params}))
+        if action == "Legacy":
+            (cache / "step2_params.json").write_text(json.dumps({"fps": 9}))
+        elif action == "DamagedLegacy":
+            (cache / "step2_params.json").write_text("{")
+            (cache / "step3_params.json").write_text(json.dumps({"fps": 8}))
+        source = project / "output" / "02_no_bg"
+        source.mkdir(parents=True)
+        Image.new("RGBA", (4, 4), "red").save(source / "frame_000000.png")
+
+    results = BatchTrimAPI(tmp_path).execute_trim({"projectIds": [f"hero/{a}" for a in rates], "mode": mode})
+    assert len(results) == len(rates)
+    for result in results:
+        assert result["status"] == "success"
+        output = Path(result["outputPath"])
+        assert json.loads((output / "_animation.json").read_text()) == {
+            "version": 1,
+            "animation_fps": rates[result["projectName"]][1],
+        }
+        assert not (output / "_audio_timeline.json").exists()
+        assert (output / "_frame_data.json").exists() == (mode == "individual")
+    assert "step2" not in json.loads((tmp_path / "hero/Legacy/cache/steps_config.json").read_text())
+
+
 def test_audio_export_uses_replaced_source_frames_and_skips_hidden_slots(tmp_path):
     import wave
 
@@ -161,11 +203,13 @@ def test_audio_export_uses_replaced_source_frames_and_skips_hidden_slots(tmp_pat
         json.dumps(
             {
                 "step1": {
+                    "fps": 30,
                     "start_frame": 1,
                     "end_frame": 10,
                     "frame_interval": 3,
                     "frame_overrides": {"4": 5, "7": 6},
-                }
+                },
+                "step2": {"fps": 12},
             }
         )
     )
@@ -188,7 +232,7 @@ def test_audio_export_uses_replaced_source_frames_and_skips_hidden_slots(tmp_pat
         (source / f"frame_{slot:06d}.png").touch()
     output = tmp_path / "export"
     output.mkdir()
-    result = BatchTrimAPI(tmp_path)._export_audio_clips(
+    result = BatchTrimAPI(tmp_path)._export_animation_metadata(
         "hero/idle",
         source,
         output,
@@ -196,6 +240,7 @@ def test_audio_export_uses_replaced_source_frames_and_skips_hidden_slots(tmp_pat
     )
     assert result == {"count": 1, "skipped": 0, "errors": []}
     manifest = json.loads((output / "_audio_timeline.json").read_text())
+    assert manifest["animation_fps"] == json.loads((output / "_animation.json").read_text())["animation_fps"] == 12
     assert manifest["clips"][0]["placement_frame"] == 1
 
 

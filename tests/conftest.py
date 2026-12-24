@@ -1,14 +1,67 @@
 import json
 import logging
 import os
+import re
 import shutil
+import sys
+import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw
+
+
+def pytest_configure(config):
+    # Processing modules resolve model and log locations during collection, before fixtures run.
+    workspace = tempfile.TemporaryDirectory(prefix="gam-collection-")
+    config.add_cleanup(workspace.cleanup)
+    env = pytest.MonkeyPatch()
+    config.add_cleanup(env.undo)
+    env.setenv("GAM_DATA_MODE", "dev")
+    env.setenv("GAM_DATA_ROOT", workspace.name)
+    env.setenv("GAM_CONFIG", str(Path(workspace.name) / "config.json"))
+
+
+@pytest.fixture
+def windows_lite_model(monkeypatch):
+    """Expose the Windows model and device policy without changing the host subprocess API."""
+    from backend.api import process_api
+    from src.utils import background_models
+
+    windows = SimpleNamespace(platform="win32")
+    monkeypatch.setattr(background_models, "sys", windows)
+    monkeypatch.setattr(process_api, "sys", windows)
+
+
+@pytest.fixture(autouse=True)
+def offline_seedance_transports(monkeypatch):
+    """Allow local manager setup while keeping the process-wide network guard intact."""
+    if os.environ.get("GAM_ZERO_COST") != "1":
+        return
+
+    from backend.seedance import client, downloader
+
+    class OfflineTransport:
+        def request(self, *args, **kwargs):
+            pytest.fail("Unexpected Seedance request in an offline test")
+
+        def download(self, *args, **kwargs):
+            pytest.fail("Unexpected Seedance download in an offline test")
+
+    monkeypatch.setattr(client, "UrllibTransport", OfflineTransport)
+    monkeypatch.setattr(downloader, "UrllibDownloadTransport", OfflineTransport)
+
+
+@pytest.fixture(autouse=True)
+def isolate_app_config(tmp_path, monkeypatch):
+    """Use disposable settings even when pytest is run directly in a development checkout."""
+    monkeypatch.delenv("GAM_DATA_MODE", raising=False)
+    monkeypatch.delenv("GAM_DATA_ROOT", raising=False)
+    monkeypatch.setenv("GAM_CONFIG", str(tmp_path / "test-config.json"))
 
 
 @pytest.fixture(autouse=True)
@@ -46,12 +99,14 @@ def repo_root() -> Path:
 
 
 def pytest_collection_modifyitems(config, items):
-    if config.option.markexpr:
-        return
-
+    run_full = re.search(r"\bfull\b", config.option.markexpr)
     skip_full = pytest.mark.skip(reason="full tests are skipped by default; run with -m full")
     for item in items:
-        if "full" in item.keywords:
+        if "windows" in item.keywords and sys.platform != "win32":
+            item.add_marker(pytest.mark.skip(reason="Requires native Windows APIs"))
+        if "macos" in item.keywords and sys.platform != "darwin":
+            item.add_marker(pytest.mark.skip(reason="Requires native macOS APIs"))
+        if "full" in item.keywords and not run_full:
             item.add_marker(skip_full)
 
 
