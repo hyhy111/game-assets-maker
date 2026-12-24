@@ -6,9 +6,10 @@
  */
 import { httpGet } from './http';
 
-/** 订阅落地页地址响应 */
+/** Both fields are top-level AjaxResult properties. Legacy nodes omit the flag. */
 export interface SubscriptionPageUrlResult {
   url: string;
+  purchaseEnabled?: boolean;
 }
 
 /** 积分桶明细 */
@@ -48,10 +49,8 @@ export interface SubscriptionStatus {
   queuedPeriods: number;
 }
 
-/** 获取订阅落地页 URL（匿名） */
-export async function fetchSubscriptionPageUrl(): Promise<string> {
-  const res = await httpGet<{ url: string }>('/app/config/subscription-page-url');
-  return res.url;
+export function fetchSubscriptionPageConfig(): Promise<SubscriptionPageUrlResult> {
+  return httpGet('/app/config/subscription-page-url', { cache: 'no-store' });
 }
 
 /** 积分账户（需登录）。http 层返回完整 AjaxResult，取 .data 解包 */

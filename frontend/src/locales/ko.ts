@@ -157,6 +157,7 @@ export default {
     "emptyAction": "구독하거나 팩을 구입"
   },
   "auth": {
+    "requestFailed": "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
     "loginTitle": "로그인",
     "registerTitle": "회원 가입",
     "email": "이메일",

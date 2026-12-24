@@ -157,6 +157,7 @@ export default {
     "emptyAction": "Đăng ký hoặc mua một gói"
   },
   "auth": {
+    "requestFailed": "Không thể hoàn tất yêu cầu. Vui lòng thử lại sau.",
     "loginTitle": "Đăng nhập",
     "registerTitle": "Đăng ký",
     "email": "Email",

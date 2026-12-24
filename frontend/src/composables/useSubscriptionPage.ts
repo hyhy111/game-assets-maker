@@ -1,27 +1,71 @@
-/**
- * useSubscriptionPage - 打开订阅落地页隔离窗口
- *
- * 流程：
- * 1. GET /app/config/subscription-page-url 拿到真实落地页地址（字典驱动，运营可换）
- * 2. token 拼进 URL fragment（#token=xxx）——fragment 不随请求发送到服务器，
- *    不会留在服务端日志；pywebview 隔离窗无 window.opener，postMessage 不可达，
- *    所以不用握手，落地页直接从 location.hash 读取 token
- * 3. 通过 pywebview 桥调 backend/main.py 的 open_subscription_window(url)
- *    以 js_api=None 开隔离窗（落地页拿不到 pywebview 桥，安全）
- *
- * 支付成功后的余额刷新：隔离窗与主窗无 postMessage 通道，由 Header.vue 在主窗
- * 重新聚焦时刷新（见 subOpenedAt + focus 监听）。
- *
- * 依赖 backend/main.py 暴露 open_subscription_window(url: str) -> bool。
- */
-import { fetchSubscriptionPageUrl } from '@/api/billing';
+import { computed, ref } from 'vue';
+import { fetchSubscriptionPageConfig, type SubscriptionPageUrlResult } from '@/api/billing';
+import { isLoggedOut } from '@/api/credentialVault';
 import { apiBase, currentRegion, session } from '@/region';
 import { getToken } from '@/api/http';
 import { isApiAvailable } from '@/api';
 import { subscriptionLanguage } from '@/locales/preferences';
 import { getLocale } from '@/locales';
 
-/** pywebview 桥动态调用（隔离窗开窗函数） */
+const US_SUBSCRIPTION_URL = 'https://us.forfunerai.com/subscription/index.html';
+export const PURCHASE_UNAVAILABLE = 'Purchases unavailable';
+
+function usCheckoutEnabled(config: SubscriptionPageUrlResult) {
+  return config.purchaseEnabled === true && config.url === US_SUBSCRIPTION_URL;
+}
+
+function checkoutSession() {
+  const epoch = session.value;
+  const region = currentRegion.value;
+  const token = getToken();
+  if (!token || isLoggedOut()) throw new Error('Session changed');
+  return {
+    epoch,
+    region,
+    currentToken() {
+      if (epoch !== session.value || region !== currentRegion.value || token !== getToken() || isLoggedOut()) {
+        throw new Error('Session changed');
+      }
+      return token;
+    },
+  };
+}
+
+/** Check each time the account menu opens. Only its latest request may enable the buttons. */
+export function useSubscriptionAvailability() {
+  const enabledEpoch = ref<number | null>(null);
+  const checkingEpoch = ref<number | null>(null);
+  const canPurchase = computed(() => currentRegion.value === 'CN' || enabledEpoch.value === session.value);
+  const checking = computed(() => checkingEpoch.value === session.value);
+  let request = 0;
+
+  function invalidate() {
+    request++;
+    enabledEpoch.value = null;
+    checkingEpoch.value = null;
+  }
+
+  async function refreshAvailability() {
+    invalidate();
+    if (currentRegion.value !== 'US') return;
+    const id = request;
+    try {
+      const checkout = checkoutSession();
+      checkingEpoch.value = checkout.epoch;
+      const config = await fetchSubscriptionPageConfig();
+      checkout.currentToken();
+      if (id === request && usCheckoutEnabled(config)) enabledEpoch.value = checkout.epoch;
+    } catch {
+      // The US entry stays disabled until the node explicitly enables it.
+    } finally {
+      if (id === request) checkingEpoch.value = null;
+    }
+  }
+
+  return { canPurchase, checking, refreshAvailability, invalidate };
+}
+
+/** The isolated window exposes only its close action. Header refreshes billing on focus. */
 async function callOpenWindow(url: string): Promise<void> {
   if (!isApiAvailable()) {
     throw new Error('PyWebView bridge not available');
@@ -40,20 +84,10 @@ async function callOpenWindow(url: string): Promise<void> {
   }
 }
 
-/** 打开订阅落地页（隔离窗）；token 经 URL fragment 交给落地页 */
-export async function openSubscriptionPage(): Promise<void> {
-  if (currentRegion.value === 'US') throw new Error('Purchases unavailable');
-  const epoch = session.value;
-  const url = await fetchSubscriptionPageUrl();
-  if (epoch !== session.value) throw new Error('Session changed');
+function cnSubscriptionTarget(url: string, language: string): URL {
   if (!url) {
     throw new Error('订阅页地址未配置');
   }
-  const token = getToken();
-  if (!token) {
-    throw new Error('请先登录');
-  }
-
   const target = new URL(url);
   const trusted = ['https://ffnapp.forfunerai.com', 'https://cn.forfunerai.com', 'https://www.forfunerai.com'];
   if (!trusted.includes(target.origin) || target.username || target.password
@@ -61,7 +95,6 @@ export async function openSubscriptionPage(): Promise<void> {
     || (target.hash && !/^#section=[\w-]+$/.test(target.hash)) || target.searchParams.has('token')) {
     throw new Error('Untrusted subscription URL');
   }
-  const language = subscriptionLanguage(getLocale());
   // Only migrate legacy checkout links for sessions using the new CN API.
   if (apiBase() === 'https://cn.forfunerai.com/api' && target.origin === 'https://ffnapp.forfunerai.com') {
     target.hostname = 'cn.forfunerai.com';
@@ -71,6 +104,18 @@ export async function openSubscriptionPage(): Promise<void> {
     // The official website proxies checkout and serves its English dictionary.
     target.hostname = 'www.forfunerai.com';
   }
+  return target;
+}
+
+/** Recheck the node at click time, even when the menu already showed an enabled button. */
+export async function openSubscriptionPage(): Promise<void> {
+  const checkout = checkoutSession();
+  const config = await fetchSubscriptionPageConfig();
+  const token = checkout.currentToken();
+  const us = checkout.region === 'US';
+  if (us && !usCheckoutEnabled(config)) throw new Error(PURCHASE_UNAVAILABLE);
+  const language = us ? 'en' : subscriptionLanguage(getLocale());
+  const target = us ? new URL(US_SUBSCRIPTION_URL) : cnSubscriptionTarget(config.url, language);
   target.searchParams.set('lang', language);
   // Keep the token in the fragment so it is absent from the HTTP request.
   target.hash = (target.hash ? target.hash + '&' : '') + 'token=' + encodeURIComponent(token);
