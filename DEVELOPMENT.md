@@ -36,7 +36,11 @@ Agent 控制服务优先使用本机 `8765` 端口；被占用时自动分配空
 
 ### 模型准备
 
-背景移除当前仅支持 U2Net（约 176 MB），模型权重不随仓库或发布包分发。安装版在步骤 2 提示下载，由用户选择来源并点击下载；有效模型就绪后可离线处理。源码开发可在仓库根目录提前下载：
+在 GAM 运行时，用 `gam-agent model status` 读取 BiRefNet 状态。源码开发用 `uv run python -m src.cli.agent model status`。加 `--load-local` 可以加载已有权重并等待最多 60 秒，不下载文件。查询成功后，`data.model.phase` 表示模型状态。Windows 的 `data.ready` 要求 Lite FP16 已加载、显卡和驱动兼容且 CUDA 组件已验证，macOS 只要求 BiRefNet 已加载。
+
+在兼容的 Windows 设备上，`gam-agent model prepare --source huawei` 优先用于中国大陆，其他地区用 `--source pypi`。每次调用启动一个异步阶段。缺少模型时先准备权重，等模型就绪后再调用一次准备 CUDA，最后用 `model status` 核对结果。
+
+BiRefNet 和 U²-Net 权重均可在步骤 02 下载，就绪后可离线处理。源码开发可在仓库根目录提前下载 U²-Net（约 176 MB）。
 
 ```bash
 uv run python scripts/download_models.py u2net
@@ -169,7 +173,11 @@ The local agent control service prefers port `8765` and automatically selects a 
 
 ### Models
 
-Background removal currently supports only U2Net (~176 MB). Model weights are not included in the repository or release package. In installed builds, step 2 prompts the user to select a source and download the model. Once ready, it supports offline processing. For source development, download it from the repository root:
+With GAM running, use `gam-agent model status` or `uv run python -m src.cli.agent model status` from source. Add `--load-local` to initialize existing weights and wait up to 60 seconds without downloading files. Check `data.model.phase` for model state. On Windows, `data.ready` requires a loaded Lite FP16 model, a compatible GPU and driver, and a verified CUDA runtime. On macOS, it requires a loaded BiRefNet model.
+
+On compatible Windows systems, `gam-agent model prepare --source huawei` uses the preferred sources for mainland China. Use `--source pypi` elsewhere. Each call starts one asynchronous stage. If the model needs preparation, wait for it to load before calling the command again for CUDA. Verify the result with `model status`.
+
+Download BiRefNet or U²-Net weights in step 02 for offline use. To prepare U²-Net (~176 MB) from source, run the following command from the repository root.
 
 ```bash
 uv run python scripts/download_models.py u2net

@@ -87,6 +87,8 @@ class AgentOperations:
             "step.set",
             "step.run",
             "step.status",
+            "model.status",
+            "model.prepare",
             "artifacts.list",
             "artifacts.read",
             "roles.list",
@@ -198,7 +200,7 @@ class AgentOperations:
                 return error_response(
                     operation, "INPUT_INVALID", "Layer restore requires image_path, layers_dir and out_dir"
                 )
-        elif operation.startswith(("step.", "artifacts.")) or operation in {
+        elif operation.startswith(("step.", "artifacts.", "model.")) or operation in {
             "roles.list",
             "animations.list",
             "batch.trim",
@@ -244,6 +246,10 @@ class AgentOperations:
             and self.api.storage_migration_state().get("restart_required") is True
         ):
             return error_response(operation, "RESTART_REQUIRED", "Restart the application after storage migration")
+        if operation in {"model.status", "model.prepare"}:
+            from backend.agent_control.models import model_operation
+
+            return model_operation(self.api, operation, payload, request.get("data_root"))
         if operation in {"batch.references", "batch.preview"}:
             from backend.agent_control.trim import inspect_trim
 

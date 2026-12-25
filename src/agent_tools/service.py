@@ -600,6 +600,32 @@ class AgentWorkflowService:
         path = Path(raw_path).expanduser()
         return (self.root / path).resolve() if not path.is_absolute() else path.resolve()
 
+    def model_operation(self, operation: str, payload: dict[str, Any], *, timeout: float = 30) -> dict[str, Any]:
+        from uuid import uuid4
+
+        client = AgentUIClient(host=self.ui_client.host, port=self.ui_client.port, timeout=timeout)
+        return client.operation(
+            {
+                "request_id": str(uuid4()),
+                "operation": operation,
+                "projects_root": str(self._storage_locations.projects_root),
+                "data_root": str(self.root),
+                "payload": payload,
+            }
+        )
+
+    def model_status(self, *, load_local: bool = False) -> dict[str, Any]:
+        deadline = time.monotonic() + 60
+        result = self.model_operation("model.status", {"load_local": load_local})
+        while load_local and result.get("ok") and result["data"]["model"]["phase"] == "initializing":
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.5:
+                result["warnings"].append("BiRefNet is still initializing. Check model status again later.")
+                break
+            time.sleep(0.5)
+            result = self.model_operation("model.status", {}, timeout=min(30, remaining - 0.5))
+        return result
+
     def doctor(self) -> dict[str, Any]:
         from backend.seedance.models import MODEL_CAPABILITIES
         from src.utils.ai_cache_paths import ai_cache_root

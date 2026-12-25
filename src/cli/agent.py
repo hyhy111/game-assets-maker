@@ -95,6 +95,16 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     subparsers.add_parser("doctor")
+    model = subparsers.add_parser("model", help="检查运行中 GAM 的 BiRefNet 和 CUDA 环境")
+    model_commands = model.add_subparsers(dest="model_command", required=True)
+    status = model_commands.add_parser("status", help="读取模型、显卡兼容性与 CUDA 就绪状态")
+    status.add_argument("--load-local", action="store_true", help="加载已有权重并等待最多 60 秒，不下载")
+    prepare = model_commands.add_parser("prepare", help="准备 BiRefNet 或 Windows CUDA，返回当前进度")
+    prepare.add_argument(
+        "--source",
+        choices=("huawei", "pypi"),
+        help="允许在兼容的 Windows 上下载模型及 CUDA 组件。省略时只加载已有模型",
+    )
     role_parser = subparsers.add_parser("roles", help="读取角色列表")
     role_parser.add_argument("--list", action="store_true")
     animation_parser = subparsers.add_parser("animations", help="按角色读取带稳定 ID 的动画列表")
@@ -410,6 +420,11 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     try:
         if args.command == "doctor":
             return service.doctor()
+
+        if args.command == "model":
+            if args.model_command == "status":
+                return service.model_status(load_local=args.load_local)
+            return service.model_operation("model.prepare", {"source": args.source} if args.source else {})
 
         if args.command == "project":
             if args.project_command == "list":
