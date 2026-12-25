@@ -99,3 +99,39 @@ def test_subscription_window_hides_titlebar_text_when_shown(monkeypatch):
     window.events.shown.handlers[0]()
 
     assert scheduled == [window]
+
+
+def test_only_windows_us_subscription_installs_payment_popup_handler(monkeypatch):
+    from backend import main, waffo_popup
+
+    api = main.API()
+    attached = []
+    monkeypatch.setattr(waffo_popup, "attach_payment_popups", attached.append)
+    us = "https://us.forfunerai.com/subscription/index.html?lang=en#token=test"
+    for platform, url, expected in [
+        ("win32", us.replace("us.", "cn."), False),
+        ("darwin", us, False),
+        ("win32", us.replace("ai.com/", "ai.com.example.org/"), False),
+        ("win32", us, True),
+    ]:
+        window = _SubscriptionWindow()
+        monkeypatch.setattr(sys, "platform", platform)
+        monkeypatch.setattr(main.webview, "create_window", lambda *a, **kw: window)
+        assert api.open_subscription_window(url)
+        for handler in window.events.loaded.handlers:
+            handler()
+        assert (window in attached) == expected
+
+
+def test_google_pay_popup_requires_exact_cashier_and_payment_hosts():
+    from backend.waffo_popup import _is_payment_popup
+
+    source = "https://cashier.waffo.com/example"
+    target = "https://pay.google.com/gp/p/ui/pay?ng=true#example"
+    assert _is_payment_popup(source, target)
+    assert _is_payment_popup(source, "https://pay.google.com/gp/p/loading")
+    assert not _is_payment_popup("https://other.example/", target)
+    for bad in ("http://pay.google.com/gp/p/loading", "https://pay.google.com/help",
+                "https://pay.google.com@evil.example/gp/p/loading",
+                "https://pay.google.com.evil.example/gp/p/ui/pay"):
+        assert not _is_payment_popup(source, bad)
