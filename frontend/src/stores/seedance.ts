@@ -4,6 +4,7 @@ import { session } from '@/region';
 import { api } from '@/api';
 import { SeedanceAsyncGuard, mergeTaskSnapshot, reconcileCurrentTask } from './seedance-async-state';
 import type {
+  ApiKeyProvider,
   SeedanceApiError,
   SeedanceCacheCleanResult,
   SeedanceCacheInfo,
@@ -367,10 +368,10 @@ export const useSeedanceStore = defineStore('seedance', () => {
     }
   }
 
-  async function testConnection(apiKey?: string): Promise<SeedanceDataResult<{ configured: true }> | null> {
+  async function testConnection(apiKey?: string, provider?: ApiKeyProvider): Promise<SeedanceDataResult<{ configured: true }> | null> {
     const ticket = beginOperation('connection');
     try {
-      const result = await api.seedance.testConnection(apiKey);
+      const result = await api.seedance.testConnection(apiKey, provider);
       if (!asyncGuard.isResourceCurrent(ticket)) return null;
       return result;
     } catch (caught) {

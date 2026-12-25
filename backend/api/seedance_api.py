@@ -39,7 +39,13 @@ from backend.seedance.models import SeedanceRequest, platform_model_id
 from backend.seedance.repository import TaskRepository
 from backend.seedance.validation import ValidationError, build_api_payload, validate_request
 from src.utils.ai_cache_paths import ai_cache_root, ai_video_cache_root
-from src.utils.app_config import load_app_config, public_app_config, save_app_config
+from src.utils.app_config import ark_settings_update, load_app_config, public_app_config, save_app_config
+from src.utils.ark_provider import (
+    api_key_provider,
+    configured_api_keys,
+    provider_api_key,
+    validate_provider,
+)
 from src.utils.storage_locations import StorageLocations
 from src.utils.system_paths import open_directory
 
@@ -488,20 +494,26 @@ class SeedanceAPI:
         try:
             if not isinstance(settings, dict):
                 raise ValueError("Seedance settings must be an object")
-            update = {key: value for key, value in settings.items() if key != "api_key_configured"}
+            update = ark_settings_update(settings)
             save_app_config({"seedance": update})
-            if not self._external_manager and {"api_key", "cache_dir"}.intersection(update):
-                self._replace_manager()
+            if {"api_key", "api_key_provider", "cache_dir"}.intersection(settings):
+                self.refresh_client()
             return {"success": True, "settings": self.get_settings()}
         except Exception as error:
             return self._error_response(error)
 
-    def test_connection(self, api_key: str | None = None) -> dict[str, Any]:
+    def refresh_client(self) -> None:
+        if not self._external_manager and self._manager is not None:
+            self._replace_manager()
+
+    def test_connection(self, api_key: str | None = None, provider: str | None = None) -> dict[str, Any]:
         draft_key = api_key.strip() if isinstance(api_key, str) else ""
         try:
-            key_to_test = draft_key or self._require_api_key()
+            settings = load_app_config()["seedance"]
+            selected = api_key_provider(settings) if provider is None else validate_provider(provider)
+            key_to_test = draft_key or self._require_api_key(selected)
             with audit_context():
-                self._new_client(key_to_test).list_tasks(page_size=1)
+                self._new_client(key_to_test, selected).list_tasks(page_size=1)
             return {"success": True, "data": {"configured": True}}
         except Exception as error:
             return self._error_response(error, secret=draft_key)
@@ -534,10 +546,11 @@ class SeedanceAPI:
             repository = TaskRepository(cache_root, account=self._account, domestic=self._domestic)
             platform = self._build_platform_video()
             self._manager = SeedanceTaskManager(
-                self._new_client(config["api_key"]),
+                self._new_client(provider_api_key(config), api_key_provider(config)),
                 repository,
                 ResultDownloader(repository),
                 CacheManager(repository, self._project_api),
+                client_for_provider=lambda provider: self._new_client(self._require_api_key(provider), provider),
                 platform=platform,
                 platform_downloader=(
                     ResultDownloader(repository, PlatformArtifactTransport(self._platform_client))
@@ -549,9 +562,9 @@ class SeedanceAPI:
             self._media_resolver = SeedanceMediaResolver(self._manager._repository)
         return self._manager
 
-    def _new_client(self, api_key: str) -> ArkClient:
+    def _new_client(self, api_key: str, provider: str) -> ArkClient:
         if self._client_factory is ArkClient:
-            return ArkClient(api_key, audit=ArkAudit())
+            return ArkClient(api_key, provider=provider, audit=ArkAudit())
         return self._client_factory(api_key)
 
     def _video_cache_root(self, config: dict[str, Any] | None = None) -> Path:
@@ -582,7 +595,9 @@ class SeedanceAPI:
             self.set_window(self._window)
 
     def _decorate_task(self, task: dict[str, Any]) -> dict[str, Any]:
-        decorated = self._redact_task_value(deepcopy(task), self._configured_api_key())
+        decorated = deepcopy(task)
+        for key in configured_api_keys(load_app_config()["seedance"]):
+            decorated = self._redact_task_value(decorated, key)
         local_id = decorated.get("local_id")
         if not isinstance(local_id, str):
             return decorated
@@ -658,9 +673,9 @@ class SeedanceAPI:
             raise ValidationError("source", "PLATFORM_NOT_CONFIGURED", "请先登录 ForFuner 账户")
         return self._platform_config
 
-    def _require_api_key(self) -> str:
-        api_key = load_app_config()["seedance"].get("api_key")
-        if not isinstance(api_key, str) or not api_key:
+    def _require_api_key(self, provider: str | None = None) -> str:
+        api_key = provider_api_key(load_app_config()["seedance"], provider)
+        if not api_key:
             raise ValidationError("api_key", "API_KEY_NOT_CONFIGURED", "Configure an API key before continuing")
         return api_key
 
@@ -686,7 +701,10 @@ class SeedanceAPI:
 
         token = self._platform_config.snapshot()[1] if self._platform_config else None
         error_id = record_exception(
-            "seedance", error, secrets=(self._configured_api_key(), token, secret), code=error_data["code"]
+            "seedance",
+            error,
+            secrets=(*configured_api_keys(load_app_config()["seedance"]), token, secret),
+            code=error_data["code"],
         )
         if error_data["message"] == "Unable to complete Seedance request":
             error_data["error_id"] = error_id
@@ -695,15 +713,11 @@ class SeedanceAPI:
 
     @staticmethod
     def _safe_text(message: str, secret: str = "") -> str:
-        api_key = SeedanceAPI._configured_api_key()
-        if (api_key and api_key in message) or (secret and secret in message):
+        if (secret and secret in message) or any(
+            key in message for key in configured_api_keys(load_app_config()["seedance"])
+        ):
             return "Unable to complete Seedance request"
         return message
-
-    @staticmethod
-    def _configured_api_key() -> str:
-        api_key = load_app_config()["seedance"].get("api_key")
-        return api_key if isinstance(api_key, str) else ""
 
     @staticmethod
     def _active_window() -> Any | None:

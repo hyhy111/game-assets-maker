@@ -317,7 +317,7 @@ test('anonymous detection respects timeout, invalid JSON and CN success', async 
   assert.equal(region.recommended.value, 'CN');
 });
 
-test('same email and ID, independent credits, membership, reset and logout', async () => {
+test('same email and ID, independent credits, membership, reset and logout', async t => {
   const { region, auth } = await setup({ 'gam:locale': 'en', 'gam:auth:logged-out': '1' });
   const { useBillingStore } = await loadFrontendModule('/src/stores/billing.ts');
   const billing = useBillingStore();
@@ -342,6 +342,8 @@ test('same email and ID, independent credits, membership, reset and logout', asy
   await region.discoverRegion();
   assert.equal(region.currentRegion.value, 'US');
   auth.afterPasswordReset();
+  // Finish the guest sync before teardown so retries cannot reach the next test's bridge.
+  await t.waitFor(() => assert.equal(region.platformReady.value, undefined));
   assert.equal(storage.has('gam:us:v1:auth:credentials'), false);
   assert.equal(storage.get('gam:auth:credentials'), 'sealed');
   assert.equal(storage.get('gam:locale'), 'en');
@@ -363,8 +365,7 @@ test('pending subscription and decrypted prefill are discarded on switch', async
   assert.equal(bridge.calls.some(c => c.method === 'open_subscription_window'), false);
 });
 
-test('authentication views share a selector and changing region invalidates old captcha submissions', async () => {
-  const { region, auth } = await setup({ 'gam:region:v1': 'CN' });
+async function createViewMount(en = {}) {
   const { createRenderer, ssrContextKey } = await import('vue');
   const { createI18n } = await import('vue-i18n');
   const { createRouter, createMemoryHistory } = await import('vue-router');
@@ -377,14 +378,164 @@ test('authentication views share a selector and changing region invalidates old 
   });
   const router = createRouter({ history: createMemoryHistory(), routes: [{path:'/', component:{}}] });
   await router.push('/');
-  const mount = async file => {
+  return async file => {
     const { default: view } = await loadFrontendModule('/src/' + file + '.vue');
     const app = renderer.createApp({ ...view, render: () => null });
-    app.use(pinia).use(router).use(createI18n({ legacy:false, locale:'en', messages:{ en:{} } }));
+    app.use(pinia).use(router).use(createI18n({ legacy:false, locale:'en', messages:{ en } }));
     app.provide(ssrContextKey, { modules:new Set() });
     app.mount({});
     return app;
   };
+}
+
+async function mountKeySettings(t, saved, script = {}) {
+  await setup({ 'gam:region:v1': 'US' });
+  const mount = await createViewMount((await loadFrontendModule('/src/locales/en.ts')).default);
+  const { calls } = createScriptedPyWebViewBridge({
+    seedance_get_settings: [{ resolve: saved }],
+    get_config: [{ resolve: { seedance: saved } }],
+    seedream_get_settings: [{ resolve: { success: true, settings: {} } }],
+    storage_get_settings: [{ resolve: { success: true, settings: { cache_dir: 'cache', project_dir: 'project' } } }],
+    ...script,
+  });
+  globalThis.window.performance = globalThis.performance;
+  const app = await mount('views/SeedanceSettings');
+  t.after(() => app.unmount());
+  const state = app._instance.setupState;
+  await t.waitFor(() => assert.equal(state.initialLoadComplete, true));
+  return { state, calls };
+}
+
+test('an international guest starts with BytePlus and tests only the selected provider, even before saving', async t => {
+  const pending = Promise.withResolvers();
+  const { state, calls } = await mountKeySettings(t, { api_key_configured: false }, {
+    seedance_test_connection: [{ resolve: () => pending.promise }, { resolve: { success: true } }],
+  });
+  assert.equal(state.draft.api_key_provider, 'byteplus');
+  assert.deepEqual(state.providerOptions, [
+    { value: 'volcengine', label: 'Volcengine Ark (Mainland China)' },
+    { value: 'byteplus', label: 'BytePlus ModelArk (International)' },
+  ]);
+  assert.equal(state.seedanceModelOptions[0].label, 'Dreamina Seedance 2.0');
+  assert.equal(state.seedreamModelOptions.find(option => option.value === 'pro').label, 'Dola Seedream 5.0 Pro');
+  state.apiKey = 'draft-intl';
+  const check = state.testConnection();
+  state.draft.api_key_provider = 'volcengine';
+  assert.equal(state.apiKey, '');
+  assert.equal(state.seedanceModelOptions[0].label, 'Seedance2.0');
+  pending.resolve({ success: true });
+  await check;
+  assert.equal(state.connectionResult, '');
+  await state.testConnection();
+  assert.ok(state.connectionResult);
+  state.draft.api_key_provider = 'byteplus';
+  assert.equal(state.connectionResult, '');
+  assert.deepEqual(calls.filter(c => c.method === 'seedance_test_connection').map(c => c.args),
+    [['draft-intl', 'byteplus'], ['', 'volcengine']]);
+  assert.ok(!calls.some(c => c.method.includes('save')));
+});
+
+test('a legacy key stays on Volcengine in the international region and another provider can be saved and cleared', async t => {
+  const both = { api_key_configured: true, api_key_provider: 'byteplus', configured_providers: ['volcengine', 'byteplus'] };
+  const { state, calls } = await mountKeySettings(t, { api_key_configured: true }, {
+    save_config: [{ resolve: true }],
+    seedance_save_settings: [
+      { resolve: { success: true, settings: both } },
+      { resolve: { success: true, settings: { ...both, api_key_configured: false, configured_providers: ['volcengine'] } } },
+    ],
+    seedream_save_settings: [{ resolve: { success: true, settings: {} } }],
+  });
+  assert.equal(state.draft.api_key_provider, 'volcengine');
+  assert.equal(state.providerConfigured, true);
+  state.draft.api_key_provider = 'byteplus';
+  assert.equal(state.providerConfigured, false);
+  assert.equal(state.hasUnsavedChanges, true);
+  state.apiKey = 'draft-intl';
+  assert.equal(await state.save(), true);
+  assert.equal(state.providerConfigured, true);
+  assert.equal(state.configStore.config.seedance.api_key_provider, 'byteplus');
+  assert.equal(state.apiKey, '');
+  await state.clearKey();
+  assert.equal(state.providerConfigured, false);
+  state.draft.api_key_provider = 'volcengine';
+  assert.equal(state.providerConfigured, true);
+  const [saved, cleared] = calls.filter(c => c.method === 'seedance_save_settings').map(c => c.args[0]);
+  assert.equal(saved.api_key_provider, 'byteplus');
+  assert.equal(saved.api_key, 'draft-intl');
+  assert.deepEqual(cleared, { api_key_provider: 'byteplus', api_key: null });
+});
+
+test('switching to a stored key with a storage change sends only the provider in one transaction', async t => {
+  const saved = { api_key_configured: true, api_key_provider: 'volcengine', configured_providers: ['volcengine', 'byteplus'] };
+  const { state, calls } = await mountKeySettings(t, saved, {
+    storage_save_settings: [{ resolve: { success: true, migration_required: false } }],
+    seedance_get_settings: [{ resolve: saved }, { resolve: { ...saved, api_key_provider: 'byteplus' } }],
+  });
+  assert.equal(state.draft.api_key_provider, 'volcengine');
+  state.draft.api_key_provider = 'byteplus';
+  assert.equal(state.providerConfigured, true);
+  state.apiKey = '  ';
+  state.storageDraft.project_dir = './project';
+  assert.equal(await state.save(), true);
+  const update = calls.find(c => c.method === 'storage_save_settings').args[0].seedance;
+  assert.equal(update.api_key_provider, 'byteplus');
+  assert.equal('api_key' in update || 'configured_providers' in update || 'api_key_configured' in update, false);
+  assert.ok(!calls.some(c => c.method === 'seedance_save_settings'));
+  assert.equal(state.configStore.config.seedance.api_key_provider, 'byteplus');
+});
+
+for (const kind of ['image', 'video']) {
+  test(`recent ${kind} history refreshes after account sync and ignores a late guest list`, async t => {
+    const { auth, bridge } = await setup({ 'gam:auth:token': 'fixture' });
+    await t.waitFor(() => assert.ok(bridge.calls.some(c => c.method === 'set_platform_config')));
+    const sync = Promise.withResolvers();
+    const guest = Promise.withResolvers();
+    const method = kind === 'image' ? 'seedream_list_batches' : 'seedance_list_tasks';
+    const key = kind === 'image' ? 'batches' : 'tasks';
+    const item = {
+      local_id: 'saved', source: 'forfuner-ai', request: { prompt: 'test', source: 'forfuner-ai' }, created_at: '2026-01-01',
+    };
+    const downloaded = { id: 'a'.repeat(32), kind, generated_id: item.local_id, imported_at: item.created_at };
+    const later = { id: 'b'.repeat(32), kind, generated_id: 'later', imported_at: '2026-01-02' };
+    const local = { local_id: 'local', request: { prompt: 'local', source: 'api-key' }, created_at: '2026-01-03' };
+    const { calls } = createScriptedPyWebViewBridge({
+      set_platform_config: [{ resolve: () => sync.promise }, { resolve: { success: true } }, { resolve: { success: true } }],
+      source_media_list: [{ resolve: [downloaded] }, { resolve: [downloaded, later] }],
+      [method]: [
+        { resolve: () => guest.promise },
+        { resolve: { success: true, [key]: [item] } },
+        { resolve: { success: true, [key]: [local] } },
+      ],
+    });
+    globalThis.fetch = async () => ok({ user: { userId: '7' } });
+    const { useAICreationStore } = await loadFrontendModule('/src/stores/aiCreation.ts');
+    useAICreationStore().setRecentFilter(kind);
+    const mount = await createViewMount();
+    const app = await mount('components/ai-creation/RecentGenerations');
+    t.after(() => app.unmount());
+    const state = app._instance.setupState;
+    await auth.init();
+    assert.equal(calls.filter(c => c.method === method).length, 1);
+    await t.waitFor(() => assert.equal(state.visibleItems[0]?.item?.id, downloaded.id));
+    sync.resolve({ success: true });
+    await t.waitFor(() => assert.equal(state.visibleItems[0]?.kind, kind));
+    guest.resolve({ success: true, [key]: [] });
+    await t.waitFor(() => assert.equal(state.loading, false));
+    assert.equal(state.visibleItems.length, 1);
+    assert.equal(state.visibleItems[0].group.items[0].local_id, 'saved');
+    assert.equal(calls.filter(c => c.method === 'source_media_list').length, 1);
+
+    auth.toGuest(false);
+    await t.waitFor(() => assert.deepEqual(
+      state.visibleItems.map(entry => entry.item?.id ?? entry.group.items[0].local_id),
+      [local.local_id, later.id, downloaded.id],
+    ));
+  });
+}
+
+test('authentication views share a selector and changing region invalidates old captcha submissions', async () => {
+  const { region, auth } = await setup({ 'gam:region:v1': 'CN' });
+  const mount = await createViewMount();
   const requests = [];
   globalThis.fetch = async url => { requests.push(url); return ok({ uuid: 'cn-code', captchaEnabled: true }); };
   const selector = await mount('components/RegionSelector');

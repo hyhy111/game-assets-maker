@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from backend.ark_audit import ArkAudit, provider_request_id, response_fields
+from src.utils.ark_provider import ARK_BASE_URLS, VOLCENGINE, provider_payload, validate_provider
 from src.utils.diagnostics import logged_urlopen, record_job_failure, record_network_error
 
-_TASKS_URL = "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks"
 _DEFAULT_TIMEOUT_SECONDS = 30.0
 
 
@@ -62,19 +62,27 @@ class ArkClient:
         self,
         api_key: str,
         *,
+        provider: str = VOLCENGINE,
         transport: HttpTransport | None = None,
         timeout: float = _DEFAULT_TIMEOUT_SECONDS,
         audit: ArkAudit | None = None,
     ) -> None:
         self._api_key = api_key
+        self.provider = validate_provider(provider)
+        self._tasks_url = f"{ARK_BASE_URLS[self.provider]}/contents/generations/tasks"
         self._transport = transport or UrllibTransport()
         self._timeout = timeout
         self.audit = audit
 
+    @property
+    def has_api_key(self) -> bool:
+        return bool(self._api_key)
+
     def create_task(self, payload: dict[str, Any]) -> dict[str, Any]:
+        payload = provider_payload(payload, self.provider)
         body = self._json_body(payload)
         try:
-            result = self._call("POST", _TASKS_URL, "video.create", body=body, payload=payload, paid=True)
+            result = self._call("POST", self._tasks_url, "video.create", body=body, payload=payload, paid=True)
         except OSError as error:
             raise SubmissionUnknownError("Ark task submission outcome is unknown") from error
         except ArkResponseError as error:
@@ -89,7 +97,7 @@ class ArkClient:
 
     def list_tasks(self, page_size: int = 1) -> dict[str, Any]:
         query = urllib.parse.urlencode({"page_size": page_size})
-        result = self._call("GET", f"{_TASKS_URL}?{query}", "video.list")
+        result = self._call("GET", f"{self._tasks_url}?{query}", "video.list")
         assert isinstance(result, dict)
         return result
 
@@ -189,6 +197,5 @@ class ArkClient:
     def _json_body(payload: dict[str, Any]) -> bytes:
         return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
-    @staticmethod
-    def _task_url(remote_id: str) -> str:
-        return f"{_TASKS_URL}/{urllib.parse.quote(remote_id, safe='')}"
+    def _task_url(self, remote_id: str) -> str:
+        return f"{self._tasks_url}/{urllib.parse.quote(remote_id, safe='')}"

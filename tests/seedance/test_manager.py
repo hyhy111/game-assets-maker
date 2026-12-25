@@ -14,6 +14,7 @@ from PIL import Image
 from backend.seedance.client import ArkAPIError, ArkResponseError, SubmissionUnknownError
 from backend.seedance.models import SeedanceRequest, SeedanceTask
 from backend.seedance.repository import TaskRepository
+from backend.seedance.validation import ValidationError
 
 
 class FakeClock:
@@ -353,6 +354,69 @@ def test_start_recovers_active_tasks_without_cleaning_cache(manager, fake_client
         manager.shutdown()
 
 
+@pytest.mark.parametrize(("original", "current"), [("volcengine", "byteplus"), ("byteplus", "volcengine")])
+def test_recovered_task_polls_and_cancels_at_original_provider_but_retries_at_current_provider(
+    manager, repository, fake_client, downloader, cache_manager, seedance_request, original, current
+):
+    from backend.seedance.manager import SeedanceTaskManager
+
+    fake_client.provider = original
+    task = _queued_task(manager, fake_client, seedance_request)
+    assert task.provider == original
+    fake_client.get_results["remote-1"] = [_remote("remote-1", "queued")]
+    active = FakeClient()
+    active.provider = current
+    resolved = []
+
+    def resolve(provider):
+        resolved.append(provider)
+        return fake_client
+
+    resumed = SeedanceTaskManager(active, repository, downloader, cache_manager, client_for_provider=resolve)
+    resumed._recover_tasks()
+    assert task.local_id in resumed._scheduled_at
+    assert resumed._sync_for_worker(task.local_id)[0].sync_status["state"] == "ok"
+    assert resumed.cancel(task.local_id)["remote_status"] == "cancelled"
+    assert fake_client.deleted_ids == ["remote-1"]
+    assert active.deleted_ids == []
+
+    active.create_results.append(_remote("remote-2", "queued"))
+    retried = resumed.retry_generation(task.local_id)
+    assert repository.get(retried["local_id"]).provider == current
+    active.get_results["remote-2"] = [_remote("remote-2", "running")]
+    assert resumed.sync_task(retried["local_id"])["remote_status"] == "running"
+    assert resolved == [original, original]
+
+
+@pytest.mark.parametrize(("current", "has_resolver"), [("volcengine", True), ("byteplus", True), ("byteplus", False)])
+def test_missing_original_key_never_sends_request(
+    manager, repository, fake_client, downloader, cache_manager, seedance_request, current, has_resolver
+):
+    from backend.seedance.manager import SeedanceTaskManager
+
+    task = _queued_task(manager, fake_client, seedance_request)
+    active = FakeClient()
+    active.provider = current
+    active.has_api_key = current != "volcengine"
+
+    def missing_key(provider):
+        assert provider == "volcengine"
+        assert current != provider
+        raise ValidationError("api_key", "API_KEY_NOT_CONFIGURED", "Missing original provider key")
+
+    resumed = SeedanceTaskManager(
+        active, repository, downloader, cache_manager, client_for_provider=missing_key if has_resolver else None
+    )
+    pending, delay = resumed._sync_for_worker(task.local_id)
+    assert pending.remote_status == "queued"
+    assert pending.sync_status["error"]["code"] == "API_KEY_NOT_CONFIGURED"
+    assert delay is not None
+    with pytest.raises(ValidationError):
+        resumed.cancel(task.local_id)
+    assert repository.get(task.local_id).remote_status == "queued"
+    assert active.deleted_ids == []
+
+
 @pytest.mark.parametrize("download_status", ["pending", "downloading"])
 def test_start_recovers_succeeded_tasks_whose_download_was_interrupted(
     manager, fake_client, downloader, seedance_request, download_status
@@ -481,12 +545,14 @@ def test_continue_generation_uses_persisted_returned_frame_and_creates_new_linea
         current.output_paths["returned_last_frame"] = "output/returned_last_frame.png"
 
     repository.update(original.local_id, mark_returned)
+    fake_client.provider = "byteplus"
     fake_client.create_results.append(_remote("continued-remote", "queued"))
 
     continued = manager.continue_generation(original.local_id)
 
     assert continued["retry_of"] == original.local_id
     persisted = repository.get(continued["local_id"])
+    assert persisted.provider == "byteplus"
     first_frame = repository.resolve_asset(continued["local_id"], persisted.input_paths["first_frame"])
     assert first_frame.read_bytes() == returned_frame.read_bytes()
     assert persisted.input_paths.get("last_frame") is None

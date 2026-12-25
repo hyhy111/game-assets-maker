@@ -1,4 +1,5 @@
 """Keep Google Pay popups attached to their Windows Waffo checkout."""
+
 import logging
 from urllib.parse import urlsplit
 
@@ -63,16 +64,25 @@ def attach_payment_popups(window):
         form.Invoke(Action(install))
 
 
+def _popup_bounds(area):
+    width = min(1200, area.Width)
+    height = min(900, area.Height)
+    left = area.Left + (area.Width - width) // 2
+    top = area.Top + (area.Height - height) // 2
+    return left, top, width, height
+
+
 def _open_child(owner, parent, request):
     # A fresh, unnavigated WebView in the same environment preserves the
     # WindowProxy returned to the opener. Do not expose the desktop JS API.
     from Microsoft.Web.WebView2.WinForms import WebView2
     from System import Action
-    from System.Windows.Forms import DockStyle, Form
+    from System.Windows.Forms import DockStyle, Form, FormStartPosition, Screen
 
     child = Form()
     child.Text = "Google Pay"
-    child.Width, child.Height = 540, 760
+    child.StartPosition = FormStartPosition.Manual
+    child.SetBounds(*_popup_bounds(Screen.FromControl(owner).WorkingArea))
     view = WebView2()
     view.Dock = DockStyle.Fill
     child.Controls.Add(view)

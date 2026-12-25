@@ -96,7 +96,9 @@ def test_seedream_55_defaults_to_opaque_png():
     assert payload["output_format"] == "png"
 
 
-@pytest.mark.parametrize(("model", "source"), [("pro", "api-key"), ("pro", "forfuner-ai"), ("doubao-seedream-5-0-pro-260628", "forfuner-ai")])
+@pytest.mark.parametrize(
+    ("model", "source"), [("pro", "api-key"), ("pro", "forfuner-ai"), ("doubao-seedream-5-0-pro-260628", "forfuner-ai")]
+)
 def test_transparency_requires_seedream_55(model, source):
     with pytest.raises(ValidationError) as exc:
         validate_request(SeedreamRequest(prompt="hero", model=model, source=source, transparent_background=True))

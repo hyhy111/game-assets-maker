@@ -60,6 +60,7 @@ class AgentOperations:
         self.api = api
         self.timeout = timeout
         self._lock = threading.Lock()
+        self._resize_lock = threading.Lock()
         self._requests: dict[str, dict[str, Any]] = {}
 
     def execute(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -79,6 +80,7 @@ class AgentOperations:
             "ui.navigate",
             "generation.submit",
             "generation.permission",
+            "seedream.resize",
             "draft.get",
             "draft.patch",
             "draft.restore",
@@ -173,6 +175,19 @@ class AgentOperations:
                     validate_video_duration(payload["request"].get("duration", 5))
                 except ValidationError as error:
                     return error_response(operation, error.code, str(error), {"field": error.field})
+        elif operation == "seedream.resize":
+            fields = {"attempt_index", "top", "bottom", "target_height", "bottom_distance"}
+            if (
+                not isinstance(payload, dict)
+                or payload.keys() != fields | {"local_id"}
+                or not isinstance(payload["local_id"], str)
+                or not payload["local_id"]
+                or any(type(payload[key]) is not int for key in fields)
+                or payload["attempt_index"] < 0
+            ):
+                return error_response(operation, "INPUT_INVALID", "Expected batch ID, image index and integer pixels")
+            if self.api is None:
+                return error_response(operation, "UI_NOT_RUNNING", "Desktop application is not ready")
         elif operation == "layer.split":
             from src.utils.app_config import cli_generation_enabled
 
@@ -278,11 +293,14 @@ class AgentOperations:
         if operation.startswith("artifacts."):
             from backend.agent_control.artifacts import LocalArtifacts
             from src.utils.app_config import load_app_config
+            from src.utils.ark_provider import configured_api_keys
 
             try:
                 if self.api is None:
                     raise ValueError("UI_NOT_RUNNING")
-                artifacts = LocalArtifacts(self.api.storage_locations, (load_app_config()["seedance"]["api_key"],))
+                artifacts = LocalArtifacts(
+                    self.api.storage_locations, configured_api_keys(load_app_config()["seedance"])
+                )
                 data = artifacts.list(payload) if operation == "artifacts.list" else artifacts.read(payload.get("path"))
                 return success_response(operation, data)
             except (ValueError, TypeError, OSError) as error:
@@ -342,6 +360,11 @@ class AgentOperations:
                 dispatch = True
         if dispatch:
             try:
+                if operation == "seedream.resize":
+                    # Serialize the edit check and write even for distinct request IDs.
+                    with self._resize_lock:
+                        entry["applied"] = self._resize_image(payload)
+                    request = {**request, "applied": entry["applied"]}
                 if operation in {"batch.trim", "batch.calibrate"}:
                     from backend.agent_control.trim import calibration_options, trim_projects
 
@@ -394,6 +417,23 @@ class AgentOperations:
                 self.acknowledge(request_id, {"ok": False, "error": str(error) or "UI_DISPATCH_FAILED"})
         entry["event"].wait(self.timeout)
         return self.status(request_id)
+
+    def _resize_image(self, payload: dict[str, Any]) -> dict[str, Any]:
+        from backend.image_layout import edit_source_path, layout_path
+
+        source = self.api.seedream_media_resolver.resolve(payload["local_id"], "image", payload["attempt_index"])
+        if layout_path(source).exists() or edit_source_path(source).exists():
+            raise ValueError("IMAGE_ALREADY_EDITED")
+        result = self.api.seedream_resize_character(**payload)
+        if result.get("success") is not True:
+            raise ValueError(result["error"]["message"])
+        return {
+            "persisted": True,
+            "local_id": payload["local_id"],
+            "attempt_index": payload["attempt_index"],
+            "first_frame": str(source),
+            "generation_layout": result["data"]["generation_layout"],
+        }
 
     def _step_control(self):
         from backend.agent_control.steps import StepControl

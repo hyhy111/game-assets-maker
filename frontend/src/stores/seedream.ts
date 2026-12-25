@@ -56,7 +56,9 @@ function mergeBatchAttempts(incoming: SeedreamBatch, current: SeedreamBatch | un
 export const useSeedreamStore = defineStore('seedream', () => {
   const batches = ref<SeedreamBatch[]>([]);
   const currentBatch = ref<SeedreamBatch | null>(null);
+  let listRequestId = 0;
   watch(session, () => {
+    listRequestId++;
     batches.value = batches.value.filter(item => item.request?.source !== 'forfuner-ai');
     if (currentBatch.value?.request?.source === 'forfuner-ai') currentBatch.value = null;
   }, { flush: 'sync' });
@@ -175,9 +177,11 @@ export const useSeedreamStore = defineStore('seedream', () => {
   }
 
   async function loadBatches(): Promise<SeedreamBatch[]> {
+    const requestId = ++listRequestId;
     beginLoading();
     try {
       const result = await api.seedream.listBatches();
+      if (requestId !== listRequestId) return batches.value;
       if (!result.success) {
         setError(result.error);
         return batches.value;
@@ -185,7 +189,7 @@ export const useSeedreamStore = defineStore('seedream', () => {
       batches.value = result.batches.sort((left, right) => right.created_at.localeCompare(left.created_at));
       return batches.value;
     } catch (caught) {
-      setError(caught);
+      if (requestId === listRequestId) setError(caught);
       return batches.value;
     } finally {
       endLoading();

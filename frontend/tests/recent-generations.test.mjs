@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, test } from 'node:test';
 import { createPinia, setActivePinia } from 'pinia';
-import { closeFrontendHarness, loadFrontendModule } from './scripted-pywebview-bridge.mjs';
+import { closeFrontendHarness, createScriptedPyWebViewBridge, loadFrontendModule } from './scripted-pywebview-bridge.mjs';
 import { closeSfcRenderer, renderSfc } from './vue-render-helper.mjs';
 
 after(async () => {
@@ -99,11 +99,18 @@ for (const [kind, models] of [
     ['doubao-seedance-2-0-260128', 'Seedance2.0'],
     ['doubao-seedance-2-0-fast-260128', 'Seedance2.0 Fast'],
     ['doubao-seedance-2-0-mini-260615', 'Seedance2.0 Mini'],
+    ['dreamina-seedance-2-0-260128', 'Dreamina Seedance 2.0'],
+    ['dreamina-seedance-2-0-fast-260128', 'Dreamina Seedance 2.0 Fast'],
+    ['dreamina-seedance-2-0-mini-260615', 'Dreamina Seedance 2.0 Mini'],
   ]],
   ['image', [
     ['doubao-seedream-5-0-pro-260628', 'Seedream 5.0 Pro'],
     ['doubao-seedream-5-0-flash-260915', 'Seedream 5.0 Flash'],
     ['doubao-seedream-5-0-260128', 'Seedream 5.0 Lite'],
+    ['doubao-seedream-5-5-261028', 'Seedream 5.5'],
+    ['dola-seedream-5-5-261028', 'Dola Seedream 5.5'],
+    ['dola-seedream-5-0-pro-260628', 'Dola Seedream 5.0 Pro'],
+    ['dola-seedream-5-0-flash-260915', 'Dola Seedream 5.0 Flash'],
   ]],
 ]) {
   test(`${kind} history names known platform models offline and prefers the current platform name`, async () => {
@@ -125,6 +132,20 @@ for (const [kind, models] of [
     assert.ok(online.includes('>Platform display name</span>'));
   });
 }
+
+test('custom-key cards distinguish BytePlus records from legacy records with the same short keys', async () => {
+  const video = uniqueTask(1);
+  video.request.model_id = 'dreamina-seedance-2-0-260128';
+  const videos = await renderRecent({ tasks: [uniqueTask(0), video], workspace: { recentFilter: 'video' } });
+  assert.ok(videos.includes('>Dreamina Seedance 2.0</span>'));
+  assert.ok(videos.includes('>Seedance2.0</span>'));
+
+  const image = uniqueBatch(1);
+  image.request.model_id = 'dola-seedream-5-0-pro-260628';
+  const images = await renderRecent({ batches: [uniqueBatch(0), image] });
+  assert.ok(images.includes('>Dola Seedream 5.0 Pro</span>'));
+  assert.ok(images.includes('>Seedream 5.0 Pro</span>'));
+});
 
 test('recent generations defaults to images and shows the newest twelve in a responsive four-column grid', async () => {
   const html = await renderRecent({ batches: Array.from({ length: 13 }, (_, index) => uniqueBatch(index)) });
@@ -384,6 +405,85 @@ test('local image cards advertise dragging and local video cards do not', async 
     assert.doesNotMatch(html, /data-tooltip="长按拖拽"/);
   }
 });
+
+const download = kind => ({
+  id: 'a'.repeat(32), generated_id: 'b'.repeat(32), kind, name: 'download',
+  url: kind === 'image' ? '/download.png' : '/download.mp4', thumbnail_url: kind === 'image' ? '/preview.png' : '',
+  imported_at: '2026-11-16T10:00:00Z', size_bytes: 1024, duration: null, width: null, height: null,
+});
+
+test('downloaded video previews use the media URL without a thumbnail or dimensions', async () => {
+  const item = download('video');
+  const html = await renderSfc('components/ai-creation/SourceMediaCard.vue', { props: { item } });
+  assert.match(html, /<video[^>]*src="\/download.mp4"[^>]*preload="metadata"/);
+  assert.match(html, /已下载/);
+  assert.doesNotMatch(html, /<img|×|本地导入/);
+});
+
+test('an image batch only replaces its own downloaded files, leaving other downloads and imports visible', async () => {
+  const shared = download('image');
+  const html = await renderSfc('components/ai-creation/RecentGenerations.vue', {
+    piniaState: {
+      seedream: { batches: [batch(1)] },
+      seedance: { tasks: [task(1, { local_id: shared.generated_id })] },
+    },
+    configureSetup({ localMedia }) {
+      localMedia.value = [
+        shared,
+        { ...shared, id: 'imported', generated_id: undefined },
+        { ...shared, id: 'attempt-one', generated_id: 'batch-1' },
+        { ...shared, id: 'attempt-two', generated_id: 'batch-1' },
+      ];
+    },
+  });
+  assert.match(html, /data-test="recent-image-batch-1"/);
+  assert.match(html, /data-test="source-media-imported"/);
+  assert.match(html, new RegExp(`data-test="source-media-${shared.id}"[^>]*draggable="true"`));
+  assert.doesNotMatch(html, /source-media-attempt-/);
+});
+
+for (const kind of ['image', 'video']) {
+  test(`downloaded ${kind} detail supports reuse without edit or delete access`, async () => {
+    const item = download(kind);
+    const { calls } = createScriptedPyWebViewBridge({
+      source_media_get: [{ resolve: item }],
+      set_platform_config: [{ resolve: { success: true } }],
+      get_projects: [{ resolve: [] }],
+      get_roles: [{ resolve: [] }],
+      source_media_create_project: [{ resolve: { id: 'new-project' } }],
+      source_media_image_input: [{ resolve: '/cache/download.png' }],
+      get_frame_thumbnail: [{ resolve: 'preview' }],
+    });
+    let state;
+    const html = await renderSfc('views/SourceMediaDetail.vue', {
+      route: `/ai-creation/source-media/${item.id}`,
+      configureSetup(bindings) {
+        state = bindings;
+        bindings.loading.value = false;
+        bindings.item.value = item;
+      },
+    });
+    assert.match(html, /已下载/);
+    assert.doesNotMatch(html, /删除素材|source-media-edit|实际尺寸|视频时长|poster=""/);
+    state.openEditor();
+    await state.openDeleteConfirmation();
+    assert.equal(state.editing.value, false);
+    assert.equal(state.deleteOpen.value, false);
+    await state.deleteMedia();
+    await state.restoreImage();
+    await state.applyImage('image', 'source', null);
+    assert.equal(calls.some(call => /^source_media_(delete|edit|restore)/.test(call.method)), false);
+    if (kind === 'image') {
+      assert.match(html, /<img[^>]*src="\/download.png"/);
+      await state.useImage('first_frame');
+      assert.equal(state.workspace.videoDraft.first_frame, '/cache/download.png');
+    } else {
+      assert.match(html, /<video[^>]*src="\/download.mp4"[^>]*controls/);
+      await state.createAnimation({ role: 'sprite', action: 'jump' });
+      assert.deepEqual(calls.find(call => call.method === 'source_media_create_project').args, [item.id, 'sprite', 'jump']);
+    }
+  });
+}
 
 test('image previews fill the card top edge like video previews', async () => {
   const card = await source('components/ai-creation/RecentImageGenerationCard.vue');

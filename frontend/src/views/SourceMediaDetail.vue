@@ -6,7 +6,7 @@
         <span
           v-if="item"
           class="media-overlay-badge"
-        >{{ t('aiCreation.sourceMedia.local') }}</span>
+        >{{ t(item.generated_id ? 'seedance.status.downloaded' : 'aiCreation.sourceMedia.local') }}</span>
       </h1>
       <RouterLink
         to="/ai-creation"
@@ -71,6 +71,7 @@
               />
             </button>
             <button
+              v-if="canModify"
               ref="deleteButton"
               type="button"
               class="rounded-lg p-2 text-gray-400 transition hover:bg-danger/15 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
@@ -111,7 +112,7 @@
           <video
             v-else
             :src="item.url"
-            :poster="item.thumbnail_url"
+            :poster="item.thumbnail_url || undefined"
             class="block aspect-video max-h-[48vh] w-full rounded-lg bg-black object-contain"
             controls
             playsinline
@@ -126,7 +127,7 @@
           />
         </div>
         <div
-          v-if="item.kind === 'image'"
+          v-if="item.kind === 'image' && canModify"
           class="mt-3 flex justify-center"
         >
           <Button
@@ -152,7 +153,10 @@
               {{ item.name }}
             </dd>
           </div>
-          <div class="flex items-baseline gap-2">
+          <div
+            v-if="item.width && item.height"
+            class="flex items-baseline gap-2"
+          >
             <dt class="text-gray-400">
               {{ t('seedream.detail.dimensions') }}
             </dt>
@@ -181,7 +185,7 @@
           </div>
           <div class="flex items-baseline gap-2">
             <dt class="text-gray-400">
-              {{ t('aiCreation.sourceMedia.importedAt') }}
+              {{ t(item.generated_id ? 'aiCreation.recent.createdAt' : 'aiCreation.sourceMedia.importedAt') }}
             </dt>
             <dd class="text-gray-100">
               {{ d(new Date(item.imported_at), dateFormat) }}
@@ -210,7 +214,7 @@
       </aside>
 
       <SeedreamImageEraser
-        v-if="editing && item.kind === 'image'"
+        v-if="editing && item.kind === 'image' && canModify"
         :key="item.url"
         :image-url="item.url"
         :edit-source-url="item.edit_source_url"
@@ -226,7 +230,7 @@
       />
 
       <div
-        v-if="deleteOpen"
+        v-if="deleteOpen && canModify"
         ref="deleteDialog"
         class="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4"
         role="alertdialog"
@@ -280,7 +284,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { ArrowLeft, FolderOpen, Pencil, Trash2 } from 'lucide-vue-next';
@@ -305,6 +309,7 @@ const projectStore = useProjectStore();
 const { sourceMediaKey, isFavorite, toggleFavorite } = useRecentMediaFavorites();
 const dateFormat = { dateStyle: 'medium', timeStyle: 'short' } as const;
 const item = ref<SourceMedia | null>(null);
+const canModify = computed(() => !!item.value && !item.value.generated_id);
 const loading = ref(true);
 const error = ref('');
 const editing = ref(false);
@@ -379,13 +384,14 @@ async function useImage(field: 'first_frame' | 'reference') {
 }
 
 function openEditor() {
+  if (!canModify.value) return;
   editorError.value = '';
   editing.value = true;
 }
 
 async function persistImage(change: (id: string) => Promise<SourceMedia>, failureKey: string, close: boolean) {
   const id = item.value?.id;
-  if (!id || saving.value) return;
+  if (!id || !canModify.value || saving.value) return;
   saving.value = true;
   editorError.value = '';
   try {
@@ -430,6 +436,7 @@ async function createAnimation({ role, action }: { role: string; action: string 
 }
 
 async function openDeleteConfirmation() {
+  if (!canModify.value) return;
   deleteOpen.value = true;
   deleteError.value = '';
   await nextTick();
@@ -444,7 +451,7 @@ function closeDeleteConfirmation() {
 
 async function deleteMedia() {
   const id = item.value?.id;
-  if (!id || deleting.value) return;
+  if (!id || !canModify.value || deleting.value) return;
   deleting.value = true;
   deleteError.value = '';
   try {

@@ -81,6 +81,30 @@ test('before cutout, Step 2 filters extracted frames and restores original timel
   assert.deepEqual(previews.value, []);
 });
 
+test('a published single-frame cutout restores the same visible filename after reloading the player', async () => {
+  const source = await readFile(new URL('../src/views/Editor/EditorLayout.vue', import.meta.url), 'utf8');
+  const method = source.slice(source.indexOf('async function loadFramesForStep('), source.indexOf('function hideCurrentFrame('));
+  const js = ts.transpileModule(method, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const frames = [1, 3, 4].map(index => ({ filename: index + '.png', path: 'result-002/' + index + '.png' }));
+  const player = {
+    loadFrames(value) { this.frames = value; this.index = 0; },
+    setPlaybackRange() { this.index = 0; },
+    goToFrame(index) { this.index = index; },
+  };
+  const api = { frame: {
+    getHiddenFrames: async () => ['2.png'],
+    getFrames: async () => ({ success: true, total: 3, total_pages: 1, frames }),
+  } };
+  const load = new Function('api', 'playerStore', 'currentProject', 'currentStep', 'hiddenFrames', 'hiddenFramePreviews',
+    'timelineFrameCount', 'projectStore', 'logEvent', 'previewState',
+    `let frameLoadRequestId = 0; ${js}; return loadFramesForStep;`)(
+    api, player, { value: { id: 'hero/run' } }, { value: 2 }, { value: [] }, { value: [] },
+    { value: 0 }, { isStepCompleted: () => true }, () => {}, { value: null },
+  );
+  assert.equal(await load(2, '3.png'), true);
+  assert.equal(player.frames[player.index].path, 'result-002/3.png');
+});
+
 test('frame errors, absent output and all-hidden timelines are distinct and retryable', async () => {
   const source = await readFile(new URL('../src/views/Editor/EditorLayout.vue', import.meta.url), 'utf8');
   const method = source.slice(source.indexOf('async function loadFramesForStep('), source.indexOf('function hideCurrentFrame('));

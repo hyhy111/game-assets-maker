@@ -623,10 +623,7 @@ const statusBadgeClass = computed(() => {
   }
 });
 
-const modelLabel = computed(() => {
-  const model = batch.value?.request.model;
-  return model ? modelName(model, 'image') : '';
-});
+const modelLabel = computed(() => modelName(batch.value?.request, 'image'));
 
 const isTerminal = computed(() => batch.value ? !['generating'].includes(batchStatus(batch.value)) : false);
 const canRegenerate = computed(() => isTerminal.value);

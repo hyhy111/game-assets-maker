@@ -16,10 +16,11 @@ import shutil
 import tempfile
 import time
 import urllib.error
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from uuid import UUID, uuid4
 
-from backend.core.step_sources import current_frame_fingerprint
 from backend.platform.client import PlatformClient, PlatformError, new_idem_key
 from backend.platform.downloads import UrllibFallbackTransport
 from backend.seedream.layers import LayerImage, LayerSplitResult, save_split_result
@@ -181,7 +182,9 @@ def platform_split_frame(
     status = str(result.get("status") or "")
     if status != "SUCCEEDED":
         detail = _error_text(result.get("error")) or f"状态 {status or '未知'}"
-        suffix = "（结果未知，平台可能仍保持冻结或人工处理中，请勿视为已退款）" if status == "SUBMISSION_UNKNOWN" else ""
+        suffix = (
+            "（结果未知，平台可能仍保持冻结或人工处理中，请勿视为已退款）" if status == "SUBMISSION_UNKNOWN" else ""
+        )
         raise PlatformLayerSplitError(f"平台拆层未完成（{status or 'FAILED'}）：{detail}{suffix}")
 
     entries = result.get("layers")
@@ -214,7 +217,9 @@ def _is_definitive_rejection(error: Exception) -> bool:
     if isinstance(error, PlatformLayerSplitError):
         message = str(error)
         # Server FAILED / REJECTED jobs refund the hold before returning this status.
-        return ("平台拆层未完成（FAILED）" in message or "平台拆层未完成（REJECTED）" in message) and "结果未知" not in message
+        return (
+            "平台拆层未完成（FAILED）" in message or "平台拆层未完成（REJECTED）" in message
+        ) and "结果未知" not in message
     return False
 
 
@@ -281,8 +286,8 @@ def _platform_process_frame_locked(
     raw, manifest = self._batch(batch_id)
     if manifest["status"] != "in_progress":
         raise ValueError("Layer batch is not accepting frames")
-    if resume and current_frame_fingerprint(self.project) != manifest["source_fingerprint"]:
-        raise ValueError("Step 1 frames changed. Refresh before resuming.")
+    if resume or "retry_frame" in manifest:
+        self._check_batch_source(manifest)
     pending = self._pending_batch(raw, manifest)
     if pending["unknown_frame"]:
         raise ValueError("Previous submission outcome unknown. Check usage before starting a new batch.")
@@ -302,11 +307,14 @@ def _platform_process_frame_locked(
     else:
         if local_only:
             raise ValueError("Saved layers unavailable")
+        # Upgrade legacy batches only after ruling out unknown submissions and local restores.
+        if "batch_uuid" not in manifest:
+            manifest["batch_uuid"] = uuid4().hex
+        batch_uuid = UUID(str(manifest["batch_uuid"])).hex
+        # Batch directory names repeat across projects. Persist the UUID before any network call.
+        idem_key = "gam-" + hashlib.sha256(f"{batch_uuid}:{source.name}".encode()).hexdigest()[:32]
         manifest["pending_request"] = source.name
         _write_json(raw / "manifest.json", manifest)
-        # Stable per batch+frame key: process restarts or re-submissions of the same
-        # batch frame never create a second paid job on the platform.
-        idem_key = "gam-" + hashlib.sha256(f"{batch_id}:{source.name}".encode("utf-8")).hexdigest()[:32]
         temp_dir = Path(tempfile.mkdtemp(prefix=f".{source.stem}-split-", dir=raw))
         try:
             split_out = platform_split_frame(

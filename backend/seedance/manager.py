@@ -22,7 +22,8 @@ from backend.seedance.client import ArkAPIError, ArkClient, ArkResponseError, Su
 from backend.seedance.downloader import ResultDownloader
 from backend.seedance.models import SeedanceRequest, SeedanceTask, platform_model_id
 from backend.seedance.repository import TaskRepository
-from backend.seedance.validation import build_api_payload, validate_request
+from backend.seedance.validation import ValidationError, build_api_payload, validate_request
+from src.utils.ark_provider import VOLCENGINE, validate_provider
 
 EventSink = Callable[[str, dict[str, Any]], None]
 
@@ -65,8 +66,10 @@ class SeedanceTaskManager:
         monotonic: Callable[[], float] | None = None,
         platform: PlatformVideoClient | None = None,
         platform_downloader: ResultDownloader | None = None,
+        client_for_provider: Callable[[str], ArkClient] | None = None,
     ) -> None:
         self._client = client
+        self._client_for_provider = client_for_provider
         self._audit = getattr(client, "audit", None)
         self._repository = repository
         self._downloader = downloader
@@ -125,7 +128,7 @@ class SeedanceTaskManager:
     def _create(self, request: SeedanceRequest, retry_of: str | None = None) -> dict[str, Any]:
         if request.source == PLATFORM_SOURCE:
             return self._create_platform(request, retry_of)
-        task = self._repository.create_draft(request)
+        task = self._repository.create_draft(request, provider=getattr(self._client, "provider", VOLCENGINE))
         if retry_of is not None:
             task = self._repository.update(task.local_id, lambda current: setattr(current, "retry_of", retry_of))
         payload = build_api_payload(self._request_from_task(task))
@@ -383,7 +386,7 @@ class SeedanceTaskManager:
 
         try:
             with audit_context(task_id=local_id, remote_id=task.remote_id):
-                self._client.delete_task(task.remote_id)
+                self._remote_client_for(task).delete_task(task.remote_id)
         except Exception as error:
 
             def restore(current: SeedanceTask, caught: Exception = error) -> None:
@@ -623,7 +626,7 @@ class SeedanceTaskManager:
         request = {
             key: value
             for key, value in task.request.items()
-            if key not in {"first_frame", "last_frame", "api_key", "authorization"}
+            if key not in {"first_frame", "last_frame", "api_key", "byteplus_api_key", "authorization"}
         }
         return deepcopy(
             {
@@ -707,7 +710,17 @@ class SeedanceTaskManager:
             if self._platform is None:
                 raise ValueError("Platform generation is not configured; sign in first")
             return self._platform
-        return self._client
+        # Remote IDs belong to the provider that accepted the original submission.
+        try:
+            provider = validate_provider(task.provider)
+        except ValueError as error:
+            raise ValidationError("provider", "UNSUPPORTED_PROVIDER", str(error)) from error
+        client = self._client
+        if provider != getattr(client, "provider", VOLCENGINE):
+            client = self._client_for_provider(provider) if self._client_for_provider else None
+        if client is None or not getattr(client, "has_api_key", True):
+            raise ValidationError("api_key", "API_KEY_NOT_CONFIGURED", "Configure a key for the original task provider")
+        return client
 
     def _downloader_for(self, task: SeedanceTask) -> ResultDownloader:
         if task.source == PLATFORM_SOURCE and self._platform_downloader is not None:
@@ -724,7 +737,7 @@ class SeedanceTaskManager:
         try:
             with audit_context(task_id=local_id, remote_id=task.remote_id) as call_ids:
                 response = self._remote_client_for(task).get_task(task.remote_id)
-        except PlatformError as error:
+        except (PlatformError, ValidationError) as error:
             updated = self._repository.update(
                 local_id, lambda current, caught=error: self._mark_sync_error(current, caught)
             )
@@ -946,6 +959,8 @@ class SeedanceTaskManager:
 
     @staticmethod
     def _error_dict(error: Exception) -> dict[str, Any]:
+        if isinstance(error, ValidationError):
+            return {"code": error.code, "message": str(error)}
         if isinstance(error, ArkAPIError):
             return {"code": error.code, "message": error.message, "status": error.status}
         if isinstance(error, PlatformError):

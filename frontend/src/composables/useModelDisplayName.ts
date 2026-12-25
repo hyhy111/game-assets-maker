@@ -2,7 +2,8 @@ import { onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAICreationStore } from '@/stores/aiCreation';
 import { useAuthStore } from '@/stores/auth';
-import type { PlatformCapabilities } from '@/types';
+import { BYTEPLUS_MODELS } from '@/custom-key-models';
+import type { PlatformCapabilities, SeedanceTaskRequest, SeedreamAttemptRequest } from '@/types';
 
 type MediaKind = 'video' | 'image';
 
@@ -17,12 +18,14 @@ const LOCAL_LABEL_KEYS: Record<MediaKind, Record<string, string>> = {
     'doubao-seedance-2-0-mini-260615': 'seedance.models.mini',
   },
   image: {
+    'seedream-5.5': 'seedream.models.seedream55',
     pro: 'seedream.models.pro',
     flash: 'seedream.models.flash',
     lite: 'seedream.models.lite',
     'doubao-seedream-5-0-pro-260628': 'seedream.models.pro',
     'doubao-seedream-5-0-flash-260915': 'seedream.models.flash',
     'doubao-seedream-5-0-260128': 'seedream.models.lite',
+    'doubao-seedream-5-5-261028': 'seedream.models.seedream55',
   },
 };
 
@@ -46,10 +49,14 @@ export function useModelDisplayName() {
     if (auth.isLoggedIn) void workspace.ensureCapabilities();
   });
 
-  function modelName(model: string | null | undefined, kind?: MediaKind): string {
+  function modelName(value: string | SeedanceTaskRequest | SeedreamAttemptRequest | null | undefined, kind?: MediaKind): string {
+    // The provider used for a saved generation can differ from the current key.
+    const model = typeof value === 'string' ? value : value?.model_id || value?.model;
     if (!model) return '';
     const fromServer = serverDisplayName(workspace.capabilities, model);
     if (fromServer) return fromServer;
+    const bytePlus = Object.values(BYTEPLUS_MODELS).find(entry => entry.id === model);
+    if (bytePlus) return bytePlus.label;
 
     const key = kind ? LOCAL_LABEL_KEYS[kind][model] : (LOCAL_LABEL_KEYS.video[model] ?? LOCAL_LABEL_KEYS.image[model]);
     if (key) {

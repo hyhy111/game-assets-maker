@@ -150,7 +150,7 @@ def test_audio_wav_url_uses_project_media_prefix_under_custom_root(tmp_path: Pat
     assert api._wav_url(wav).startswith("http://127.0.0.1:9000/project-media/mage/walk/cache/01_audio/source.wav?t=")
 
 
-@pytest.mark.parametrize("disconnect", [BrokenPipeError, ConnectionResetError])
+@pytest.mark.parametrize("disconnect", [BrokenPipeError, ConnectionResetError, ConnectionAbortedError])
 def test_client_disconnect_is_quiet_and_next_media_request_succeeds(media_server, monkeypatch, capsys, disconnect):
     from socketserver import _SocketWriter
 

@@ -72,7 +72,9 @@ def make_complete() -> HttpResponse:
 
 
 def cos_xml_error(code: str, message: str, status: int) -> HttpResponse:
-    body = f'<?xml version="1.0" encoding="utf-8"?><Error><Code>{code}</Code><Message>{message}</Message></Error>'.encode()
+    body = (
+        f'<?xml version="1.0" encoding="utf-8"?><Error><Code>{code}</Code><Message>{message}</Message></Error>'.encode()
+    )
     return HttpResponse(status, {"Content-Type": "application/xml"}, body)
 
 
@@ -102,7 +104,7 @@ def test_cos_three_step_success_duck_typed_transport_without_authorization(png_f
             assert "Authorization" not in headers
             assert "Cookie" not in headers
             assert headers["Content-Type"].startswith("multipart/form-data; boundary=")
-            assert b"name=\"file\"; filename=\"input.png\"" in body
+            assert b'name="file"; filename="input.png"' in body
             assert png_file.read_bytes() in body
             assert POLICY_SENTINEL.encode() in body
             return HttpResponse(200, {}, b'<PostResponse><ETag>"etag-1"</ETag></PostResponse>')
@@ -140,7 +142,6 @@ def test_cos_three_step_end_to_end_with_real_urllib_transport(png_file, monkeypa
             seen.append((self.path, dict(self.headers.items()), raw))
             if self.path == "/app/gen/assets/cos-upload":
                 port = self.server.server_port
-                payload = json.loads(raw.decode("utf-8"))
                 body = json.dumps(
                     {
                         "code": 200,
@@ -194,6 +195,11 @@ def test_cos_three_step_end_to_end_with_real_urllib_transport(png_file, monkeypa
         "/cos-post",
         f"/app/gen/assets/{ASSET_ID}/cos-complete",
     ]
+    assert json.loads(seen[0][2]) == {
+        "byteSize": png_file.stat().st_size,
+        "contentType": "image/png",
+        "fileName": png_file.name,
+    }
     cos_headers = {k.lower(): v for k, v in seen[1][1].items()}
     assert "authorization" not in cos_headers
     assert png_file.read_bytes() in seen[1][2]
@@ -236,9 +242,7 @@ def test_apply_404_or_business_404_falls_back_and_caches_mode_false(png_file, ki
 
 
 @pytest.mark.parametrize("failure_kind", ["5xx", "url_error", "timeout"])
-def test_cos_5xx_or_network_error_retries_once_then_falls_back_without_poisoning_cache(
-    png_file, failure_kind
-):
+def test_cos_5xx_or_network_error_retries_once_then_falls_back_without_poisoning_cache(png_file, failure_kind):
     calls = {"apply": 0, "cos": 0, "complete": 0, "legacy": 0}
 
     def handler(method, url, headers, body):
@@ -284,7 +288,7 @@ def test_cos_5xx_then_success_on_retry_succeeds_without_fallback(png_file):
             calls["cos"] += 1
             if calls["cos"] == 1:
                 return cos_xml_error("SlowDown", "reduce your request rate", 503)
-            return HttpResponse(200, {}, b"<PostResponse><ETag>\"e2\"</ETag></PostResponse>")
+            return HttpResponse(200, {}, b'<PostResponse><ETag>"e2"</ETag></PostResponse>')
         if url == COMPLETE_URL:
             calls["complete"] += 1
             return make_complete()
@@ -311,9 +315,7 @@ def test_cos_5xx_then_success_on_retry_succeeds_without_fallback(png_file):
 
 @pytest.mark.parametrize("status,as_body", [(401, False), (401, True)])
 def test_apply_401_never_falls_back(png_file, status, as_body):
-    transport = FakeTransport(
-        lambda m, u, h, b: ajax_error(401, "登录已过期", status=200 if as_body else status)
-    )
+    transport = FakeTransport(lambda m, u, h, b: ajax_error(401, "登录已过期", status=200 if as_body else status))
     client = PlatformClient("http://platform.test", TOKEN, transport=transport)
     with pytest.raises(PlatformUnauthorizedError):
         client.upload_asset(png_file)
@@ -378,14 +380,13 @@ def test_complete_errors_never_fall_back(png_file, complete_response):
 )
 def test_cos_4xx_or_3xx_never_retries_or_falls_back_and_never_leaks_policy(png_file, caplog, cos_response):
     transport = FakeTransport(
-        lambda m, u, h, b: make_apply()
-        if u == APPLY_URL
-        else (cos_response if u == COS_UPLOAD_URL else make_complete())
+        lambda m, u, h, b: (
+            make_apply() if u == APPLY_URL else (cos_response if u == COS_UPLOAD_URL else make_complete())
+        )
     )
     client = PlatformClient("http://platform.test", TOKEN, transport=transport)
-    with caplog.at_level("DEBUG"):
-        with pytest.raises(PlatformError) as caught:
-            client.upload_asset(png_file)
+    with caplog.at_level("DEBUG"), pytest.raises(PlatformError) as caught:
+        client.upload_asset(png_file)
     assert urls(transport, LEGACY_URL) == []
     assert len(urls(transport, COS_UPLOAD_URL)) == 1, "COS 4xx/3xx 不重试"
     assert urls(transport, COMPLETE_URL) == []
@@ -451,11 +452,10 @@ def test_three_business_callers_receive_string_asset_id_from_cos(png_file, monke
         return {"status": "SUCCEEDED", "jobId": "j1", "quote": 10, "layers": [{"url": "u"}]}
 
     monkeypatch.setattr(client, "split_layer", fake_split)
+    monkeypatch.setattr("backend.platform.layer_split._build_layer_items", lambda entries, transport=None: ["layer"])
     monkeypatch.setattr(
-        "backend.platform.layer_split._build_layer_items", lambda entries, transport=None: ["layer"]
-    )
-    monkeypatch.setattr(
-        "backend.platform.layer_split.save_split_result", lambda result, out: {"layers": [{"z_index": 0}, {"z_index": 1}]}
+        "backend.platform.layer_split.save_split_result",
+        lambda result, out: {"layers": [{"z_index": 0}, {"z_index": 1}]},
     )
     platform_split_frame(client, png_file, model="m", size="2K", prompt="拆层", out_dir=tmp_path)
     assert captured and isinstance(captured[0]["image"], str) and captured[0]["image"] == ASSET_ID

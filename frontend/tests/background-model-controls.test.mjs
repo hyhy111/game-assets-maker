@@ -44,8 +44,12 @@ test('Step 2 uses segmented model controls and shows only U2Net alpha-matting se
   assert.ok(modelGroup.indexOf(birefnet) < modelGroup.indexOf(u2net), 'BiRefNet appears first');
   assert.ok(modelGroup.indexOf(u2net) < modelGroup.indexOf('background-model-ai-layer-split'));
   assert.doesNotMatch(html, /cloud-model-name/);
-  assert.match(modelGroup, /data-test="background-model-birefnet-comfy"[^>]*>\s*BiRefNet\s*<\/button>/);
-  assert.match(modelGroup, /data-test="background-model-u2net"[^>]*>\s*U²-Net\s*<\/button>/);
+  const methods = modelGroup.match(/<button\b[\s\S]*?<\/button>/g);
+  assert.deepEqual(methods.map(button => button.replace(/<[^>]+>/g, '').trim()), ['BiRefNet', 'U²-Net', '云端 AI 抠图']);
+  for (const button of methods) {
+    assert.match(button, /<svg[^>]+aria-hidden="true"/);
+    assert.equal(button.includes('lucide-check'), button.includes('aria-pressed="true"'));
+  }
   assert.match(u2net, /aria-pressed="true"/);
   assert.match(birefnet, /aria-pressed="false"/);
   assert.doesNotMatch(modelGroup, /aria-haspopup="listbox"/);
@@ -265,7 +269,8 @@ test('Windows offers Lite FP16 and U2-Net and rejects the removed model', async 
     },
     configureSetup(value) { bindings = value; },
   });
-  assert.match(html, /background-model-birefnet-lite-onnx/);
+  const birefnet = html.match(/<button[^>]*data-test="background-model-birefnet-lite-onnx"[^>]*>[\s\S]*?<\/button>/)?.[0];
+  assert.equal(birefnet?.replace(/<[^>]+>/g, '').trim(), 'BiRefNet');
   assert.match(html, /background-model-u2net/);
   assert.ok(html.indexOf('background-model-birefnet-lite-onnx') < html.indexOf('background-model-u2net'));
   assert.ok(html.indexOf('background-model-u2net') < html.indexOf('background-model-ai-layer-split'));

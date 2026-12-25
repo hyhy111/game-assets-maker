@@ -206,7 +206,7 @@ def test_artifact_download_failures_include_server_detail_and_job_id(diagnostic_
 
     with pytest.raises((RuntimeError, ValueError)):
         PlatformClient("https://platform.test", "private-key", transport=Transport()).download_artifact("job-1")
-    log = (diagnostic_root / "logs/network.log").read_text()
+    log = (diagnostic_root / "logs/network.log").read_text(encoding="utf-8")
     assert "job-1" in log and str(status) in log
     assert ("empty" if status == 200 else "artifact expired") in log
     assert "private-key" not in log

@@ -150,7 +150,7 @@ const createdAt = computed(() => (
   new Date(props.task.created_at).toLocaleString(locale.value)
 ));
 const tags = computed(() => [
-  modelName(props.task.request.model, 'video'),
+  modelName(props.task.request, 'video'),
   props.task.request.resolution,
   props.task.request.ratio === 'adaptive' ? t('seedance.create.adaptive') : props.task.request.ratio,
   props.task.request.duration === -1 ? t('seedance.ui.smart') : `${props.task.request.duration}s`,

@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -39,7 +40,11 @@ def _generation_input(project: Path, cache: Path | None) -> Path | None:
         metadata = json.loads((project / "cache/global_params.json").read_text("utf-8"))
         video = Path(project_video_path(project, metadata)).resolve()
         task = video.parent.parent
-        if task.parent != (cache / "tasks").resolve() or video.parent.name != "output":
+        if video.parent.name != "output":
+            return None
+        # Follow only the project's exact video in the flat or account-scoped Seedance layout.
+        scope = task.parent.relative_to((cache / "tasks").resolve())
+        if scope.parts and not re.fullmatch(r"\.accounts/[0-9a-f]{64}", scope.as_posix()):
             return None
         record = json.loads((task / "task.json").read_text("utf-8"))
         if video != (task / record["output_paths"]["video"]).resolve():

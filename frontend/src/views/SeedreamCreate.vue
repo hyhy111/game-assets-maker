@@ -309,16 +309,10 @@
               aria-live="polite"
             >
               <p
-                v-if="quoteLoading"
-                class="text-sm text-gray-500"
-              >
-                {{ t('aiCreation.platformQuoteLoading') }}
-              </p>
-              <p
-                v-else-if="platformQuoteTotal !== null"
+                v-if="estimatedCredits !== null"
                 class="text-sm text-gray-300"
               >
-                {{ t('aiCreation.estimatedCredits', { credits: platformQuoteTotal }) }}
+                {{ t('aiCreation.estimatedCredits', { credits: estimatedCredits }) }}
               </p>
               <p
                 v-else-if="creditUsage.error"
@@ -342,6 +336,12 @@
                 class="max-w-[16rem] text-xs leading-5 text-primary"
               >
                 {{ quoteError }}
+              </p>
+              <p
+                v-else-if="quoteLoading || creditUsage.loading"
+                class="text-sm text-gray-500"
+              >
+                {{ t('aiCreation.platformQuoteLoading') }}
               </p>
               <p
                 v-else
@@ -514,6 +514,7 @@ import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities';
 import { useOutsideDismiss } from '@/composables/useOutsideDismiss';
 import { useSmoothWidth } from '@/composables/useSmoothWidth';
 import { platformModelOptions, type ModelOption } from '@/platform-models';
+import { customKeyModelOptions } from '@/custom-key-models';
 import type { SeedreamModel, SeedreamRatio, SeedreamResolution } from '@/types';
 
 withDefaults(defineProps<{
@@ -551,7 +552,7 @@ const allowedCounts = ALLOWED_COUNTS;
 // 未定价的模型如 Flash 根本不会出现）；直连源仍用客户端预设表。
 const platformImageModels = computed(() => workspace.capabilities?.image.models ?? []);
 const localImageModelOptions = (): ModelOption[] => [
-  ...(SEEDREAM_55_ENABLED ? [{ value: SEEDREAM_55, label: t('seedream.models.seedream55'), badge: t('seedream.models.transparentBadge') }] : []),
+  ...(SEEDREAM_55_ENABLED ? [{ value: SEEDREAM_55, label: t('seedream.models.seedream55'), badge: t('seedream.create.transparentBadge') }] : []),
   { value: 'pro', label: t('seedream.models.pro') },
   { value: 'flash', label: t('seedream.models.flash') },
 ];
@@ -561,12 +562,12 @@ const modelOptions = computed<ModelOption[]>(() => (
       const supportsTransparent = platformImageModels.value.find(item => item.model === option.value)?.transparentBackground === true;
       return {
         ...option,
-        ...(supportsTransparent ? { badge: t('seedream.models.transparentBadge') } : {}),
+        ...(supportsTransparent ? { badge: t('seedream.create.transparentBadge') } : {}),
         disabled: !creditUsage.canSelectModel('image', option.value),
         reason: creditUsage.canSelectModel('image', option.value) ? '' : t(creditUsage.ready ? 'creditUsage.modelNotApplicable' : 'creditUsage.loading'),
       };
     })
-    : localImageModelOptions()
+    : customKeyModelOptions(keySettingsStore.settings?.api_key_provider, localImageModelOptions())
 ));
 
 const form: CreateForm = workspace.imageDraft;
@@ -603,34 +604,33 @@ const quoteReady = computed(() => (
 const quoteLoading = ref(false);
 const quoteUnit = ref<number | null>(null);
 const quoteError = ref('');
-const platformQuoteTotal = computed(() => (
-  quoteUnit.value === null ? null : quoteUnit.value * form.count
-));
-const platformConfirmBlocked = computed(() => platformGenerationSelected.value && (!creditUsage.canPay('image', form.model, form.resolution, undefined, form.count) || quoteLoading.value || !!quoteError.value || quoteUnit.value === null));
-const platformSubmitBlocked = computed(() => authStore.isLoggedIn && platformConfirmBlocked.value);
-const QUOTE_DEBOUNCE_MS = 350;
-let quoteTimer: ReturnType<typeof setTimeout> | null = null;
-let quoteRequestId = 0;
-
-function quoteSignature() {
-  return [form.model, form.resolution, form.count].join('|');
+const estimatedCredits = computed(() => {
+  if (quoteError.value || creditUsage.error) return null;
+  if (quoteUnit.value !== null) return quoteUnit.value * form.count;
+  if (!quoteLoading.value && !creditUsage.loading && !workspace.capabilitiesLoading) return null;
+  const unit = creditUsage.estimatedUnitPrice('image', form);
+  return unit === null ? null : unit * form.count;
+});
+function canPayBatch(unitPrice: number) {
+  return creditUsage.canPay('image', form.model, form.resolution, undefined, form.count, unitPrice);
 }
+const platformConfirmBlocked = computed(() => platformGenerationSelected.value && (
+  quoteLoading.value || !!quoteError.value || quoteUnit.value === null || !canPayBatch(quoteUnit.value)
+));
+const platformSubmitBlocked = computed(() => authStore.isLoggedIn && platformConfirmBlocked.value);
+let quoteRequestId = 0;
 
 async function refreshPlatformQuote() {
   const requestId = ++quoteRequestId;
-  if (!quoteReady.value) {
-    quoteUnit.value = null;
-    quoteError.value = '';
-    quoteLoading.value = false;
-    return;
-  }
-  quoteLoading.value = true;
+  quoteUnit.value = null;
   quoteError.value = '';
+  quoteLoading.value = quoteReady.value;
+  if (!quoteReady.value) return;
   let data: { quote: number } | null = null;
   let paymentError = '';
   try {
     const result = await creditUsage.quote('image', { model: form.model, size: form.resolution });
-    if (result.canSubmit && creditUsage.canPay('image', form.model, form.resolution, undefined, form.count)) data = result;
+    if (result.canSubmit && canPayBatch(result.quote)) data = result;
     else if (creditUsage.bonusNotApplicable(result)) paymentError = t('creditUsage.bonusNotApplicable');
     else paymentError = t('aiCreation.insufficientCredits', { credits: result.quote * form.count });
   } catch (error) {
@@ -649,19 +649,6 @@ async function refreshPlatformQuote() {
   quoteError.value = paymentError || t('aiCreation.creditsUnavailable');
 }
 
-function scheduleQuoteRefresh() {
-  if (quoteTimer) clearTimeout(quoteTimer);
-  quoteTimer = null;
-  quoteRequestId += 1;
-  quoteUnit.value = null;
-  quoteError.value = '';
-  quoteLoading.value = quoteReady.value;
-  if (!quoteReady.value) return;
-  quoteTimer = setTimeout(() => {
-    quoteTimer = null;
-    void refreshPlatformQuote();
-  }, QUOTE_DEBOUNCE_MS);
-}
 const submitting = ref(false);
 const parametersOpen = ref(false);
 const parameterPanelContainer = ref<HTMLElement | null>(null);
@@ -820,8 +807,8 @@ function selectModel(model: string) {
 
 // 切模型/分辨率刷新平台报价；数量是本地倍率，改数量无需重查。
 watch(
-  () => [quoteReady.value, creditUsage.data?.asOf, quoteSignature()].join('#'),
-  () => scheduleQuoteRefresh(),
+  [quoteReady, () => creditUsage.data, () => form.model, () => form.resolution, () => form.count],
+  refreshPlatformQuote,
   { immediate: true },
 );
 
@@ -841,7 +828,6 @@ function selectGenerationSource(source: string) {
     if (!localModelResolutions(form.model).length) form.model = store.settings?.default_model ?? 'pro';
     fixResolution();
   }
-  scheduleQuoteRefresh();
 }
 
 async function copyPrompt() {
@@ -911,10 +897,7 @@ function onConfirmKeydown(event: KeyboardEvent) {
 }
 
 onBeforeUnmount(() => {
-  if (quoteTimer) {
-    clearTimeout(quoteTimer);
-    quoteTimer = null;
-  }
+  quoteRequestId += 1;
   confirmModal.value = false;
 });
 

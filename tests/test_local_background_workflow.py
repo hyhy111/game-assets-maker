@@ -102,7 +102,9 @@ def test_cutout_uses_visible_inputs_and_restoring_an_omitted_frame_requires_repr
     assert projects._get_step_status(project)["2"]["completed"]
 
 
-def test_visibility_change_and_empty_selection_preserve_published_local_results(process, project, tmp_path, monkeypatch):
+def test_visibility_change_and_empty_selection_preserve_published_local_results(
+    process, project, tmp_path, monkeypatch
+):
     frames = FrameAPI(projects_root=tmp_path)
     published = [project / "output" / folder / FRAME for folder in ("02_no_bg", "03_hole_punched")]
     before = [p.read_bytes() for p in published]

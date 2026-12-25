@@ -105,7 +105,9 @@ def selected_frame_indices(
             raise ValueError("No source frames for frame_overrides")
         return []
     end = min(end, total_frames - 1) if end >= 0 else total_frames - 1
-    start = min(start, end)
+    # Never silently substitute an earlier source frame for an unavailable start.
+    if start > end:
+        raise ValueError(f"start_frame {start} exceeds the last available frame {end} (zero-based)")
     base_frames = list(range(start, end + 1, step))
     if overrides.keys() - {str(frame) for frame in base_frames}:
         raise ValueError("frame_overrides contains an unknown extraction slot")

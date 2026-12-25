@@ -10,9 +10,12 @@
     </div>
 
     <div class="space-y-2">
-      <span class="block text-sm font-medium text-gray-300">{{ t('step2.method') }}</span>
+      <span
+        class="block text-sm font-medium text-gray-300"
+        :class="{ 'pr-44': isAiModel && cloudModelName }"
+      >{{ t('step2.method') }}</span>
       <div
-        class="flex gap-1 rounded-xl bg-black/15 p-1"
+        class="flex gap-1.5"
         role="group"
         :aria-label="t('step2.method')"
       >
@@ -20,24 +23,35 @@
           v-for="option in modelOptions"
           :key="option.value"
           type="button"
-          class="relative flex-auto whitespace-nowrap rounded-lg px-1 py-2 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-30"
+          class="relative flex min-w-0 flex-1 flex-col items-center gap-1.5 rounded-lg border px-1 py-2 text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-30"
           :class="selectedModel === option.value
-            ? 'bg-primary/20 text-primary-200 shadow-sm'
-            : 'text-gray-400 hover:bg-white/[0.05] hover:text-gray-200'"
+            ? 'border-primary bg-primary/15 text-primary-200'
+            : 'border-white/15 bg-dark-bg text-gray-300 hover:border-white/30 hover:bg-white/5 hover:text-white'"
           :disabled="isProcessing || batchBusy"
           :aria-pressed="selectedModel === option.value"
           :data-test="`background-model-${option.value}`"
           @click="setModel(option.value)"
         >
-          {{ option.label }}
+          <component
+            :is="option.icon"
+            class="size-5"
+            aria-hidden="true"
+          />
+          <span class="max-w-full break-words text-balance">{{ option.label }}</span>
+          <Check
+            v-if="selectedModel === option.value"
+            class="absolute right-1 top-1 size-3.5 rounded-full bg-primary p-0.5 text-dark-bg"
+            :stroke-width="3"
+            aria-hidden="true"
+          />
           <span
             v-if="option.value === 'ai-layer-split' && isAiModel && cloudModelName"
             :key="modelCue"
-            class="pointer-events-none absolute bottom-full right-1/4 flex w-max translate-x-[3px] items-start gap-1 font-normal text-primary"
+            class="pointer-events-none absolute bottom-full right-4 flex w-max items-start gap-1 font-normal text-primary"
             :class="{ 'model-cue': modelCue > 0 }"
           >
             <span
-              class="-mt-0.5 max-w-24 truncate"
+              class="-mt-0.5 max-w-28 truncate"
               data-test="cloud-model-name"
             >{{ cloudModelName }}</span>
             <svg
@@ -325,14 +339,34 @@
 
       <template v-if="!batchBusy">
         <div
-          v-for="batch in pendingBatches"
+          v-for="batch in visiblePendingBatches"
           :key="batch.batch_id"
           class="space-y-2 rounded-lg border border-dark-border bg-dark-bg p-3 text-xs text-gray-300"
           data-test="ai-pending-batch"
         >
-          <p class="font-medium text-gray-100">
-            {{ t('step2.aiSplit.unfinished', { id: batch.batch_id, done: batch.completed_count, total: batch.completed_count + batch.remaining.length }) }}
-          </p>
+          <div class="flex items-start justify-between gap-2">
+            <p class="min-w-0 font-medium text-gray-100">
+              {{ t('step2.aiSplit.unfinished', { id: batch.batch_id, done: batch.completed_count, total: batch.completed_count + batch.remaining.length }) }}
+              <span
+                v-if="batch.retry_frame"
+                class="block break-all"
+              >{{ batch.retry_frame }}</span>
+            </p>
+            <button
+              v-if="batch.unknown_frame"
+              type="button"
+              class="-my-1 -mr-1 grid h-6 w-6 shrink-0 place-items-center rounded text-gray-400 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              :aria-label="`${t('step2.aiSplit.close')} ${batch.batch_id}`"
+              :title="t('step2.aiSplit.close')"
+              data-test="ai-dismiss-warning"
+              @click="dismissBatchWarning(batch)"
+            >
+              <X
+                class="h-4 w-4"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
           <p
             v-if="batch.unknown_frame"
             class="break-all text-warning-400"
@@ -353,7 +387,7 @@
           </template>
         </div>
         <p
-          v-if="pendingBatches.length"
+          v-if="visiblePendingBatches.length"
           class="text-xs text-gray-400"
         >
           {{ t('step2.aiSplit.fresh') }}
@@ -377,6 +411,12 @@
       >
         {{ t('step2.visibleInputCount', { count: visibleFrameCount }) }}
       </p>
+      <p
+        v-if="step1Completed && !canProcess && !inputBlocked"
+        class="text-center text-xs text-gray-500"
+      >
+        {{ t('modelStatus.step2Blocked') }}
+      </p>
       <Button
         block
         :disabled="!canProcess"
@@ -386,18 +426,39 @@
         <Wand2 class="w-4 h-4 mr-2" />
         {{ isStepCompleted ? t('step2.reProcess') : t('step2.startProcessing') }}
       </Button>
-      <p
-        v-if="step1Completed && !canProcess && !inputBlocked"
-        class="text-center text-xs text-gray-500"
-      >
-        {{ t('modelStatus.step2Blocked') }}
-      </p>
     </template>
     <template
       v-else
       #actions
     >
       <template v-if="!batchBusy && (aiSplitFrames.length || !sourceFrames.length)">
+        <Button
+          v-if="retryTarget"
+          block
+          size="sm"
+          variant="secondary"
+          class="gap-2 !whitespace-normal"
+          :disabled="!canSubmit(1)"
+          :tooltip="t('step2.aiSplit.retryHint')"
+          data-test="ai-split-retry-frame"
+          @click="retryCurrentFrame"
+        >
+          <RotateCcw
+            class="h-4 w-4 shrink-0"
+            aria-hidden="true"
+          />
+          {{ t('step2.aiSplit.retryFrame') }}
+          <span
+            v-if="isKeySource"
+            class="text-xs text-gray-400"
+          >{{ t('aiCreation.customApiKey') }}</span>
+          <span
+            v-else-if="platformSplit.quote"
+            class="text-xs text-primary-200"
+          >
+            {{ t('step2.aiSplit.retryCredits', { credits: platformSplit.quote }) }}
+          </span>
+        </Button>
         <p
           v-if="!isKeySource && platformLoginRequired"
           class="flex items-center justify-between gap-2 text-xs text-gray-300"
@@ -424,7 +485,7 @@
         </button>
         <p
           v-else-if="aiSplitFrames.length"
-          class="text-sm text-gray-300"
+          class="text-center text-sm text-gray-300"
           data-test="ai-split-estimate"
         >
           {{ costLabel(aiSplitFrames.length) }}
@@ -484,10 +545,11 @@
           data-test="ai-split-confirm"
           @click="startAiSplit()"
         >
-          {{ t(isKeySource ? 'step2.aiSplit.confirmKey' : 'step2.aiSplit.confirm') }}
+          {{ t(retryingFrame ? 'step2.aiSplit.retryFrame' : isKeySource ? 'step2.aiSplit.confirmKey' : 'step2.aiSplit.confirm') }}
         </Button>
         <Button
           v-if="aiSplitState.running"
+          block
           variant="secondary"
           :loading="aiSplitState.stopping"
           @click="cancelAiSplit"
@@ -503,7 +565,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import { Wand2, CheckCircle, X, RotateCcw } from 'lucide-vue-next';
+import { Check, CheckCircle, Cloud, Layers, RotateCcw, ScanLine, Wand2, X } from 'lucide-vue-next';
 import { api } from '@/api';
 import LayerResultTools from './LayerResultTools.vue';
 import PreviewColors from './PreviewColors.vue';
@@ -527,10 +589,11 @@ import {
 } from '@/composables/usePlatformLayerSplit';
 import type { ComparisonResult, Frame, LayerResultRecord, PendingLayerBatch } from '@/types';
 import { backgroundModelName, canStartStep2, isBiRefNet } from '@/model-status';
-import { isSeedream55Model } from '@/seedream-ui';
+import { isSeedream55Model, SEEDREAM_55 } from '@/seedream-ui';
+import { BYTEPLUS_MODELS } from '@/custom-key-models';
 
 const props = defineProps<{ previewUnavailable?: boolean; hiddenFrames?: string[]; visibilityUpdating?: boolean; visibleFrameCount?: number }>();
-const emit = defineEmits<{ cloudBusy: [busy: boolean] }>();
+const emit = defineEmits<{ cloudBusy: [busy: boolean, retryFrame?: string] }>();
 const projectStore = useProjectStore();
 const processStore = useProcessStore();
 const { t } = useI18n();
@@ -546,8 +609,12 @@ const configStore = useConfigStore();
 const modelOptions = computed(() => [
   ...[...(configStore.config?.background_models ?? ['u2net', 'birefnet-comfy'])]
     .sort((a, b) => Number(a === 'u2net') - Number(b === 'u2net'))
-    .map(value => ({ value, label: backgroundModelName(value) })),
-  { value: 'ai-layer-split', label: t('step2.aiSplit.title') },
+    .map(value => ({
+      value,
+      label: isBiRefNet(value) ? 'BiRefNet' : backgroundModelName(value),
+      icon: value === 'u2net' ? ScanLine : Layers,
+    })),
+  { value: 'ai-layer-split', label: t('step2.aiSplit.title'), icon: Cloud },
 ]);
 const isAiModel = computed(() => selectedModel.value === 'ai-layer-split');
 const modelCue = ref(0);
@@ -661,7 +728,37 @@ const customKeyRejected = ref(false);
 const platformNeedsLogin = ref(false);
 const activeBatchId = ref('');
 const pendingBatches = ref<PendingLayerBatch[]>([]);
+const dismissedWarnings = ref(new Set<string>());
+const visiblePendingBatches = computed(() => pendingBatches.value.filter(batch => {
+  if (!batch.unknown_frame) return !batch.base_result_id || batch.base_result_id === selectedAiResult.value;
+  const key = batchWarningKey(batch);
+  if (dismissedWarnings.value.has(key)) return false;
+  try {
+    return !batch.created_at || localStorage.getItem(key) !== '1';
+  } catch {
+    return true;
+  }
+}));
+
+function batchWarningKey(batch: PendingLayerBatch) {
+  // Batch numbers can be reused when a project is recreated.
+  const identity = [projectStore.currentProject?.path, batch.batch_id, batch.created_at, batch.unknown_frame];
+  return `gam:dismissed-layer-warning:${JSON.stringify(identity)}`;
+}
+
+function dismissBatchWarning(batch: PendingLayerBatch) {
+  if (!batch.unknown_frame) return;
+  const key = batchWarningKey(batch);
+  dismissedWarnings.value.add(key);
+  try {
+    if (batch.created_at) localStorage.setItem(key, '1');
+  } catch {
+    // Keep the warning dismissed in this editor when storage is unavailable.
+  }
+}
+
 const batchBusy = ref(false);
+const retryingFrame = ref<string>();
 let batchProjectPath = '';
 let firstResumePath: string | undefined;
 let localFrames = new Set<string>();
@@ -748,10 +845,23 @@ const aiResults = ref<LayerResultRecord[]>([]);
 const localResult = ref<ComparisonResult | null>(null);
 const comparisonResults = computed(() => localResult.value ? [localResult.value, ...aiResults.value] : aiResults.value);
 const selectedAiResult = ref('');
+const selectedResult = computed(() => aiResults.value.find(result => result.result_id === selectedAiResult.value));
 const currentToolResult = computed(() => {
   if (!isAiModel.value) return !isProcessing.value && aiResults.value.length ? localResult.value : null;
   if (batchBusy.value) return null;
-  return aiResults.value.find(result => result.result_id === selectedAiResult.value);
+  return selectedResult.value;
+});
+const retryTarget = computed(() => {
+  const result = selectedResult.value;
+  const preview = playerStore.currentFrame;
+  if (!isAiModel.value || isProcessing.value || batchBusy.value || props.previewUnavailable || playerStore.comparison
+    || !result?.source_matches || !preview || !result.frames.includes(preview.filename)
+    || (stepStatus.value?.result_id && stepStatus.value.result_id !== result.result_id)) return null;
+  // The previous preview can still be visible while a version or model switch is loading.
+  if (preview.path.replace(/\\/g, '/') !== result.path.replace(/\\/g, '/') + '/' + preview.filename) return null;
+  // Hidden frames make the player index different from the Step 1 index.
+  const frame = aiSplitFrames.value.find(item => item.filename === preview.filename);
+  return frame ? { frame, resultId: result.result_id } : null;
 });
 const historyOptions = computed(() => aiResults.value.map(result => ({
   value: result.result_id,
@@ -788,6 +898,9 @@ function selectSource(value: string | number) {
 
 const cloudModelName = computed(() => {
   const model = platformSplit.selectedModel;
+  if (isKeySource.value && configStore.config?.seedance?.api_key_provider === 'byteplus') {
+    return BYTEPLUS_MODELS[SEEDREAM_55].label;
+  }
   if (!model || isKeySource.value || isSeedream55Model(model)) {
     return t('seedream.models.seedream55');
   }
@@ -802,7 +915,10 @@ function creditShortfall(count: number) {
 
 function costLabel(count: number) {
   if (isKeySource.value) {
-    return showCustomKeyRequired.value ? t('step2.aiSplit.keyRequired') : t('step2.aiSplit.customKeyNote', { count });
+    if (showCustomKeyRequired.value) return t('step2.aiSplit.keyRequired');
+    const provider = configStore.config?.seedance?.api_key_provider === 'byteplus'
+      ? t('seedance.settings.byteplus') : t('seedance.settings.volcengine');
+    return t('step2.aiSplit.customKeyNote', { count, provider });
   }
   if (platformLoginRequired.value) return t('step2.aiSplit.platformLoginHint');
   if (platformSplit.unavailable || platformSplit.state.error) return t('step2.aiSplit.platformUnavailable');
@@ -831,7 +947,7 @@ async function goToPlatformLogin() {
   await router.push({ path: '/login', query: { redirect: route.fullPath || '/editor' } });
 }
 
-async function loadAiResults(selectLatest = false) {
+async function loadAiResults() {
   const project = projectStore.currentProject;
   if (!project) return;
   const cloud = isAiModel.value;
@@ -847,13 +963,9 @@ async function loadAiResults(selectLatest = false) {
   pendingBatches.value = response.data.pending_batches ?? [];
   const active = s2Params.value.active_layer_result;
   const latest = aiResults.value[aiResults.value.length - 1]?.result_id;
-  const selected = selectLatest
-    ? latest
-    : aiResults.value.some(result => result.result_id === active)
-      ? active
-      : latest;
+  const selected = aiResults.value.some(result => result.result_id === active) ? active : latest;
   selectedAiResult.value = selected ?? '';
-  if (selected && (selectLatest || active !== selected)) await selectAiResult(selected);
+  if (selected && active !== selected) await selectAiResult(selected);
 }
 
 async function selectAiResult(resultId: string) {
@@ -901,23 +1013,33 @@ async function openAiSplit() {
 }
 
 function resumeBatchDisabled(batch: PendingLayerBatch): boolean {
-  return !aiSplitFrames.value.length || !canSubmit(paidFrames(batch));
+  return !aiSplitFrames.value.length || !canSubmit(paidFrames(batch))
+    || (!!batch.base_result_id && batch.base_result_id !== selectedAiResult.value);
 }
 
 async function resumeBatch(batch: PendingLayerBatch) {
   if (batch.unknown_frame || resumeBatchDisabled(batch)) return;
-  await startAiSplit(batch);
+  await startAiSplit({ batch });
 }
 
-async function startAiSplit(batch?: PendingLayerBatch) {
+async function retryCurrentFrame() {
+  const retry = retryTarget.value;
+  if (!retry || !canSubmit(1)) return;
+  playerStore.pause();
+  await startAiSplit({ retry });
+}
+
+async function startAiSplit({ batch, retry }: {
+  batch?: PendingLayerBatch;
+  retry?: { frame: Frame; resultId: string };
+} = {}) {
   const project = projectStore.currentProject;
   if (!project || !aiSplitFrames.value.length || batchBusy.value || inputBlocked.value) return;
   const input = aiSplitFrames.value;
   const remaining = new Set(batch?.remaining);
-  const frames = batch
-    ? input.filter(frame => remaining.has(frame.filename))
-    : input;
-  if (batch && (frames.length !== batch.remaining.length || frames.length + batch.completed_count !== aiSplitFrames.value.length)) {
+  const frames = retry ? [retry.frame] : batch ? input.filter(frame => remaining.has(frame.filename)) : input;
+  const expectedCount = batch?.retry_frame ? 1 : input.length;
+  if (batch && (frames.length !== batch.remaining.length || frames.length + batch.completed_count !== expectedCount)) {
     aiSplitState.error = t('step2.aiSplit.incomplete');
     return;
   }
@@ -943,7 +1065,11 @@ async function startAiSplit(batch?: PendingLayerBatch) {
       return;
     }
   }
-  if (batchBusy.value || inputBlocked.value || (payCount > 0 && useKey !== isKeySource.value) || input !== aiSplitFrames.value) return;
+  if (batchBusy.value || inputBlocked.value || (payCount > 0 && useKey !== isKeySource.value)) return;
+  if (retry) {
+    const current = retryTarget.value;
+    if (current?.resultId !== retry.resultId || current.frame.path !== retry.frame.path) return;
+  } else if (input !== aiSplitFrames.value) return;
   batchPlatform = null;
   if (payCount > 0 && !useKey) {
     if (platformLoginRequired.value) {
@@ -961,7 +1087,8 @@ async function startAiSplit(batch?: PendingLayerBatch) {
   }
   playerStore.pause();
   batchBusy.value = true;
-  emit('cloudBusy', true);
+  retryingFrame.value = retry?.frame.filename ?? batch?.retry_frame ?? undefined;
+  emit('cloudBusy', true, retryingFrame.value);
   batchProjectPath = project.path;
   firstResumePath = batch ? frames[0]?.path : undefined;
   localFrames = nextLocalFrames;
@@ -975,6 +1102,7 @@ async function startAiSplit(batch?: PendingLayerBatch) {
         project_path: project.path,
         frame_paths: frames.map(frame => frame.path),
         prompt,
+        ...(retry && { base_result_id: retry.resultId }),
       });
       if (!started.success) {
         aiSplitState.error = started.error.message;
@@ -999,7 +1127,7 @@ async function startAiSplit(batch?: PendingLayerBatch) {
     aiSplitState.completed = true;
     s2Params.value.active_layer_result = published.data.result_id;
     s2Params.value.processed = true;
-    await loadAiResults(true);
+    await loadAiResults();
     await projectStore.loadProject(project.id);
   } catch (error) {
     aiSplitState.error = String(error);
@@ -1013,6 +1141,7 @@ async function startAiSplit(batch?: PendingLayerBatch) {
       pendingBatches.value = [];
     } finally {
       batchBusy.value = false;
+      retryingFrame.value = undefined;
       emit('cloudBusy', false);
       if (batchPlatform && aiSplitState.total && authStore.isLoggedIn) void platformSplit.refreshCapabilities();
     }

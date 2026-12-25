@@ -1,21 +1,28 @@
-"""Manage imported media and image edits within the configured cache."""
+"""Manage imported media and expose downloaded generation outputs as local files."""
 
 import base64
 import json
 import math
 import re
 import shutil
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from io import BytesIO
+from itertools import chain
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from PIL import Image, ImageOps
 
 from backend.image_layout import edit_source_path, write_generation_layout
-from src.utils.ai_cache_paths import LOCAL_IMAGE_CACHE_DIRNAME, LOCAL_VIDEO_CACHE_DIRNAME
+from src.utils.ai_cache_paths import (
+    AI_PIC_CACHE_DIRNAME,
+    AI_VIDEO_CACHE_DIRNAME,
+    LOCAL_IMAGE_CACHE_DIRNAME,
+    LOCAL_VIDEO_CACHE_DIRNAME,
+)
 from src.utils.file_operations import rename_path
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
@@ -28,6 +35,8 @@ _ID = re.compile(r"[0-9a-f]{32}")
 class SourceMediaLibrary:
     def __init__(self, cache_root: Path, legacy_root: Path | None = None):
         cache_root = cache_root.resolve()
+        self._cache_root = cache_root
+        self._outputs: dict[str, tuple[dict[str, Any], Path]] | None = None
         self.roots = {"image": cache_root / LOCAL_IMAGE_CACHE_DIRNAME, "video": cache_root / LOCAL_VIDEO_CACHE_DIRNAME}
         self.legacy_root = legacy_root.resolve() if legacy_root is not None else None
 
@@ -155,7 +164,7 @@ class SourceMediaLibrary:
             raise ValueError("Invalid media record")
         return record
 
-    def get(self, media_id: str) -> dict[str, Any]:
+    def _get_imported(self, media_id: str) -> dict[str, Any]:
         if not isinstance(media_id, str) or not _ID.fullmatch(media_id):
             raise FileNotFoundError("Unknown source media")
         for kind, root in self.roots.items():
@@ -164,6 +173,109 @@ class SourceMediaLibrary:
             except FileNotFoundError:
                 continue
         raise FileNotFoundError("Unknown source media")
+
+    def _index_outputs(self) -> dict[str, tuple[dict[str, Any], Path]]:
+        """Share local files only. Account-scoped task repositories still own all mutations."""
+        outputs = {}
+        for root, manifest in (
+            (self._cache_root / AI_PIC_CACHE_DIRNAME / "batches", "batch.json"),
+            (self._cache_root / AI_VIDEO_CACHE_DIRNAME / "tasks", "task.json"),
+        ):
+            # Older clients stored platform results directly under batches/ or tasks/.
+            for path in chain(root.glob(f"*/{manifest}"), root.glob(f".accounts/*/*/{manifest}")):
+                try:
+                    for record, asset in self._read_outputs(path):
+                        outputs[record["id"]] = (record, asset)
+                except (OSError, RuntimeError, KeyError, TypeError, ValueError):
+                    # A damaged manifest or concurrent cache cleanup must not hide other results.
+                    continue
+        return outputs
+
+    def _read_outputs(self, path: Path) -> Iterator[tuple[dict[str, Any], Path]]:
+        local_id = path.parent.name
+        if not _ID.fullmatch(local_id):
+            return
+        row = json.loads(self._checked_file(path).read_text(encoding="utf-8"))
+        if not isinstance(row, dict) or row.get("local_id") != local_id:
+            return
+        request = row.get("request")
+        if row.get("source") != "forfuner-ai" and (
+            not isinstance(request, dict) or request.get("source") != "forfuner-ai"
+        ):
+            return
+
+        created = datetime.fromisoformat(row["created_at"]).isoformat()
+        video = path.name == "task.json"
+        for relative in self._output_files(row, path.name):
+            try:
+                asset = self._checked_file(path.parent / relative)
+                size = asset.stat().st_size
+                if not size:
+                    continue
+                width = height = None
+                if not video:
+                    with Image.open(asset) as image:
+                        width, height = image.size
+            except (OSError, RuntimeError, ValueError, Image.DecompressionBombError):
+                continue
+            # Keep favorites stable across restarts and cache relocation, including multi-image batches.
+            media_id = uuid5(NAMESPACE_URL, "gam:" + asset.relative_to(self._cache_root).as_posix()).hex
+            record = {
+                "id": media_id,
+                "generated_id": local_id,
+                "kind": "video" if video else "image",
+                "name": f"Seedance-{local_id[:8]}.mp4" if video else f"Seedream-{local_id[:8]}-{asset.name}",
+                "width": width,
+                "height": height,
+                "duration": None,
+                "size_bytes": size,
+                "imported_at": created,
+            }
+            yield record, asset
+
+    @staticmethod
+    def _output_files(row: dict[str, Any], manifest: str) -> Iterator[str]:
+        # Only allow the downloader's final filenames, never inputs, backups or arbitrary paths.
+        if manifest == "task.json":
+            paths = row.get("output_paths")
+            if (
+                row.get("download_status") == "downloaded"
+                and isinstance(paths, dict)
+                and paths.get("video") == "output/video.mp4"
+            ):
+                yield "output/video.mp4"
+            return
+        attempts = row.get("attempts")
+        if not isinstance(attempts, list):
+            return
+        for attempt in attempts:
+            if not isinstance(attempt, dict) or attempt.get("status") != "succeeded":
+                continue
+            index = attempt.get("index")
+            path = attempt.get("local_path")
+            if isinstance(index, int) and index >= 0 and path in (f"images/{index}.jpg", f"images/{index}.png"):
+                yield path
+
+    def _lookup(self, media_id: str) -> tuple[dict[str, Any], Path | None]:
+        if not isinstance(media_id, str) or not _ID.fullmatch(media_id):
+            raise FileNotFoundError("Unknown source media")
+        if self._outputs is None:
+            # A detail route may be opened directly before the first library refresh.
+            self._outputs = self._index_outputs()
+        output = self._outputs.get(media_id)
+        if output is None:
+            return self._get_imported(media_id), None
+        record, path = output
+        return record, self._checked_file(path)
+
+    def _imported_directory(self, record: dict[str, Any]) -> Path:
+        directory = self.roots[record["kind"]] / record["id"]
+        self._checked_file(directory / f"original{record['extension']}")
+        return directory
+
+    def get(self, media_id: str) -> dict[str, Any]:
+        record, _ = self._lookup(media_id)
+        return record
 
     def list(self) -> list[dict[str, Any]]:
         records = []
@@ -177,10 +289,16 @@ class SourceMediaLibrary:
                     records.append(self._read_record(root, directory.name, kind))
                 except (OSError, RuntimeError, ValueError):
                     continue
+        self._outputs = self._index_outputs()
+        records.extend(record for record, _ in self._outputs.values())
         return sorted(records, key=lambda record: record.get("imported_at", ""), reverse=True)
 
     def resolve(self, media_id: str, asset: str) -> Path:
-        record = self.get(media_id)
+        record, output = self._lookup(media_id)
+        if output is not None:
+            if asset == "original" or (record["kind"] == "image" and asset in {"image", "thumbnail"}):
+                return output
+            raise FileNotFoundError("Unknown media asset")
         directory = self.roots[record["kind"]] / media_id
         original = directory / f"original{record['extension']}"
         revision = record.get("edit_revision")
@@ -220,10 +338,10 @@ class SourceMediaLibrary:
             rename_path(temporary, directory / "media.json", replace=True)
 
     def edit_image(self, media_id: str, data_url: str, source_url: str, layout: Any) -> dict[str, Any]:
-        record = self.get(media_id)
+        record = self._get_imported(media_id)
         if record["kind"] != "image":
             raise ValueError("Only images can be edited")
-        directory = self.resolve(media_id, "original").parent
+        directory = self._imported_directory(record)
         size = (record["width"], record["height"])
         edited = self._editor_png(data_url, size)
         edit_source = self._editor_png(source_url, size)
@@ -248,17 +366,17 @@ class SourceMediaLibrary:
         return record
 
     def restore_image(self, media_id: str) -> dict[str, Any]:
-        record = self.get(media_id)
+        record = self._get_imported(media_id)
         if record["kind"] != "image":
             raise ValueError("Only images can be restored")
-        directory = self.resolve(media_id, "original").parent
+        directory = self._imported_directory(record)
         record.pop("edit_revision", None)
         record.pop("generation_layout", None)
         self._publish_record(directory, record)
         return record
 
     def delete(self, media_id: str) -> None:
-        directory = self.resolve(media_id, "original").parent
+        directory = self._imported_directory(self._get_imported(media_id))
         removed = directory.with_name(f".deleted-{uuid4().hex}")
         rename_path(directory, removed)
         shutil.rmtree(removed, ignore_errors=True)

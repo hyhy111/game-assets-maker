@@ -9,6 +9,14 @@ Object.defineProperty(globalThis, 'localStorage', {
   value: { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) },
 });
 
+test('the development request log shows credit request duration without quote details', async t => {
+  const { httpPost } = await loadFrontendModule('/src/api/http.ts');
+  const { requestLogEntries } = await loadFrontendModule('/src/debug/request-log.ts');
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 200, data: { quote: 60 } }));
+  await httpPost('/app/credit/v2/quote/image', { model: 'test-model', size: '2K' });
+  assert.match(requestLogEntries.value[0].text, /^POST \/app\/credit\/v2\/quote\/image → 200 \(\d+ ms\)$/);
+});
+
 for (const kind of ['connection', 'http', 'business', 'non-json']) {
   test(`frontend ${kind} failures reach the persistent log without credentials`, async t => {
     const bridge = createScriptedPyWebViewBridge({ report_network_error: [{ resolve: null }] });

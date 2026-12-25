@@ -20,6 +20,7 @@ from backend.seedance.validation import ValidationError, build_api_payload
 from src.agent_tools.schemas import redact_secret
 from src.utils.ai_cache_paths import ai_video_cache_root
 from src.utils.app_config import load_app_config
+from src.utils.ark_provider import VOLCENGINE, api_key_provider, provider_api_key
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,14 +67,14 @@ class _NoProjectAccess:
 class ProductionSmokeBackend:
     """Compose real Seedance collaborators only after every paid guard passes."""
 
-    def __init__(self, api_key: str, cache_root: Path) -> None:
+    def __init__(self, api_key: str, cache_root: Path, *, provider: str = VOLCENGINE) -> None:
         from backend.seedance.cache import CacheManager
         from backend.seedance.client import ArkClient
         from backend.seedance.downloader import ResultDownloader
         from backend.seedance.manager import SeedanceTaskManager
         from backend.seedance.repository import TaskRepository
 
-        self._client = ArkClient(api_key)
+        self._client = ArkClient(api_key, provider=provider)
         repository = TaskRepository(cache_root)
         self._manager = SeedanceTaskManager(
             self._client,
@@ -192,8 +193,7 @@ def run_paid_smoke(
     summary_sink: SummarySink = lambda _summary: None,
 ) -> dict[str, Any]:
     config = config_loader().get("seedance", {})
-    api_key = config.get("api_key")
-    secret = api_key if isinstance(api_key, str) else ""
+    secret = provider_api_key(config)
     try:
         action, source_task = _selected_action(options)
         request = _create_request(options) if action == "create" else None
@@ -231,7 +231,10 @@ def run_paid_smoke(
     backend: SmokeBackend | None = None
     stage = "connection"
     try:
-        backend = backend_factory(secret, cache_root.resolve())
+        if backend_factory is ProductionSmokeBackend:
+            backend = ProductionSmokeBackend(secret, cache_root.resolve(), provider=api_key_provider(config))
+        else:
+            backend = backend_factory(secret, cache_root.resolve())
         if request is None:
             assert source_task is not None
             summary = _existing_task_summary(action, source_task, backend.get_task(source_task))

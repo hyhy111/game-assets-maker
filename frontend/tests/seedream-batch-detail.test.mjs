@@ -54,6 +54,12 @@ const renderDetail = (batchOverrides = {}) =>
     },
   });
 
+test('Seedream batch detail identifies the saved BytePlus model even with a short request key', async () => {
+  const request = { ...batchFixture().request, model_id: 'dola-seedream-5-0-pro-260628' };
+  const html = await renderDetail({ request });
+  assert.match(html, /Dola Seedream 5\.0 Pro/);
+});
+
 test('Seedream batch detail shows loading placeholder when attempt is generating', async () => {
   const html = await renderDetail({
     status: 'generating',

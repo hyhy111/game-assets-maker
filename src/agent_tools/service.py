@@ -16,6 +16,7 @@ from backend.seedance.validation import ValidationError
 from src.agent_tools.explain import explain_step
 from src.agent_tools.schemas import AgentErrorCode, error_response, redact_secret, success_response
 from src.agent_tools.ui_client import AgentUIClient
+from src.utils.ark_provider import api_key_provider, configured_api_keys, provider_api_key
 from src.utils.data_paths import data_root
 from src.utils.storage_locations import StorageLocations, storage_locations_from_config
 
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
 
 
 DEFAULT_STEP_PARAMS: dict[int, dict[str, Any]] = {
-    1: {"frame_interval": 1, "start_frame": 0, "end_frame": -1, "fps": 30, "processed": False},
+    1: {"frame_interval": 1, "start_frame": 5, "end_frame": -1, "fps": 30, "processed": False},
     2: {
         "model": "u2net",
         "post_process_mask": False,
@@ -130,10 +131,13 @@ class AgentWorkflowService:
                 cache_root = self._storage_locations.ai_video_cache_root.resolve()
                 repository = TaskRepository(cache_root)
                 self._seedance_manager = SeedanceTaskManager(
-                    ArkClient(seedance["api_key"]),
+                    ArkClient(provider_api_key(seedance), provider=api_key_provider(seedance)),
                     repository,
                     ResultDownloader(repository),
                     CacheManager(repository, self.project_api),
+                    client_for_provider=lambda provider: ArkClient(
+                        provider_api_key(seedance, provider), provider=provider
+                    ),
                 )
         return self._seedance_manager
 
@@ -150,9 +154,10 @@ class AgentWorkflowService:
         with _cwd(self.root):
             return load_app_config()["seedance"]
 
-    def _seedance_api_key(self) -> str:
-        api_key = self._seedance_config().get("api_key")
-        return api_key if isinstance(api_key, str) else ""
+    def _redact_seedance_data(self, data: dict[str, Any]) -> dict[str, Any]:
+        for key in configured_api_keys(self._seedance_config()):
+            data = redact_secret(data, key)
+        return data
 
     def _seedance_error(self, operation: str, error: Exception) -> dict[str, Any]:
         from backend.seedance.client import ArkAPIError, SubmissionUnknownError
@@ -180,7 +185,7 @@ class AgentWorkflowService:
         return error_response(operation=operation, code=code, message=message)
 
     def _seedance_success(self, operation: str, data: dict[str, Any]) -> dict[str, Any]:
-        return success_response(operation=operation, data=redact_secret(data, self._seedance_api_key()))
+        return success_response(operation=operation, data=self._redact_seedance_data(data))
 
     def _project_seedance_task(self, task: dict[str, Any]) -> dict[str, Any]:
         """Allowlist a task for Agent output without exposing remote delivery data."""
@@ -353,7 +358,7 @@ class AgentWorkflowService:
         from backend.agent_control.artifacts import LocalArtifacts
 
         try:
-            artifacts = LocalArtifacts(self._storage_locations, (self._seedance_api_key(),))
+            artifacts = LocalArtifacts(self._storage_locations, configured_api_keys(self._seedance_config()))
             data = artifacts.list(payload) if operation == "artifacts.list" else artifacts.read(payload.get("path"))
             return success_response(operation, data)
         except (ValueError, TypeError, OSError) as error:
@@ -380,6 +385,8 @@ class AgentWorkflowService:
                 data = StepControl(self.project_api, self.process_api).apply(operation, payload)
                 return success_response(operation, {**data, "ui_sync": "not_running"})
             except (ValueError, OSError, RuntimeError) as error:
+                if isinstance(error, ValueError) and not str(error).isupper():
+                    return error_response(operation, "INPUT_INVALID", str(error))
                 return error_response(operation, str(error), "Cannot update saved parameters")
         return error_response(operation, "UI_NOT_RUNNING", "Run the desktop application to track a processing task")
 
@@ -445,6 +452,19 @@ class AgentWorkflowService:
 
         return self.ui_client.operation(
             {"request_id": str(uuid4()), "operation": "generation.permission", "payload": {}}
+        )
+
+    def seedream_resize(self, payload: dict[str, Any], request_id: str | None = None) -> dict[str, Any]:
+        from uuid import uuid4
+
+        client = AgentUIClient(host=self.ui_client.host, port=self.ui_client.port, timeout=15)
+        return client.operation(
+            {
+                "request_id": request_id or str(uuid4()),
+                "operation": "seedream.resize",
+                "projects_root": str(self._storage_locations.projects_root),
+                "payload": payload,
+            }
         )
 
     def layer_split(self, image_path: str, out_dir: str, prompt: str, request_id: str | None = None) -> dict[str, Any]:
@@ -530,9 +550,8 @@ class AgentWorkflowService:
             if status == last_status:
                 return
             last_status = status
-            progress = redact_secret(
-                {"task": task.get("local_id"), "remote_status": status[0], "download_status": status[1]},
-                self._seedance_api_key(),
+            progress = self._redact_seedance_data(
+                {"task": task.get("local_id"), "remote_status": status[0], "download_status": status[1]}
             )
             print(json.dumps(progress, ensure_ascii=False), file=sys.stderr)
 
@@ -543,9 +562,7 @@ class AgentWorkflowService:
             result = manager.wait(local_task_id, timeout_seconds)
             task = self._project_seedance_task(result["task"])
             if result.get("timed_out"):
-                timeout_details = redact_secret(
-                    {"task": task, "timeout_seconds": timeout_seconds}, self._seedance_api_key()
-                )
+                timeout_details = self._redact_seedance_data({"task": task, "timeout_seconds": timeout_seconds})
                 return error_response(
                     operation="seedance.wait",
                     code=AgentErrorCode.WAIT_TIMEOUT,
@@ -641,7 +658,7 @@ class AgentWorkflowService:
             "project_dir": (self.root / "project").is_dir(),
             "frontend_dist": (resources_root / "frontend" / "dist").is_dir(),
             "u2net_model": (models_root() / "u2net.onnx").is_file(),
-            "seedance_api_key_configured": bool(seedance.get("api_key")),
+            "seedance_api_key_configured": bool(provider_api_key(seedance)),
             "seedance_cache_writable": os.access(cache_root if cache_root.exists() else cache_root.parent, os.W_OK),
             "seedance_default_model_valid": seedance.get("default_model") in MODEL_CAPABILITIES,
         }

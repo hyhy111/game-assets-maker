@@ -38,6 +38,7 @@ const renderer = createRenderer({
   parentNode: () => null, nextSibling: () => null,
 });
 const settle = async () => { for (let i = 0; i < 10; i++) await nextTick(); };
+const waitForQuote = (t, state) => t.waitFor(() => assert.equal(state.platformConfirmBlocked, false));
 const composerSource = kind => readFile(new URL(`../src/views/${kind === 'image' ? 'SeedreamCreate' : 'SeedanceCreate'}.vue`, import.meta.url), 'utf8');
 async function primarySubmitDisabled(kind, state) {
   const source = await composerSource(kind);
@@ -46,9 +47,10 @@ async function primarySubmitDisabled(kind, state) {
   return new Function('state', `with (state) { return (${expression}); }`)(state);
 }
 
-async function mountPage(t, kind, { loggedIn = true, capabilityResponse, quoteResponse, availabilityResponse = availability, regenerationResponse, generationSource = 'forfuner-ai', routeQuery, bridgeScript = {}, initialModel } = {}) {
+async function mountPage(t, kind, { loggedIn = true, capabilityResponse, quoteResponse, availabilityResponse = availability, regenerationResponse, generationSource = 'forfuner-ai', routeQuery, bridgeScript = {}, initialModel, now = Date.now() } = {}) {
   const bridge = createScriptedPyWebViewBridge({
-    set_platform_config: [{ resolve: { success: true } }],
+    // The auth store syncs on startup and again when the user ID becomes available.
+    set_platform_config: [{ resolve: { success: true } }, { resolve: { success: true } }],
     get_platform_capabilities: [{ resolve: capabilityResponse ?? { success: true, data: capabilities } }],
     seedream_get_regeneration_draft: regenerationResponse ? [{ resolve: regenerationResponse }] : [],
     ...bridgeScript,
@@ -57,7 +59,7 @@ async function mountPage(t, kind, { loggedIn = true, capabilityResponse, quoteRe
   t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
     const path = new URL(String(input)).pathname;
     httpCalls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : null });
-    if (path === '/app/credit/v2/availability') return jsonResponse(availabilityResponse);
+    if (path === '/app/credit/v2/availability') return jsonResponse(await availabilityResponse);
     const quoteMatch = path.match(/^\/app\/credit\/v2\/quote\/(image|video)$/);
     if (quoteMatch) {
       const response = typeof quoteResponse === 'function' ? await quoteResponse(httpCalls.at(-1).body) : quoteResponse;
@@ -80,6 +82,7 @@ async function mountPage(t, kind, { loggedIn = true, capabilityResponse, quoteRe
   const { useSeedanceStore } = await loadFrontendModule('/src/stores/seedance.ts');
   const workspace = useAICreationStore();
   const auth = useAuthStore();
+  if (loggedIn) auth.userInfo = { userId: 'test-user' };
   auth.status = loggedIn ? 'authenticated' : 'unknown';
   useSeedreamStore().settings = { default_model: 'pro', default_model_id: imageId, default_count: 1, default_resolution: '2K', default_ratio: '16:9' };
   useSeedanceStore().settings = {
@@ -101,9 +104,9 @@ async function mountPage(t, kind, { loggedIn = true, capabilityResponse, quoteRe
   const app = renderer.createApp({ ...component, render: () => null }, { embedded: true, showTaskList: false, showBatchList: false });
   app.use(pinia).use(router).use(createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false, messages: { 'zh-CN': zhCN } }));
   app.provide(ssrContextKey, { modules: new Set() });
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
   app.mount({ children: [] });
-  t.after(() => app.unmount());
+  t.after(() => { if (app._instance) app.unmount(); });
   await settle();
   return { app, workspace, auth, bridge, httpCalls, tick: async () => { await settle(); t.mock.timers.tick(400); await settle(); } };
 }
@@ -144,6 +147,26 @@ test('image: restoring a custom-key draft keeps its local model and makes no pla
   assert.equal(page.workspace.imageDraft.model, 'pro');
   assert.equal(page.httpCalls.some(call => call.path === '/app/credit/v2/quote/image'), false);
 });
+
+for (const [kind, labels] of [
+  ['image', { 'seedream-5.5': 'Dola Seedream 5.5', pro: 'Dola Seedream 5.0 Pro', flash: 'Dola Seedream 5.0 Flash' }],
+  ['video', { standard: 'Dreamina Seedance 2.0', fast: 'Dreamina Seedance 2.0 Fast', mini: 'Dreamina Seedance 2.0 Mini' }],
+]) {
+  test(`${kind}: BytePlus names preserve direct model values and do not override platform names`, async t => {
+    const page = await mountPage(t, kind, { generationSource: 'api-key' });
+    const state = page.app._instance.setupState;
+    const { useSeedanceStore } = await loadFrontendModule('/src/stores/seedance.ts');
+    const domestic = state.modelOptions;
+    useSeedanceStore().settings.api_key_provider = 'byteplus';
+    assert.deepEqual(state.modelOptions, domestic.map(option => ({ ...option, label: labels[option.value] })));
+    assert.deepEqual(state.modelOptions.map(option => option.value), Object.keys(labels));
+    await page.tick();
+    assert.ok(!page.httpCalls.some(call => call.path.startsWith('/app/credit/v2/quote/')));
+    page.workspace.capabilities = capabilities;
+    page.workspace.generationSource = 'forfuner-ai';
+    assert.equal(state.modelOptions[0].label, capabilities[kind].models[0].model);
+  });
+}
 
 test('image: developer mode exposes Seedream 5.5 transparency on the custom-key composer', async t => {
   const page = await mountPage(t, 'image', { generationSource: 'api-key', initialModel: 'pro' });
@@ -242,6 +265,117 @@ for (const kind of ['image', 'video']) {
     assert.equal(page.app._instance.setupState[kind === 'image' ? 'quoteUnit' : 'quoteValue'], kind === 'image' ? 60 : 199);
   });
 
+  test(`${kind}: show the cached estimate immediately but wait for the exact quote before enabling submission`, async t => {
+    let resolveQuote;
+    const response = new Promise(resolve => { resolveQuote = resolve; });
+    const page = await mountPage(t, kind, { quoteResponse: () => response });
+    const state = page.app._instance.setupState;
+    const quotes = () => page.httpCalls.filter(call => call.path.endsWith(`/quote/${kind}`));
+    assert.equal(quotes().length, 1, 'no timer before the first quote');
+    assert.equal(state.estimatedCredits, kind === 'image' ? 60 : 199);
+    assert.equal(state.platformConfirmBlocked, true);
+    if (kind === 'image') {
+      page.workspace.imageDraft.count = 2;
+      await settle();
+      assert.equal(state.estimatedCredits, 120);
+      assert.equal(quotes().length, 1);
+    }
+    resolveQuote({ data: { quote: 75, canSubmit: true } });
+    await settle();
+    assert.equal(state.estimatedCredits, kind === 'image' ? 150 : 75);
+    assert.equal(state.platformConfirmBlocked, false);
+  });
+
+  test(`${kind}: an unchanged price survives account refreshes and expires ten minutes after the first quote`, async t => {
+    const page = await mountPage(t, kind);
+    await settle();
+    const state = page.app._instance.setupState;
+    const quoteCount = () => page.httpCalls.filter(call => call.path.endsWith(`/quote/${kind}`)).length;
+    const refresh = state.creditUsage.refresh();
+    await nextTick();
+    assert.equal(state.estimatedCredits, kind === 'image' ? 60 : 199);
+    assert.equal(state.platformConfirmBlocked, true);
+    await refresh;
+    await settle();
+    assert.equal(quoteCount(), 1);
+    assert.equal(state.platformConfirmBlocked, false);
+    for (let minute = 1; minute <= 9; minute++) {
+      t.mock.timers.tick(60_000);
+      await settle();
+      assert.equal(quoteCount(), 1);
+    }
+    t.mock.timers.tick(59_999);
+    await state.creditUsage.refresh();
+    await settle();
+    assert.equal(quoteCount(), 1);
+    t.mock.timers.tick(1);
+    await waitForQuote(t, state);
+    assert.equal(quoteCount(), 2);
+  });
+
+  test(`${kind}: a price reduction or revoked eligibility takes effect before the ten-minute deadline`, async t => {
+    const snapshot = structuredClone(availability);
+    const row = snapshot.combinations.find(item => item.context.mediaType === kind);
+    const page = await mountPage(t, kind, {
+      availabilityResponse: snapshot,
+      quoteResponse: () => ({ data: { quote: row.quote, canSubmit: row.canSubmit } }),
+    });
+    await page.tick();
+    const state = page.app._instance.setupState;
+    assert.equal(state.estimatedCredits, row.quote);
+    row.quote = 40;
+    await state.creditUsage.refresh();
+    await settle();
+    assert.equal(state.estimatedCredits, 40);
+    assert.equal(state.platformConfirmBlocked, false);
+    row.canSubmit = false;
+    row.generalAvailable = 10;
+    await state.creditUsage.refresh();
+    await settle();
+    assert.equal(state.platformConfirmBlocked, true);
+    assert.equal(state.quoteError, '预计消耗 40 积分，当前可用积分不足');
+    assert.equal(page.httpCalls.filter(call => call.path.endsWith(`/quote/${kind}`)).length, 3);
+  });
+
+  test(`${kind}: restarting shows the last price before network replies and preserves the original expiration`, async t => {
+    const storage = new Map();
+    t.mock.method(localStorage, 'getItem', key => storage.get(key) ?? null);
+    t.mock.method(localStorage, 'setItem', (key, value) => storage.set(key, value));
+    const start = Date.now();
+    const first = await mountPage(t, kind, { now: start });
+    await waitForQuote(t, first.app._instance.setupState);
+    const price = kind === 'image' ? 60 : 199;
+    assert.equal(first.app._instance.setupState.estimatedCredits, price);
+    first.app._instance.setupState.creditUsage.reset();
+    first.app.unmount();
+    t.mock.timers.reset();
+
+    const account = Promise.withResolvers();
+    const catalog = Promise.withResolvers();
+    const page = await mountPage(t, kind, {
+      now: start + 180_000, availabilityResponse: account.promise, capabilityResponse: () => catalog.promise,
+      initialModel: kind === 'image' ? 'pro' : 'mini',
+    });
+    const state = page.app._instance.setupState;
+    const quoteCount = () => page.httpCalls.filter(call => call.path.endsWith(`/quote/${kind}`)).length;
+    assert.equal(state.estimatedCredits, price);
+    assert.equal(state.platformConfirmBlocked, true);
+    account.resolve(availability);
+    await t.waitFor(() => assert.equal(state.creditUsage.ready, true));
+    assert.equal(state.estimatedCredits, price);
+    assert.equal(state.platformConfirmBlocked, true);
+    catalog.resolve({ success: true, data: capabilities });
+    await waitForQuote(t, state);
+    assert.equal(quoteCount(), 0);
+    // Finish each refresh at its simulated time before crossing the original expiry.
+    t.mock.timers.tick(419_999);
+    await waitForQuote(t, state);
+    assert.equal(quoteCount(), 0);
+    t.mock.timers.tick(1);
+    await waitForQuote(t, state);
+    assert.equal(quoteCount(), 1);
+  });
+
   test(`${kind}: delayed capabilities trigger a quote only after the catalog is ready`, async t => {
     let resolveCapabilities;
     const response = new Promise(resolve => { resolveCapabilities = resolve; });
@@ -304,6 +438,23 @@ test('image insufficient-credit notice updates the total when the image count ch
   await page.tick();
   assert.equal(page.app._instance.setupState.quoteError, '预计消耗 120 积分，当前可用积分不足');
   assert.equal(page.app._instance.setupState.platformConfirmBlocked, true);
+  assert.equal(page.httpCalls.filter(call => call.path.endsWith('/quote/image')).length, 1);
+});
+
+test('video: reuse an exact quote when returning to a selection, keeping ratio and audio distinct', async t => {
+  const page = await mountPage(t, 'video', {
+    quoteResponse: body => ({ data: { quote: !body.generate_audio ? 100 : body.ratio === '9:16' ? 150 : 199 } }),
+  });
+  await page.tick();
+  const state = page.app._instance.setupState;
+  const draft = page.workspace.videoDraft;
+  draft.ratio = '9:16'; await page.tick();
+  assert.equal(state.quoteValue, 150);
+  draft.generate_audio = false; await page.tick();
+  assert.equal(state.quoteValue, 100);
+  draft.ratio = '16:9'; draft.generate_audio = true; await settle();
+  assert.equal(state.quoteValue, 199);
+  assert.equal(page.httpCalls.filter(call => call.path.endsWith('/quote/video')).length, 3);
 });
 
 test('video model scope guards model selection while insufficient credits only guard sending', async t => {
@@ -494,11 +645,11 @@ for (const kind of ['image', 'video']) {
   });
 }
 
-test('an image batch that costs more than its available credits shows the total and blocks sending', async t => {
+test('an image batch uses the exact unit quote if the snapshot price has changed', async t => {
   const page = await mountPage(t, 'image', {
-    quoteResponse: { data: { quote: 60, canSubmit: true } },
+    quoteResponse: { data: { quote: 75, canSubmit: true } },
     availabilityResponse: { ...availability, combinations: availability.combinations.map(row => ({
-      ...row, generalAvailable: 100, bonusAvailable: 0,
+      ...row, generalAvailable: 130, bonusAvailable: 0,
     })) },
   });
   await page.tick();
@@ -506,8 +657,13 @@ test('an image batch that costs more than its available credits shows the total 
   page.workspace.imageDraft.count = 2;
   await page.tick();
   const state = page.app._instance.setupState;
-  assert.equal(state.quoteError, '预计消耗 120 积分，当前可用积分不足');
+  assert.equal(state.quoteError, '预计消耗 150 积分，当前可用积分不足');
   assert.equal(await primarySubmitDisabled('image', state), true);
+  page.workspace.imageDraft.count = 1;
+  await settle();
+  assert.equal(state.estimatedCredits, 75);
+  assert.equal(state.platformConfirmBlocked, false);
+  assert.equal(page.httpCalls.filter(call => call.path.endsWith('/quote/image')).length, 1);
 });
 
 test('workspace entry defaults a signed-in account to ForFuner AI and permits a manual source change', async t => {

@@ -33,7 +33,7 @@ _IMAGE_GENERATION_TIMEOUT_SECONDS = 1500.0  # sync endpoint can hold minutes
 _MAX_ASSET_BYTES = 10 * 1024 * 1024
 
 
-class _CosCapabilityUnavailable(Exception):
+class _CosCapabilityUnavailableError(Exception):
     """COS apply endpoint is missing (HTTP 404) or disabled (business code 404)."""
 
 
@@ -64,19 +64,14 @@ def _encode_multipart_form(
         safe_field = str(name).replace("\r", "").replace("\n", "").replace('"', "_")
         text_value = str(value).replace("\r", "").replace("\n", "")
         chunks.append(
-            (
-                f"--{boundary}\r\n"
-                f'Content-Disposition: form-data; name="{safe_field}"\r\n'
-                f"\r\n"
-                f"{text_value}\r\n"
-            ).encode("utf-8")
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{safe_field}"\r\n\r\n{text_value}\r\n'.encode()
         )
     chunks.append(
         (
             f"--{boundary}\r\n"
             f'Content-Disposition: form-data; name="{file_field}"; filename="{safe_name}"\r\n'
             f"Content-Type: {content_type}\r\n\r\n"
-        ).encode("utf-8")
+        ).encode()
         + data
         + b"\r\n"
     )
@@ -251,7 +246,7 @@ class PlatformClient:
         for attempt in range(2):
             try:
                 result = self._try_cos_upload(file_path, size)
-            except _CosCapabilityUnavailable:
+            except _CosCapabilityUnavailableError:
                 self._cos_upload_mode = False
                 _logger.info("COS 直传不可用（接口 404 或未开启），本实例后续直接使用 multipart 上传")
                 return self._upload_asset_multipart_legacy(file_path)
@@ -289,10 +284,8 @@ class PlatformClient:
         try:
             apply_data = self._apply_cos_upload(file_path, size, content_type)
         except PlatformError as error:
-            if not isinstance(error, PlatformUnauthorizedError) and (
-                error.status == 404 or str(error.code) == "404"
-            ):
-                raise _CosCapabilityUnavailable(str(error)) from error
+            if not isinstance(error, PlatformUnauthorizedError) and (error.status == 404 or str(error.code) == "404"):
+                raise _CosCapabilityUnavailableError(str(error)) from error
             raise
 
         asset_id = apply_data.get("assetId")
@@ -325,9 +318,7 @@ class PlatformClient:
         try:
             post_form = getattr(self._transport, "post_form_upload", None)
             if callable(post_form):
-                response = post_form(
-                    upload_url, fields, "file", file_path.name, cos_content_type, raw, upload_timeout
-                )
+                response = post_form(upload_url, fields, "file", file_path.name, cos_content_type, raw, upload_timeout)
             else:
                 # 测试替身只有 request() 时的鸭子类型回退：headers 只有 Content-Type，绝不带 Authorization
                 form_body, form_content_type = _encode_multipart_form(
@@ -337,13 +328,9 @@ class PlatformClient:
                     "POST", upload_url, {"Content-Type": form_content_type}, form_body, upload_timeout
                 )
         except urllib.error.HTTPError as error:
-            response = HttpResponse(
-                error.code, dict(error.headers.items()) if error.headers else {}, error.read()
-            )
+            response = HttpResponse(error.code, dict(error.headers.items()) if error.headers else {}, error.read())
         except (urllib.error.URLError, TimeoutError, OSError) as error:
-            raise _CosTransientUploadError(
-                cos_key, f"COS 表单上传网络异常 {type(error).__name__}: {error}"
-            ) from error
+            raise _CosTransientUploadError(cos_key, f"COS 表单上传网络异常 {type(error).__name__}: {error}") from error
 
         if not (200 <= response.status < 300):
             code, message = _cos_error_summary(response)
@@ -374,7 +361,7 @@ class PlatformClient:
         try:
             response = self._transport.request("POST", self._url(path), self._headers(), body, self._timeout)
             if response.status == 404:
-                raise _CosCapabilityUnavailable("COS apply returned HTTP 404")
+                raise _CosCapabilityUnavailableError("COS apply returned HTTP 404")
             data = self._json_body_response(response)
             if data.get("code") != 200:
                 raise self._ajax_error(response, data)

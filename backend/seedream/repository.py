@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import shutil
@@ -10,7 +9,10 @@ from uuid import uuid4
 from filelock import FileLock
 
 from backend.image_input import read_image_metadata
-from backend.seedream.models import ImageAttempt, ImageBatch, SeedreamRequest
+from backend.platform.sources import PLATFORM_SOURCE
+from backend.seedream.models import ImageAttempt, ImageBatch, SeedreamRequest, platform_model_id
+from src.utils.ai_cache_paths import generation_history_roots
+from src.utils.ark_provider import BYTEPLUS, VOLCENGINE, byteplus_model_id
 
 _REFERENCE_EXTENSIONS = {
     "JPEG": ".jpg",
@@ -34,23 +36,21 @@ class BatchRepository:
         self.batches_root = self.cache_root / "batches"
         self.batches_root.mkdir(parents=True, exist_ok=True)
         self._domestic = domestic
-        self._account_root = self.batches_root
-        if account:
-            key = hashlib.sha256(account.encode()).hexdigest()
-            self._account_root = self.batches_root / ".accounts" / key
-            if not self._account_root.resolve().is_relative_to(self.batches_root.resolve()):
-                raise ValueError("Invalid account cache directory")
+        self._history_roots = generation_history_roots(self.batches_root, account)
 
-    def create_batch(self, request: SeedreamRequest) -> ImageBatch:
+    def create_batch(self, request: SeedreamRequest, *, provider: str = VOLCENGINE) -> ImageBatch:
         # Validate the reference image before creating anything on disk so an
         # invalid path never leaves a half-built batch directory behind.
         reference_format = None
         if request.reference_image:
             reference_format, _, _ = read_image_metadata(Path(request.reference_image))
-        batch_dir, local_id = self._create_batch_dir(request.source == "forfuner-ai")
+        platform = request.source == PLATFORM_SOURCE
+        batch_dir, local_id = self._create_batch_dir(platform)
         (batch_dir / "images").mkdir()
         stored_reference = self._copy_reference_image(batch_dir, request.reference_image, reference_format)
         request_data = dict(request.to_dict(), reference_image=stored_reference)
+        if not platform and provider == BYTEPLUS:
+            request_data["model_id"] = byteplus_model_id(platform_model_id(request.model))
         now = utc_now_iso()
         count = max(1, request.count)
         attempts = [
@@ -103,10 +103,10 @@ class BatchRepository:
 
     def list(self) -> list[ImageBatch]:
         batches: list[ImageBatch] = []
-        roots = {self._account_root, self.batches_root}
-        for batch_path in (path for root in roots for path in root.glob("*/batch.json")):
+        local_ids = {path.parent.name for root in self._history_roots for path in root.glob("*/batch.json")}
+        for local_id in local_ids:
             try:
-                batches.append(self.get(batch_path.parent.name))
+                batches.append(self.get(local_id))
             except FileNotFoundError:
                 continue
         return sorted(batches, key=lambda batch: (batch.created_at, batch.local_id), reverse=True)
@@ -151,7 +151,7 @@ class BatchRepository:
         return resolved_asset
 
     def _create_batch_dir(self, platform: bool = False) -> tuple[Path, str]:
-        root = self._account_root if platform else self.batches_root
+        root = self._history_roots[0] if platform else self.batches_root
         root.mkdir(parents=True, exist_ok=True)
         while True:
             local_id = uuid4().hex
@@ -203,5 +203,8 @@ class BatchRepository:
         local_path = Path(local_id)
         if not local_id or local_path.is_absolute() or local_path.name != local_id or local_id in {".", ".."}:
             raise ValueError("Invalid local batch ID")
-        scoped = self._account_root / local_id
-        return scoped if scoped.is_dir() else self.batches_root / local_id
+        for root in self._history_roots[:-1]:
+            scoped = root / local_id
+            if scoped.is_dir():
+                return scoped
+        return self.batches_root / local_id

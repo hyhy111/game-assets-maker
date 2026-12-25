@@ -132,6 +132,22 @@ def test_unknown_role_default(api, test_assets, asset_catalog):
     assert Path("project") / UNKNOWN_ROLE / "mystery"
 
 
+@pytest.mark.parametrize("role, action", [("", "Idle"), ("  ", "Idle"), ("Hero", "  "), ("CON", "Idle")])
+def test_create_project_strict_names_rejects_invalid_names_before_writing(api, role, action):
+    with pytest.raises(ValueError, match="RENAME_INVALID"):
+        api.create_project(role, action, "source.mp4", 1, True)
+    assert not list(Path("project").iterdir())
+
+
+def test_create_project_strict_names_keeps_local_video_reference(api, test_assets, asset_catalog):
+    sample = asset_catalog[0]
+    video = _video(test_assets, sample["role"], sample["actions"][0])
+    project = api.create_project("小狐狸", "Run", video, 1, True)
+    assert project["id"] == "小狐狸/Run"
+    assert project["video_path"] == video
+    assert project["steps"]["1"]["data_ready"] is True
+
+
 def test_legacy_project_migration(api, test_assets):
     legacy_source = test_assets / "legacy_projects" / "legacy_walk"
     shutil.copytree(legacy_source, Path("project") / "legacy_walk")
@@ -756,7 +772,7 @@ def test_frontend_build(repo_root):
     result = subprocess.run(
         [shutil.which("npm") or "npm", "run", "build"],
         cwd=frontend_dir,
-        text=True,
+        encoding="utf-8",
         capture_output=True,
         check=False,
     )

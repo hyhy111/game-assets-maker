@@ -142,7 +142,7 @@ const selectedAttempt = computed(() => (
   ?? null
 ));
 const { modelName } = useModelDisplayName();
-const modelLabel = computed(() => modelName(props.batch.request.model, 'image'));
+const modelLabel = computed(() => modelName(props.batch.request, 'image'));
 const createdAt = computed(() => formatDate(props.batch.created_at));
 const totalElapsed = computed(() => {
   const started = Date.parse(props.batch.created_at);

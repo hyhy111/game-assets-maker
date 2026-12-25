@@ -403,16 +403,10 @@
               aria-live="polite"
             >
               <p
-                v-if="quoteLoading"
-                class="text-sm text-gray-500"
-              >
-                {{ t('aiCreation.platformQuoteLoading') }}
-              </p>
-              <p
-                v-else-if="quoteValue !== null"
+                v-if="estimatedCredits !== null"
                 class="text-sm text-gray-300"
               >
-                {{ t('aiCreation.estimatedCredits', { credits: quoteValue }) }}
+                {{ t('aiCreation.estimatedCredits', { credits: estimatedCredits }) }}
               </p>
               <p
                 v-else-if="creditUsage.error"
@@ -436,6 +430,12 @@
                 class="max-w-[16rem] text-xs leading-5 text-primary"
               >
                 {{ quoteError }}
+              </p>
+              <p
+                v-else-if="quoteLoading || creditUsage.loading"
+                class="text-sm text-gray-500"
+              >
+                {{ t('aiCreation.platformQuoteLoading') }}
               </p>
               <p
                 v-else
@@ -669,6 +669,7 @@ import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities';
 import { useOutsideDismiss } from '@/composables/useOutsideDismiss';
 import { useSmoothWidth } from '@/composables/useSmoothWidth';
 import { platformModelOptions, type ModelOption } from '@/platform-models';
+import { customKeyModelOptions } from '@/custom-key-models';
 import type { GenerationLayout, SeedanceModel, SeedanceResolution } from '@/types';
 
 withDefaults(defineProps<{
@@ -741,7 +742,7 @@ const modelOptions = computed<ModelOption[]>(() => (
       disabled: !creditUsage.canSelectModel('video', option.value),
       reason: creditUsage.canSelectModel('video', option.value) ? '' : t(creditUsage.ready ? 'creditUsage.modelNotApplicable' : 'creditUsage.loading'),
     }))
-    : localVideoModelOptions()
+    : customKeyModelOptions(store.settings?.api_key_provider, localVideoModelOptions())
 ));
 const form: CreateForm = workspace.videoDraft;
 const modelDefaultsReady = ref(false);
@@ -770,12 +771,16 @@ const quoteReady = computed(() => (
 const quoteLoading = ref(false);
 const quoteValue = ref<number | null>(null);
 const quoteError = ref('');
+const estimatedCredits = computed(() => {
+  if (quoteError.value || creditUsage.error) return null;
+  if (quoteValue.value !== null) return quoteValue.value;
+  if (!quoteLoading.value && !creditUsage.loading && !workspace.capabilitiesLoading) return null;
+  return creditUsage.estimatedUnitPrice('video', form);
+});
 const platformConfirmBlocked = computed(() => (
   platformGenerationSelected.value && (!creditUsage.canSelectModel('video', form.model) || quoteLoading.value || quoteError.value !== '' || quoteValue.value === null)
 ));
 const platformSubmitBlocked = computed(() => authStore.isLoggedIn && platformConfirmBlocked.value);
-const QUOTE_DEBOUNCE_MS = 350;
-let quoteTimer: ReturnType<typeof setTimeout> | null = null;
 let quoteRequestId = 0;
 /** 当前报价对应的参数签名；与表单不一致时说明报价已过期。 */
 const quoteSignatureOf = ref('');
@@ -787,16 +792,12 @@ function quoteSignature() {
 
 async function refreshPlatformQuote() {
   const requestId = ++quoteRequestId;
-  if (!quoteReady.value) {
-    quoteValue.value = null;
-    quoteError.value = '';
-    quoteLoading.value = false;
-    quoteSignatureOf.value = '';
-    return;
-  }
-  const signature = quoteSignature();
-  quoteLoading.value = true;
+  quoteValue.value = null;
   quoteError.value = '';
+  quoteLoading.value = quoteReady.value;
+  quoteSignatureOf.value = '';
+  if (!quoteReady.value) return;
+  const signature = quoteSignature();
   let data: { quote: number } | null = null;
   let paymentError = '';
   try {
@@ -821,20 +822,6 @@ async function refreshPlatformQuote() {
   quoteError.value = paymentError || t('aiCreation.creditsUnavailable');
 }
 
-function scheduleQuoteRefresh() {
-  if (quoteTimer) clearTimeout(quoteTimer);
-  quoteTimer = null;
-  quoteRequestId += 1;
-  quoteValue.value = null;
-  quoteError.value = '';
-  quoteLoading.value = quoteReady.value;
-  quoteSignatureOf.value = '';
-  if (!quoteReady.value) return;
-  quoteTimer = setTimeout(() => {
-    quoteTimer = null;
-    void refreshPlatformQuote();
-  }, QUOTE_DEBOUNCE_MS);
-}
 const previewUrls = workspace.videoPreviewUrls;
 const promptInfo = computed(() => promptCount(form.prompt));
 const promptPlaceholder = computed(() => t(
@@ -1027,8 +1014,8 @@ function selectResolution(resolution: SeedanceResolution) {
 
 // 切模型/分辨率/时长/比例/音频都刷新平台报价（仅平台源）。
 watch(
-  () => [quoteReady.value, creditUsage.data?.asOf, quoteSignature()].join('#'),
-  () => scheduleQuoteRefresh(),
+  [quoteReady, () => creditUsage.data, quoteSignature],
+  refreshPlatformQuote,
   { immediate: true },
 );
 
@@ -1139,10 +1126,7 @@ function onValidationKeydown(event: KeyboardEvent) {
 }
 
 onBeforeUnmount(() => {
-  if (quoteTimer) {
-    clearTimeout(quoteTimer);
-    quoteTimer = null;
-  }
+  quoteRequestId += 1;
   closeValidationModal();
   editingField.value = null;
   editorImageUrl.value = '';
@@ -1208,13 +1192,9 @@ async function submit() {
   }
 }
 
-/** 弹窗确认前确保报价对应当前参数：签名一致就复用，否则立即重拉（不走防抖）。 */
+/** Ensure the confirmation uses the quote for the current draft. */
 async function ensureQuoteForConfirm() {
   if (quoteSignatureOf.value === quoteSignature() && (quoteValue.value !== null || quoteError.value)) return;
-  if (quoteTimer) {
-    clearTimeout(quoteTimer);
-    quoteTimer = null;
-  }
   await refreshPlatformQuote();
 }
 
@@ -1241,7 +1221,6 @@ function selectGenerationSource(source: string) {
     fixResolution();
     form.duration = correctDuration(form.duration);
   }
-  scheduleQuoteRefresh();
 }
 
 function goToLogin() {

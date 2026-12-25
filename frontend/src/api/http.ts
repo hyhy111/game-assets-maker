@@ -95,13 +95,15 @@ async function request<T>(path: string, init: RequestInit, options: InternalOpti
     reportNetworkError({ method, url: `${baseUrl}${path}`, error_type, message, http_status, code, stack, retried }, secrets);
   };
 
+  const startedAt = import.meta.env.DEV ? performance.now() : 0;
+  const elapsed = () => import.meta.env.DEV ? ` (${Math.round(performance.now() - startedAt)} ms)` : '';
   let res: Response;
   try {
     res = await fetch(`${baseUrl}${path}`, { ...init, headers, redirect: 'error' });
   } catch (error) {
     ensureCurrent();
     report('NetworkError', error instanceof Error ? error.message : String(error), undefined, undefined, error instanceof Error ? error.stack : undefined);
-    logEvent(`${label} → 网络错误`, 'error');
+    logEvent(`${label} → 网络错误${elapsed()}`, 'error');
     throw new Error(NETWORK_ERROR);
   }
 
@@ -111,7 +113,7 @@ async function request<T>(path: string, init: RequestInit, options: InternalOpti
   } catch (error) {
     ensureCurrent();
     report('InvalidResponse', error instanceof Error ? error.message : 'Response is not JSON', res.status);
-    logEvent(`${label} → 响应非 JSON`, 'error');
+    logEvent(`${label} → 响应非 JSON${elapsed()}`, 'error');
     throw new Error(NETWORK_ERROR);
   }
   ensureCurrent();
@@ -148,11 +150,11 @@ async function request<T>(path: string, init: RequestInit, options: InternalOpti
 
   if (res.status >= 400 || body.code !== 200) {
     report(res.status >= 400 ? 'HttpError' : 'BusinessError', body.msg || `Request failed (${body.code ?? res.status})`, res.status, body.code);
-    logEvent(`${label} → ${body.code} ${body.msg ?? ''}`.trim(), 'error');
+    logEvent(`${label} → ${body.code}${elapsed()} ${body.msg ?? ''}`.trim(), 'error');
     throw new Error(body.msg || `Request failed (${body.code ?? res.status})`);
   }
 
-  logEvent(`${label} → 200`, 'ok');
+  logEvent(`${label} → 200${elapsed()}`, 'ok');
 
   if (token) {
     authedSuccessCallback?.();

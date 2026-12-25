@@ -93,7 +93,7 @@ const items = computed(() => {
     label: t('seedance.preview.mode'),
     value: props.task.input_urls.last_frame ? t('seedance.preview.firstLastMode') : t('seedance.preview.firstFrameMode'),
   },
-  { label: t('seedance.create.model'), value: modelName(props.task.request.model, 'video') },
+  { label: t('seedance.create.model'), value: modelName(props.task.request, 'video') },
   { label: t('seedance.create.resolution'), value: props.output.resolution },
   { label: t('seedance.create.ratio'), value: props.output.ratio },
   { label: t('seedance.create.duration'), value: props.output.duration },

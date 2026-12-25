@@ -77,6 +77,6 @@ test('model and parameter triggers wire smooth width transitions and Seedream 5.
   assert.match(modelSelect, /data-test="model-option-badge"/);
   assert.match(imageCreate, /useSmoothWidth\(parameterSummaryButton, parameterSummaryContent\)/);
   assert.match(videoCreate, /useSmoothWidth\(parameterSummaryButton, parameterSummaryContent\)/);
-  assert.match(imageCreate, /seedream\.models\.transparentBadge/);
+  assert.match(imageCreate, /seedream\.create\.transparentBadge/);
   assert.match(zhLocale, /transparentBadge:\s*'支持透明背景'/);
 });

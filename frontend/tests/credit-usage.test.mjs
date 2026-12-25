@@ -2,18 +2,20 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createPinia, setActivePinia } from 'pinia';
-import { reactive, nextTick } from 'vue';
+import { reactive, nextTick, ref } from 'vue';
 import ts from 'typescript';
 
-async function fixture() {
-  const auth = reactive({ token: '', isLoggedIn: false });
+async function fixture({ userId, region = 'CN', storage } = {}) {
+  const auth = reactive({ token: '', isLoggedIn: false, userInfo: userId ? { userId } : null });
   const billing = reactive({ account: null });
+  const session = ref(0);
   const requests = [];
   const http = () => new Promise((resolve, reject) => requests.push({ resolve, reject }));
-  globalThis.__creditUsageFixture = { auth, billing, http };
+  globalThis.__creditUsageFixture = { auth, billing, http, session, currentRegion: ref(region), localStorage: storage };
   let source = await readFile(new URL('../src/stores/creditUsage.ts', import.meta.url), 'utf8');
   source = source.replace(/from 'pinia'/, `from '${import.meta.resolve('pinia')}'`)
     .replace(/from 'vue'/, `from '${import.meta.resolve('vue')}'`)
+    .replace(/import \{ currentRegion, session \} from[^;]+;/, 'const { currentRegion, session, localStorage } = globalThis.__creditUsageFixture;')
     .replace(/import \{ httpGet, httpPost \} from[^;]+;/, 'const httpGet = globalThis.__creditUsageFixture.http; const httpPost = httpGet;')
     .replace(/import \{ useAuthStore \} from[^;]+;/, 'const useAuthStore = () => globalThis.__creditUsageFixture.auth;')
     .replace(/import \{ useBillingStore \} from[^;]+;/, 'const useBillingStore = () => globalThis.__creditUsageFixture.billing;');
@@ -21,7 +23,7 @@ async function fixture() {
   const module = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}#${Math.random()}`);
   setActivePinia(createPinia());
   const store = module.useCreditUsageStore();
-  return { auth, billing, requests, store, dispose() { store.reset(); store.$dispose(); } };
+  return { auth, billing, session, requests, store, dispose() { store.reset(); store.$dispose(); } };
 }
 const response = (general, bonus = 0) => ({ data: {
   asOf: '2026-10-29T00:00:00Z', refreshAt: '2026-10-29T00:01:00Z',
@@ -83,6 +85,139 @@ test('a quote from the previous token cannot authorize the next account', async 
     f.requests[1].resolve({ data: { canSubmit: true, quote: 50 } }); await rejection;
     f.requests[2].resolve(response(0)); await flush();
     assert.equal(f.store.canPay('image', 'a'), false);
+  } finally { f.dispose(); }
+});
+
+test('duplicate quotes share one request and only valid responses survive within the current snapshot', async () => {
+  const f = await fixture();
+  try {
+    f.auth.token = 'a'; f.auth.isLoggedIn = true; await flush();
+    f.requests[0].resolve(response(100)); await flush();
+    const image = () => f.store.quote('image', { model: 'a', size: '2K' });
+    const first = image(), second = image();
+    assert.equal(f.requests.length, 2);
+    f.requests[1].resolve({ data: { quote: 50, canSubmit: true } });
+    assert.equal((await first).quote, 50);
+    assert.equal((await second).quote, 50);
+    const hit = image();
+    assert.equal(f.requests.length, 2);
+    assert.equal((await hit).canSubmit, true);
+
+    const refresh = f.store.refresh();
+    assert.equal(f.store.ready, false);
+    f.requests[2].resolve(response(0)); await refresh;
+    const failed = image();
+    assert.equal(f.requests.length, 4);
+    f.requests[3].reject(new Error('offline'));
+    await assert.rejects(failed, /offline/);
+    const retry = image();
+    f.requests[4].resolve({ data: { quote: 50, canSubmit: false } });
+    assert.equal((await retry).canSubmit, false);
+  } finally { f.dispose(); }
+});
+
+test('a session switch discards both the price preview and pending quotes for the same model', async () => {
+  const f = await fixture();
+  try {
+    f.auth.token = 'a'; f.auth.isLoggedIn = true; await flush();
+    f.requests[0].resolve(response(100)); await flush();
+    const image = () => f.store.quote('image', { model: 'a', size: '2K' });
+    const old = assert.rejects(image());
+    f.session.value++;
+    assert.equal(f.store.data, null);
+    await flush();
+    f.requests[2].resolve(response(0)); await flush();
+    const current = image();
+    f.requests[1].resolve({ data: { quote: 50, canSubmit: true } }); await old;
+    f.requests[3].resolve({ data: { quote: 60, canSubmit: false } });
+    assert.equal((await current).canSubmit, false);
+    const cached = image();
+    assert.equal(f.requests.length, 4);
+    assert.equal((await cached).quote, 60);
+    f.auth.token = 'b';
+    await assert.rejects(image());
+  } finally { f.dispose(); }
+});
+
+test('a cached price never carries a payment breakdown or transfers across sessions', async () => {
+  const f = await fixture();
+  try {
+    const eligible = response(100);
+    eligible.data.combinations[0].canSubmit = true;
+    const image = () => f.store.quote('image', { model: 'a', size: '2K' });
+    f.auth.token = 'a'; f.auth.isLoggedIn = true; await flush();
+    f.requests[0].resolve(eligible); await flush();
+    const first = image();
+    f.requests[1].resolve({ data: { quote: 50, canSubmit: true, generalPayment: 50, bonusPayment: 0 } });
+    await first;
+    const refresh = f.store.refresh();
+    const changed = response(0, 100);
+    changed.data.combinations[0].canSubmit = true;
+    f.requests[2].resolve(changed); await refresh;
+    const hit = image();
+    assert.equal(f.requests.length, 3);
+    assert.deepEqual(await hit, { quote: 50, canSubmit: true });
+    f.session.value++; await flush();
+    f.requests[3].resolve(eligible); await flush();
+    const next = image();
+    assert.equal(f.requests.length, 5);
+    f.requests[4].resolve({ data: { quote: 45, canSubmit: true } });
+    assert.equal((await next).quote, 45);
+  } finally { f.dispose(); }
+});
+
+test('saved unit prices are scoped to the account, region and exact options, and expired prices only preview', async t => {
+  const entries = new Map();
+  const storage = { getItem: key => entries.get(key), setItem: (key, value) => entries.set(key, value) };
+  const spec = { model: 'a', resolution: '720p', duration: 4, ratio: '16:9', generate_audio: true };
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  async function open(userId, region = 'CN') {
+    const f = await fixture({ userId, region, storage });
+    t.after(f.dispose);
+    f.auth.token = 'private-token'; f.auth.isLoggedIn = true; await flush();
+    return f;
+  }
+  const first = await open('person');
+  const snapshot = response(100);
+  const row = snapshot.data.combinations[0];
+  row.context = { mediaType: 'video', model: 'a', resolution: '720p', durationSec: 4 };
+  row.canSubmit = true;
+  first.requests[0].resolve(snapshot); await flush();
+  const quote = first.store.quote('video', { ...spec, content: [{ text: 'private-prompt' }] });
+  first.requests[1].resolve({ data: { quote: 50, canSubmit: true, bonusPayment: 50, message: 'private-message' } });
+  await quote;
+  assert.equal(entries.size, 1);
+  assert.doesNotMatch(JSON.stringify([...entries]), /private-|canSubmit|Payment|Available|account|content/);
+  for (const [user, region] of [['other', 'CN'], ['person', 'US']]) {
+    const other = await open(user, region);
+    assert.equal(other.store.estimatedUnitPrice('video', spec), null);
+  }
+  t.mock.timers.tick(600_001);
+  const reopened = await open('person');
+  assert.equal(reopened.store.estimatedUnitPrice('video', spec), 50);
+  assert.equal(reopened.store.estimatedUnitPrice('video', { ...spec, generate_audio: false }), null);
+  assert.equal(reopened.store.estimatedUnitPrice('video', { ...spec, ratio: '9:16' }), null);
+  assert.equal(reopened.store.ready, false);
+  reopened.requests[0].resolve(snapshot); await flush();
+  const updated = reopened.store.quote('video', spec);
+  assert.equal(reopened.requests.length, 2);
+  reopened.requests[1].resolve({ data: { quote: 40, canSubmit: true } });
+  assert.equal((await updated).quote, 40);
+  const next = await open('person');
+  assert.equal(next.store.estimatedUnitPrice('video', spec), 40);
+});
+
+test('invalid saved prices and storage write errors do not prevent live quoting', async () => {
+  const storage = { getItem: () => '{broken', setItem() { throw new Error('quota'); } };
+  const f = await fixture({ userId: 'person', storage });
+  try {
+    f.auth.token = 'a'; f.auth.isLoggedIn = true; await flush();
+    assert.equal(f.store.estimatedUnitPrice('image', { model: 'a', resolution: '2K' }), null);
+    f.requests[0].resolve(response(100)); await flush();
+    const quote = f.store.quote('image', { model: 'a', size: '2K' });
+    f.requests[1].resolve({ data: { quote: 50, canSubmit: true } });
+    assert.equal((await quote).quote, 50);
   } finally { f.dispose(); }
 });
 

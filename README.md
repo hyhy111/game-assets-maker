@@ -34,7 +34,7 @@ Game Assets Maker（GAM）是一款开源桌面工具，面向独立游戏开发
 - **批量裁剪**：统一包围盒，或逐帧紧致裁剪并保存偏移 JSON。
 - **细节修整**：描边、孤立像素清理、边缘优化、颜色替换；支持隐藏异常帧。
 - **角色与动作管理**：按角色整理待机、行走、跳跃、攻击等动画，保存每步参数。
-- **可选 AI 创作**：Seedream 图片生成与 Seedance 视频生成，支持 ForFuner AI 或自定义火山方舟 Key。
+- **可选 AI 创作**：Seedream 图片生成与 Seedance 视频生成，支持 ForFuner AI 或自定义火山方舟、BytePlus ModelArk Key。
 - **Agent 协作与 Godot 4**：通过 GAM Skills 编写提示词、操作客户端，并将帧序列、偏移和音效导入 Godot 4。
 
 ### 下载安装
@@ -62,6 +62,8 @@ Game Assets Maker（GAM）是一款开源桌面工具，面向独立游戏开发
 
 在「AI 创作 → 原始素材」点击「导入本地素材」，可以一次选择多份图片或视频。文件分别复制到设定的缓存目录下的 `local-images` 和 `local-videos`，与生成结果一起显示。打开本地视频详情可创建逐帧动画，视频会复制进项目。可以把本地图片卡片拖到视频的首帧或尾帧，也可以打开图片详情编辑和恢复原图。支持 PNG、JPEG、WebP、GIF、BMP、MP4、MOV、WebM，视频预览取决于系统 WebView 支持的编解码器。
 
+**共用缓存目录时，切换账号、切换地区或退出登录后，仍能看到已下载到本机的生成图片和视频。** 其他账号的成品标为「已下载」，可以预览、用作参考图或创建动画项目。请切回原账号管理生成任务或删除成品。账号、会员和积分仍按地区与账号分别管理。
+
 #### 2. 三步处理
 
 | 步骤 | 怎么操作 | 重点检查 |
@@ -73,6 +75,8 @@ Game Assets Maker（GAM）是一款开源桌面工具，面向独立游戏开发
 Windows 会在步骤 02 检测 NVIDIA 显卡与驱动。兼容当前 CUDA 组件且抠图模型就绪时，可以下载并启用 cuda加速。准备期间可用 CPU 抠图，验证通过后下一批优先使用 GPU。模型大小、来源、续传和错误反馈见 [模型说明](MODELS.md)。
 
 每步完成后先播放检查。步骤 02 / 03 可隐藏异常帧，也可恢复；重新抽帧会使下游旧处理结果失效。模型就绪后，本地处理可以离线进行。重新去背整批成功后会替换当前结果，并清除步骤 03 的结果和手修。
+
+云端 AI 抠图完成后，如果只有某一帧效果不好，在步骤 02 选中要修改的历史版本，暂停在该帧，点击「重新抠当前帧」。只提交并计费这一帧，成功后自动切换到新版本，其他帧沿用原抠图结果。可以切回旧版本对比。新版本需要重新执行步骤 03。
 
 抽帧间隔大于 1 时，点击时间轴上的抽帧刻度，可在主画布预览相邻源帧。用 ← / → 切换，“对照当前帧”可来回比较。确认替换后，新帧会用于播放和下一次提取；取消或按 Esc 可退出预览。
 
@@ -101,7 +105,9 @@ Windows 会在步骤 02 检测 NVIDIA 显卡与驱动。兼容当前 CUDA 组件
 | 方式 | 准备 | 费用来源 |
 | --- | --- | --- |
 | **ForFuner AI** | 在 GAM 注册并登录，在生成页面选择 ForFuner AI。 | 平台积分；提交前查看当前预计消耗。 |
-| **自定义 Key** | 在火山方舟开通对应模型，在 GAM 设置中填写并保存自己的 API Key。 | 自己的火山账户，以官方用量和账单为准。 |
+| **自定义 Key** | 开通模型后，在 GAM 设置中选择「火山方舟（国内版）」或「BytePlus ModelArk（国际版）」，填写并保存对应的 Key。 | 所选服务商的账户，以其用量和账单为准。 |
+
+使用国际版时，请在 BytePlus [亚太区（柔佛）](https://ai.byteplus.com/ark/region:ap-southeast-1/apiKey)开通模型并创建 Key。两家服务商的 Key 分开保存在本机，已有火山方舟 Key 继续有效。切换服务商并保存后，自定义 Key 的图片生成、视频生成和云端抠图使用所选服务商，已提交的视频仍在原服务商查询和取消。
 
 两种方式分别鉴权和结算。仅做本地处理无需配置；Key 连接检查通过不代表每个模型都已开通。模型、规格和费用以当前生成页面及服务方信息为准。
 
@@ -173,7 +179,7 @@ Game Assets Maker (GAM) is an open-source desktop tool for indie game developers
 - **Batch trim**: use a shared bounding box, or tight per-frame crops with offset JSON.
 - **Clean up details**: outlines, isolated-pixel cleanup, edge optimization, color replacement, and reversible frame hiding.
 - **Organize characters and actions**: keep idle, walk, jump, and attack animations together with per-step settings.
-- **Optional AI creation**: Seedream images and Seedance videos, using ForFuner AI or your own Volcengine Ark key.
+- **Optional AI creation**: Seedream images and Seedance videos, using ForFuner AI or your own Volcengine Ark or BytePlus ModelArk key.
 - **Agents and Godot 4**: use GAM Skills for prompting, client control, and importing frames, offsets, and audio into Godot 4.
 
 ### Download
@@ -201,6 +207,8 @@ If you need source material, create a character in Image Generation, then use th
 
 In AI Creation, choose **Import local media** under Source Media to select multiple files. GAM copies the files to `local-images` or `local-videos` in the configured cache directory and shows them alongside generated results. Open a local video to create a frame animation with its own copy of the video. Drag a local image card onto the first or last video frame, or open the image details to edit and restore the original. The picker supports PNG, JPEG, WebP, GIF, BMP, MP4, MOV and WebM. Video playback depends on the system WebView's codec support.
 
+**Anyone using the same cache directory can see downloaded images and videos, even after signing out or switching regions.** Results from other accounts appear as **Downloaded**. You can preview them, reuse images as references, and create animation projects from videos. Switch back to the original account to manage the generation task or delete its output. Accounts, memberships, and credits remain separate by account and region.
+
 #### 2. Process in three steps
 
 | Step | Action | Check |
@@ -210,6 +218,8 @@ In AI Creation, choose **Import local media** under Source Media to select multi
 | **03 Post-process** | Enable hole punching, edge shrink, and frame alignment as needed. | Outline detail, jump height, and intentional movement. |
 
 Play the result after each step. You can hide and restore unwanted frames in steps 02 / 03. Re-extracting frames invalidates older downstream results. Once the model is ready, local processing works offline. A successful background removal run replaces the current result and clears Step 03 results and manual edits.
+
+After a cloud AI cutout, select a version in Step 02, pause on the frame you want to fix, and click **Redo current frame**. Only that frame is submitted and billed. The app opens a new version with the other cutouts unchanged. You can switch back to compare versions. Run Step 03 again for the new version.
 
 When the extraction interval is greater than 1, click an extraction tick to preview neighboring source frames on the main canvas. Use ← / → to browse and **Compare current frame** to switch between the candidate and the current selection. Confirm the replacement to use it for playback and the next extraction, or cancel with Esc.
 
@@ -238,7 +248,9 @@ Open the output directory from the results to get the PNG sequence and related J
 | Source | Setup | Billing |
 | --- | --- | --- |
 | **ForFuner AI** | Register and sign in inside GAM, then select ForFuner AI on the generation page. | Platform credits; review the current estimate before submitting. |
-| **Custom key** | Enable the required models in Volcengine Ark, then save your API key in GAM settings. | Your own Volcengine account and provider bill. |
+| **Custom key** | Enable the models, then select **Volcengine Ark (Mainland China)** or **BytePlus ModelArk (International)** in GAM settings and save the corresponding API key. | Your account with the selected provider. |
+
+For BytePlus, enable the models and create a key in [Asia Pacific (Johor)](https://ai.byteplus.com/ark/region:ap-southeast-1/apiKey). GAM stores each provider's key separately on your device and keeps existing Volcengine keys. Once saved, your selection applies to new custom-key images, videos and cloud cutouts. GAM checks and cancels existing video tasks with their original provider.
 
 The two sources have separate authentication and billing. Neither is required for local processing. A successful key check does not prove access to every model. Available models, options, and costs follow the current generation page and provider information.
 

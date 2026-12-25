@@ -63,11 +63,12 @@ export interface RoleSummary {
 
 export interface SourceMedia {
   id: string;
+  generated_id?: string;
   kind: 'image' | 'video';
   name: string;
   size_bytes: number;
-  width: number;
-  height: number;
+  width: number | null;
+  height: number | null;
   duration: number | null;
   imported_at: string;
   url: string;
@@ -160,6 +161,7 @@ export interface VideoInfo {
 
 export interface VideoValidation {
   success: boolean;
+  error?: string;
   valid?: boolean;
   errors?: string[];
   warnings?: string[];
@@ -419,6 +421,7 @@ export interface SeedanceCreateRequest {
 export interface SeedanceTaskRequest {
   prompt: string;
   model: SeedanceModel;
+  readonly model_id?: string;
   resolution: SeedanceResolution;
   ratio: SeedanceRatio;
   duration: SeedanceDuration;
@@ -505,8 +508,12 @@ export interface SeedanceStaleTaskResult {
 
 export type SeedanceTaskLoadResult = SeedanceTask | SeedanceStaleTaskResult | null;
 
+export type ApiKeyProvider = 'volcengine' | 'byteplus';
+
 export interface SeedanceSettings {
   api_key_configured: boolean;
+  api_key_provider?: ApiKeyProvider;
+  readonly configured_providers?: ApiKeyProvider[];
   cache_dir: string;
   default_model: SeedanceModel;
   readonly default_model_id?: string;
@@ -521,7 +528,7 @@ export interface SeedanceSettings {
   readonly last_cleanup_at: null;
 }
 
-export type SeedanceSettingsUpdate = Partial<Omit<SeedanceSettings, 'api_key_configured'>> & {
+export type SeedanceSettingsUpdate = Partial<Omit<SeedanceSettings, 'api_key_configured' | 'configured_providers'>> & {
   api_key?: string | null;
 };
 
@@ -733,6 +740,7 @@ export interface SeedreamCreateRequest {
 export interface SeedreamAttemptRequest {
   prompt: string;
   model: SeedreamModelRef;
+  readonly model_id?: string;
   resolution: SeedreamResolution;
   ratio: SeedreamRatio;
   count: number;
@@ -896,6 +904,9 @@ export type LayerSplitResult =
 
 export interface PendingLayerBatch {
   batch_id: string;
+  created_at?: string;
+  retry_frame?: string | null;
+  base_result_id?: string | null;
   prompt: string;
   completed_count: number;
   remaining: string[];

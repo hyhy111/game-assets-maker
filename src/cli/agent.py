@@ -131,11 +131,12 @@ def _build_parser() -> argparse.ArgumentParser:
     step_explain.add_argument("--step", type=int, required=True)
     step_explain.add_argument("--param")
 
+    param_help = "KEY=VALUE；步骤 1 抽帧须跳过前 5 帧，start_frame 最小为 5（零基索引）"
     for command in ("get", "set", "execute"):
         command_parser = step_subparsers.add_parser(command)
         command_parser.add_argument("--project", required=True)
         command_parser.add_argument("--step", type=int, choices=[1, 2, 3], required=True)
-        command_parser.add_argument("--param", action="append", default=[])
+        command_parser.add_argument("--param", action="append", default=[], help=param_help)
         command_parser.add_argument("--request-id")
     step_status = step_subparsers.add_parser("status")
     step_status.add_argument("--task-id", required=True)
@@ -143,7 +144,7 @@ def _build_parser() -> argparse.ArgumentParser:
     step_run = step_subparsers.add_parser("run")
     step_run.add_argument("--project", required=True)
     step_run.add_argument("--step", type=int, required=True)
-    step_run.add_argument("--param", action="append", default=[])
+    step_run.add_argument("--param", action="append", default=[], help=param_help)
 
     batch_trim = subparsers.add_parser("batch-trim")
     batch_trim.add_argument("--projects", nargs="+", required=True)
@@ -302,6 +303,14 @@ def _build_parser() -> argparse.ArgumentParser:
     seedream_create = seedream_subparsers.add_parser("create", help="提交图片任务；默认禁止 CLI 生成")
     seedream_create.add_argument("--request-json", required=True)
     seedream_create.add_argument("--request-id")
+    resize = seedream_subparsers.add_parser("resize", help="在运行中的 GAM 内缩小并保存已有角色图，保留原图")
+    resize.add_argument("--id", required=True, help="图片批次 ID")
+    resize.add_argument("--attempt-index", type=int, default=0, help="候选图片索引，从 0 开始")
+    resize.add_argument("--top", type=int, required=True, help="原图头顶参考线距画布顶部的像素数")
+    resize.add_argument("--bottom", type=int, required=True, help="原图脚底参考线距画布顶部的像素数")
+    resize.add_argument("--target-height", type=int, required=True, help="缩小后角色本体高度（像素）")
+    resize.add_argument("--bottom-distance", type=int, required=True, help="缩小后脚底距画布底边的像素数")
+    resize.add_argument("--request-id")
 
     layer = subparsers.add_parser("layer", description="AI 图层拆分（步骤 2 抠图）")
     layer_subparsers = layer.add_subparsers(dest="layer_command", required=True)
@@ -533,6 +542,18 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             return service.layer_split(args.image, args.out, args.prompt, args.request_id)
         if args.command == "layer" and args.layer_command == "restore":
             return service.layer_restore(args.image, args.layers, args.out, args.box_only, args.request_id)
+        if args.command == "seedream" and args.seedream_command == "resize":
+            return service.seedream_resize(
+                {
+                    "local_id": args.id,
+                    "attempt_index": args.attempt_index,
+                    "top": args.top,
+                    "bottom": args.bottom,
+                    "target_height": args.target_height,
+                    "bottom_distance": args.bottom_distance,
+                },
+                args.request_id,
+            )
         if args.command in {"generation", "seedream"}:
             try:
                 request = json.loads(Path(args.request_json).read_text(encoding="utf-8"))

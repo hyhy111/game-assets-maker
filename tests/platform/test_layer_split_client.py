@@ -21,9 +21,9 @@ class RecordingTransport:
 
 
 def test_get_layer_split_capabilities_url_method_and_timeout():
-    transport = RecordingTransport([
-        ajax_ok({"models": [{"model": "m5.5", "displayName": "5.5", "sizes": ["1K", "auto"]}], "maxImages": 2})
-    ])
+    transport = RecordingTransport(
+        [ajax_ok({"models": [{"model": "m5.5", "displayName": "5.5", "sizes": ["1K", "auto"]}], "maxImages": 2})]
+    )
     client = PlatformClient("http://platform.test/", token="tok", transport=transport)
 
     data = client.get_layer_split_capabilities()
@@ -53,9 +53,9 @@ def test_quote_layer_split_url_method_body_and_timeout():
 
 
 def test_split_layer_url_method_body_and_timeout():
-    transport = RecordingTransport([
-        ajax_ok({"jobId": "123", "status": "SUCCEEDED", "quote": 70, "layers": [], "error": None})
-    ])
+    transport = RecordingTransport(
+        [ajax_ok({"jobId": "123", "status": "SUCCEEDED", "quote": 70, "layers": [], "error": None})]
+    )
     client = PlatformClient("http://platform.test", token="tok", transport=transport)
     payload = {"idemKey": "gam-abc", "model": "m5.5", "prompt": "p", "size": "2K", "image": "999"}
 
@@ -79,11 +79,13 @@ def test_split_layer_business_error_raises_platform_error():
 
 
 def test_layer_split_endpoints_propagate_401():
-    transport = RecordingTransport([
-        ajax_error(401, "未登录"),
-        ajax_error(401, "未登录"),
-        ajax_error(401, "未登录"),
-    ])
+    transport = RecordingTransport(
+        [
+            ajax_error(401, "未登录"),
+            ajax_error(401, "未登录"),
+            ajax_error(401, "未登录"),
+        ]
+    )
     client = PlatformClient("http://platform.test", token="expired", transport=transport)
 
     for call in (

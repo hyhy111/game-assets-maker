@@ -8,7 +8,6 @@ import json
 import mimetypes
 import os
 import re
-import shutil
 import sys
 import threading
 from collections.abc import Callable
@@ -165,7 +164,7 @@ def start_assets_server(
         def handle(self):
             try:
                 super().handle()
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 # WebViews cancel media requests when seeking or switching views.
                 self.close_connection = True
 
@@ -233,20 +232,10 @@ def start_assets_server(
             asset_key = unquote(segments[3])
             try:
                 asset_path = seedance_media_resolver.resolve(local_id, asset_key)
-                content_length = asset_path.stat().st_size
             except (FileNotFoundError, OSError, ValueError):
                 self.send_error(404)
                 return True
-
-            mime_type = mimetypes.guess_type(asset_path.name)[0] or "application/octet-stream"
-            self.send_response(200)
-            self.send_header("Content-Type", mime_type)
-            self.send_header("Content-Length", str(content_length))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            if not head_only:
-                with asset_path.open("rb") as asset_file:
-                    shutil.copyfileobj(asset_file, self.wfile)
+            self._serve_media_file(asset_path, head_only=head_only, cache_control="no-store")
             return True
 
         def _serve_seedream_media(self, head_only: bool = False) -> bool:
@@ -271,21 +260,66 @@ def start_assets_server(
                     return True
             try:
                 asset_path = seedream_media_resolver.resolve(local_id, asset_key, attempt_index)
-                content_length = asset_path.stat().st_size
             except (FileNotFoundError, OSError, ValueError):
                 self.send_error(404)
                 return True
-
-            mime_type = mimetypes.guess_type(asset_path.name)[0] or "application/octet-stream"
-            self.send_response(200)
-            self.send_header("Content-Type", mime_type)
-            self.send_header("Content-Length", str(content_length))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            if not head_only:
-                with asset_path.open("rb") as asset_file:
-                    shutil.copyfileobj(asset_file, self.wfile)
+            self._serve_media_file(asset_path, head_only=head_only, cache_control="no-store")
             return True
+
+        def _serve_media_file(
+            self, asset_path: Path, *, head_only: bool = False, cache_control: str | None = None
+        ) -> None:
+            """Stream a local asset with byte-range support for WebView seeking.
+
+            WKWebView and WebView2 request byte ranges to read media metadata and
+            to seek. Replying with the whole file breaks the frame-stepping video
+            card preview, which seeks through the first frames of the clip.
+            """
+            try:
+                size = asset_path.stat().st_size
+            except OSError:
+                self.send_error(404)
+                return
+
+            start, end, status = 0, size - 1, 200
+            requested = self.headers.get("Range")
+            match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", requested or "")
+            if match:
+                first, last = match.groups()
+                if first:
+                    start = int(first)
+                    if last:
+                        end = min(end, int(last))
+                elif last:
+                    start = max(0, size - int(last))
+                if start > end or not (first or last):
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                status = 206
+
+            length = max(0, end - start + 1)
+            self.send_response(status)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Type", mimetypes.guess_type(asset_path.name)[0] or "application/octet-stream")
+            self.send_header("Content-Length", str(length))
+            if cache_control:
+                self.send_header("Cache-Control", cache_control)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            if head_only or length == 0:
+                return
+
+            with asset_path.open("rb") as stream:
+                stream.seek(start)
+                remaining = length
+                while remaining > 0 and (chunk := stream.read(min(remaining, 64 * 1024))):
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
 
         def _serve_source_media(self, head_only: bool = False) -> bool:
             prefix = "/source-media/"
@@ -298,47 +332,10 @@ def start_assets_server(
                 return True
             try:
                 media = source_media.resolve(*segments)
-                size = media.stat().st_size
-                stream = media.open("rb")
             except (OSError, RuntimeError, ValueError):
                 self.send_error(404)
                 return True
-
-            with stream:
-                # WKWebView requests byte ranges for metadata and seeking.
-                start, end, status = 0, size - 1, 200
-                requested = self.headers.get("Range")
-                match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", requested or "")
-                if match and not head_only:
-                    first, last = match.groups()
-                    if first:
-                        start = int(first)
-                        if last:
-                            end = min(end, int(last))
-                    elif last:
-                        start = max(0, size - int(last))
-                    if start > end or not (first or last):
-                        self.send_response(416)
-                        self.send_header("Content-Range", f"bytes */{size}")
-                        self.send_header("Content-Length", "0")
-                        self.end_headers()
-                        return True
-                    status = 206
-
-                length = end - start + 1
-                self.send_response(status)
-                self.send_header("Accept-Ranges", "bytes")
-                self.send_header("Content-Type", mimetypes.guess_type(media.name)[0] or "application/octet-stream")
-                self.send_header("Content-Length", str(length))
-                self.send_header("X-Content-Type-Options", "nosniff")
-                if status == 206:
-                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-                self.end_headers()
-                if not head_only:
-                    stream.seek(start)
-                    while length > 0 and (chunk := stream.read(min(length, 64 * 1024))):
-                        self.wfile.write(chunk)
-                        length -= len(chunk)
+            self._serve_media_file(media, head_only=head_only, cache_control="no-store")
             return True
 
         def _serve_project_media(self, head_only: bool = False) -> bool:
@@ -371,15 +368,7 @@ def start_assets_server(
             if not asset_path.is_file():
                 self.send_error(404)
                 return True
-
-            mime_type = mimetypes.guess_type(asset_path.name)[0] or "application/octet-stream"
-            self.send_response(200)
-            self.send_header("Content-Type", mime_type)
-            self.send_header("Content-Length", str(asset_path.stat().st_size))
-            self.end_headers()
-            if not head_only:
-                with asset_path.open("rb") as asset_file:
-                    shutil.copyfileobj(asset_file, self.wfile)
+            self._serve_media_file(asset_path, head_only=head_only)
             return True
 
         def log_message(self, format, *args):
@@ -748,9 +737,11 @@ class API:
         return self._project_api.clean_project_preview_frames(created_from, created_to, project_ids)
 
     @_project_write()
-    def create_project(self, role: str, action: str, video_path: str, frame_interval: int = 1) -> dict[str, Any]:
-        """Create a new project"""
-        return self._project_api.create_project(role, action, video_path, frame_interval)
+    def create_project(
+        self, role: str, action: str, video_path: str, frame_interval: int = 1, strict_names: bool = False
+    ) -> dict[str, Any]:
+        """The creation form opts into required names while older clients retain their defaults."""
+        return self._project_api.create_project(role, action, video_path, frame_interval, strict_names=strict_names)
 
     @_project_write()
     def trash_library_item(self, kind: str, identifier: str) -> dict[str, Any]:
@@ -965,7 +956,10 @@ class API:
 
     def save_config(self, config: dict[str, Any]) -> bool:
         """Save application configuration"""
-        return self._config_api.save_config(config)
+        saved = self._config_api.save_config(config)
+        if saved and "api_key" in config.get("seedance", {}):
+            self._refresh_ark_clients()
+        return saved
 
     def save_cli_generation_enabled(self, enabled: bool, confirmed: bool = False) -> dict[str, Any]:
         """Save the GUI-confirmed immediate CLI generation preference."""
@@ -1011,7 +1005,19 @@ class API:
 
     def storage_save_settings(self, draft: dict[str, Any]) -> dict[str, Any]:
         """Save the settings draft, or precheck a storage migration."""
-        return self._storage_settings_api.save_settings(draft)
+        result = self._storage_settings_api.save_settings(draft)
+        if (
+            result.get("success")
+            and not result.get("migration_required")
+            and {"api_key", "api_key_provider"}.intersection(draft.get("seedance", {}))
+        ):
+            self._refresh_ark_clients()
+        return result
+
+    def _refresh_ark_clients(self) -> None:
+        for api in (self._seedance_api_instance, self._seedream_api_instance):
+            if api is not None:
+                api.refresh_client()
 
     @_project_write()
     def storage_execute_migration(self, token: str) -> dict[str, Any]:
@@ -1046,10 +1052,10 @@ class API:
         result = {
             **record,
             "url": f"{base}/{asset}{query}",
-            "thumbnail_url": f"{base}/thumbnail{query}",
+            "thumbnail_url": "" if record.get("generated_id") and asset == "original" else f"{base}/thumbnail{query}",
             "edit_source_url": f"{base}/edit-source{query}" if revision else "",
         }
-        if record["kind"] == "image":
+        if record["kind"] == "image" and not record.get("generated_id"):
             # External drag receivers (agent inputs) need a plain file path.
             with suppress(OSError, RuntimeError, ValueError):
                 result["absolute_path"] = str(self._source_media.resolve(record["id"], "image"))
@@ -1403,14 +1409,16 @@ class API:
         if (
             result.get("success")
             and isinstance(settings, dict)
-            and "api_key" in settings
+            and {"api_key", "api_key_provider"}.intersection(settings)
             and self._seedream_api_instance is not None
         ):
             self._seedream_api_instance.refresh_client()
         return result
 
-    def seedance_test_connection(self, api_key: str | None = None) -> dict[str, Any]:
-        return self._seedance_api.test_connection(api_key)
+    def seedance_test_connection(
+        self, api_key: str | None = None, api_key_provider: str | None = None
+    ) -> dict[str, Any]:
+        return self._seedance_api.test_connection(api_key, api_key_provider)
 
     def seedance_cache_status(self) -> dict[str, Any]:
         return self._seedance_api.cache_status()
@@ -1470,11 +1478,12 @@ class API:
     def report_network_error(self, details: dict[str, Any]) -> None:
         """Persist a bounded frontend diagnostic without request bodies or headers."""
         from src.utils.app_config import load_app_config
+        from src.utils.ark_provider import configured_api_keys
         from src.utils.diagnostics import record_frontend_error
 
         token = self._platform_config.snapshot()[1]
-        key = load_app_config().get("seedance", {}).get("api_key", "")
-        record_frontend_error(details, secrets=(token, key))
+        keys = configured_api_keys(load_app_config()["seedance"])
+        record_frontend_error(details, secrets=(token, *keys))
 
     def set_platform_config(self, base_url: str, token: str | None, owner: str | None = None) -> dict[str, Any]:
         """Push platform base URL + app JWT into the Python backend.

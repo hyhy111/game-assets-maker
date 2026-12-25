@@ -30,7 +30,7 @@ export function useAgentControl() {
   const navigate = createAgentNavigator(router);
   let pending = Promise.resolve();
   const handleOperation = (event: Event) => {
-    const request = (event as CustomEvent<{ request_id: string; operation: string; payload: NavigationPayload & { kind: CreationMode; patch: Record<string, unknown> }; applied?: { task_id?: string } & Partial<AgentTrimResult> }>).detail;
+    const request = (event as CustomEvent<{ request_id: string; operation: string; payload: NavigationPayload & { kind: CreationMode; patch: Record<string, unknown>; attempt_index?: number }; applied?: { task_id?: string } & Partial<AgentTrimResult> }>).detail;
     if (!request?.request_id) return;
     // Serialize state changes so an older load cannot overwrite a newer target.
     pending = pending.then(async () => {
@@ -48,6 +48,14 @@ export function useAgentControl() {
             useAICreationStore().setCurrentGeneration({ kind: 'image', localId: submitted.batch.local_id });
           }
           result = { ok: submitted?.success === true, data: submitted };
+        } else if (request.operation === 'seedream.resize') {
+          const { local_id, attempt_index } = request.payload;
+          if (!local_id || !Number.isInteger(attempt_index)) throw new Error('INPUT_INVALID');
+          const batch = await useSeedreamStore().loadBatch(local_id);
+          const attempt = batch?.attempts.find(item => item.index === attempt_index);
+          if (!attempt?.generation_layout || !attempt.image_url) throw new Error('IMAGE_REFRESH_FAILED');
+          await nextTick();
+          result = { ok: true };
         } else if (request.operation === 'batch.trim' || request.operation === 'batch.calibrate') {
           if (!request.applied?.raw_results || !request.applied.project_ids || !request.applied.mode) throw new Error('INPUT_INVALID');
           useAgentBatchTrimStore().result = { raw_results: request.applied.raw_results,

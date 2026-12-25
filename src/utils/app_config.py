@@ -9,6 +9,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from src.utils.ark_provider import ARK_BASE_URLS, KEY_FIELDS, api_key_provider, provider_api_key, validate_provider
 from src.utils.background_models import background_models, default_background_model
 from src.utils.data_paths import DATA_DIR_NAME, DATA_ROOT_ENV_VAR, INSTALLED_MODE, data_mode, data_root
 from src.utils.file_operations import rename_path
@@ -44,6 +45,8 @@ DEFAULT_APP_CONFIG: dict[str, Any] = {
     },
     "seedance": {
         "api_key": "",
+        "byteplus_api_key": "",
+        "api_key_provider": None,
         "cache_dir": "cache",
         "default_model": "mini",
         "default_resolution": "720p",
@@ -92,6 +95,8 @@ def merge_app_config(config: dict[str, Any] | None = None) -> dict[str, Any]:
         return merged
 
     _merge_known_keys(merged, config)
+    if merged["seedance"]["api_key_provider"] not in tuple(ARK_BASE_URLS):
+        merged["seedance"]["api_key_provider"] = None
     if merged["seedance"]["default_resolution"] == "4k":
         merged["seedance"]["default_resolution"] = "1080p"
     processing = merged["processing"]
@@ -128,7 +133,8 @@ def load_app_config() -> dict[str, Any]:
     legacy_config = _read_config(legacy_path) if legacy_path.exists() else {}
     if legacy_config:
         migrated = merge_app_config(legacy_config)
-        migrated["seedance"].pop("api_key", None)
+        for field in KEY_FIELDS.values():
+            migrated["seedance"].pop(field, None)
         _write_config(config_path, migrated)
         return merge_app_config(migrated)
 
@@ -176,11 +182,31 @@ def save_app_config(update: dict[str, Any]) -> dict[str, Any]:
         update = deepcopy(update)
         _merge_known_keys(current, update)
 
-        if update.get("seedance", {}).get("api_key", object()) is None:
-            current["seedance"]["api_key"] = ""
+        for field in KEY_FIELDS.values():
+            if current["seedance"][field] is None:
+                current["seedance"][field] = ""
 
         _write_config(config_path, current)
         return current
+
+
+def ark_settings_update(settings: dict[str, Any]) -> dict[str, Any]:
+    """Route a bridge key update to exactly one provider, including for older callers."""
+    update = dict(settings)
+    for field in ("api_key_configured", "configured_providers", "byteplus_api_key"):
+        update.pop(field, None)
+    if "api_key_provider" in update:
+        validate_provider(update["api_key_provider"])
+    if "api_key" in update:
+        provider = update.get("api_key_provider") or api_key_provider(load_app_config()["seedance"])
+        key = update.pop("api_key")
+        if key is None:
+            update[KEY_FIELDS[provider]] = ""
+        elif not isinstance(key, str):
+            raise ValueError("Invalid Ark API key")
+        elif key.strip():
+            update[KEY_FIELDS[provider]] = key.strip()
+    return update
 
 
 def public_app_config(config: dict[str, Any]) -> dict[str, Any]:
@@ -191,7 +217,14 @@ def public_app_config(config: dict[str, Any]) -> dict[str, Any]:
     public["ark_audit_enabled"] = public.get("ark_audit_enabled") is True
     public["cli_generation_enabled"] = public.get("cli_generation_enabled") is True
     seedance = public.setdefault("seedance", {})
-    seedance["api_key_configured"] = bool(seedance.pop("api_key", ""))
+    seedance["configured_providers"] = [p for p in KEY_FIELDS if provider_api_key(seedance, p)]
+    seedance["api_key_configured"] = bool(provider_api_key(seedance))
+    if seedance["configured_providers"] or seedance.get("api_key_provider") is not None:
+        seedance["api_key_provider"] = api_key_provider(seedance)
+    else:
+        seedance.pop("api_key_provider", None)
+    for field in KEY_FIELDS.values():
+        seedance.pop(field, None)
     return public
 
 

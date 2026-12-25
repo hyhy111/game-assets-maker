@@ -2,13 +2,14 @@
   <div class="min-h-screen bg-dark-bg">
     <Header page-aligned />
 
-    <main class="container mx-auto px-4 py-8 max-w-2xl">
+    <main class="container mx-auto px-4 py-5 max-w-3xl">
       <!-- Page title -->
-      <div class="mb-8">
+      <div class="mb-1 flex flex-row-reverse items-center gap-4">
         <button
           class="mb-4 ml-auto flex w-fit items-center gap-1 text-gray-400 transition-colors hover:text-white icon-button control-tooltip"
           :aria-label="t('common.back')"
           :data-tooltip="t('common.back')"
+          :disabled="creating"
           @click="goBack"
         >
           <ArrowLeft
@@ -16,181 +17,137 @@
             aria-hidden="true"
           />
         </button>
-        <h1 class="text-3xl font-bold text-white mb-2">
+        <h1 class="mb-4 text-2xl font-bold text-white">
           {{ t('projectCreate.title') }}
         </h1>
       </div>
 
-      <Card class="space-y-6 !overflow-visible">
-        <!-- Video file selection -->
-        <div class="space-y-2">
-          <label class="block text-sm font-medium text-gray-300">{{ t('projectCreate.videoFile') }}</label>
-          <div class="flex gap-2">
-            <Input
-              v-model="form.videoPath"
-              readonly
-              :placeholder="t('projectCreate.videoPlaceholder')"
-              class="flex-1"
-            />
-            <Button @click="selectVideo">
-              <FolderOpen class="w-4 h-4 mr-2" />
-              {{ t('projectCreate.browse') }}
-            </Button>
-          </div>
+      <Card class="!overflow-visible">
+        <ProjectVideoPicker
+          :videos="videos"
+          :selected="selectedVideo"
+          :local-path="form.videoPath"
+          :loading="loadingVideos"
+          :failed="videosFailed"
+          :disabled="creating || choosingFile"
+          @select="selectFromLibrary"
+          @browse="selectVideo"
+          @reload="loadVideos"
+        />
 
-          <!-- Video info -->
-          <div
-            v-if="videoInfo.success"
-            class="mt-4 p-4 bg-dark-bg rounded-lg space-y-2"
-          >
-            <div class="grid grid-cols-2 gap-4 text-sm">
-              <div>
-                <span class="text-gray-500">{{ t('projectCreate.resolution') }}:</span>
-                <span class="text-gray-300 ml-2">{{ videoInfo.width }}x{{ videoInfo.height }}</span>
-              </div>
-              <div>
-                <span class="text-gray-500">{{ t('projectCreate.fps') }}:</span>
-                <span class="text-gray-300 ml-2">{{ Math.round(videoInfo.fps || 0) }}</span>
-              </div>
-              <div>
-                <span class="text-gray-500">{{ t('projectCreate.totalFrames') }}:</span>
-                <span class="text-gray-300 ml-2">{{ videoInfo.frame_count }}</span>
-              </div>
-              <div>
-                <span class="text-gray-500">{{ t('projectCreate.duration') }}:</span>
-                <span class="text-gray-300 ml-2">{{ videoInfo.duration_formatted }}</span>
-              </div>
-            </div>
-
-            <!-- Validation errors -->
-            <div
-              v-if="validation.errors?.length"
-              class="mt-4 p-3 bg-danger/10 border border-danger/30 rounded-lg"
-            >
-              <div class="flex items-center gap-2 text-danger mb-2">
-                <AlertCircle class="w-5 h-5" />
-                <span class="font-medium">{{ t('projectCreate.validationFailed') }}</span>
-              </div>
-              <ul class="text-sm text-danger/80 list-disc list-inside">
-                <li
-                  v-for="error in validation.errors"
-                  :key="error"
-                >
-                  {{ error }}
-                </li>
-              </ul>
-            </div>
-
-            <!-- Validation warnings -->
-            <div
-              v-if="validation.warnings?.length"
-              class="mt-4 p-3 bg-warning/10 border border-warning/30 rounded-lg"
-            >
-              <div class="flex items-center gap-2 text-warning mb-2">
-                <AlertTriangle class="w-5 h-5" />
-                <span class="font-medium">{{ t('projectCreate.warning') }}</span>
-              </div>
-              <ul class="text-sm text-warning/80 list-disc list-inside">
-                <li
-                  v-for="warning in validation.warnings"
-                  :key="warning"
-                >
-                  {{ warning }}
-                </li>
-              </ul>
-            </div>
-          </div>
-        </div>
-
-        <!-- Error message -->
         <div
-          v-if="projectStore.error"
-          class="p-3 bg-danger/10 border border-danger/30 rounded-lg"
+          v-if="validation.info?.success"
+          class="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-300"
         >
-          <div class="flex items-center gap-2 text-danger">
-            <AlertCircle class="w-5 h-5" />
-            <span class="font-medium">{{ projectStore.error }}</span>
-          </div>
+          <span>{{ t('projectCreate.resolution') }} {{ validation.info.width }} × {{ validation.info.height }}</span>
+          <span>{{ t('projectCreate.fps') }} {{ Math.round(validation.info.fps || 0) }}</span>
+          <span>{{ t('projectCreate.totalFrames') }} {{ validation.info.frame_count }}</span>
+          <span>{{ t('projectCreate.duration') }} {{ validation.info.duration_formatted }}</span>
         </div>
-
-        <Combobox
-          v-slot="{ open }"
-          :model-value="form.role"
-          nullable
-          @update:model-value="selectRole"
+        <p
+          v-if="validation.errors?.length"
+          class="mb-3 text-sm text-danger"
+          role="alert"
         >
-          <div class="space-y-2 mt-6">
-            <ComboboxLabel class="block text-sm font-medium text-gray-300">
-              {{ t('projectCreate.roleName') }}
-            </ComboboxLabel>
-            <div
-              ref="roleMenuContainer"
-              class="relative"
-              @focusin="positionRoleMenu"
-              @pointerdown="positionRoleMenu"
-            >
-              <ComboboxInput
-                :placeholder="t('projectCreate.roleNamePlaceholder')"
-                class="w-full px-3 py-2 pr-10 bg-dark-surface border border-dark-border rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-                @click="!open && roleMenuButton?.$el.click()"
-                @change="editRole"
-                @blur="roleQuery = ''"
-              />
-              <ComboboxButton
-                ref="roleMenuButton"
-                :aria-label="t('projectCreate.chooseRole')"
-                class="absolute inset-y-0 right-0 px-3 flex items-center text-gray-400 hover:text-white"
+          {{ validation.errors.join(' · ') }}
+        </p>
+        <p
+          v-if="validation.warnings?.length"
+          class="mb-3 text-sm text-warning"
+        >
+          {{ validation.warnings.join(' · ') }}
+        </p>
+
+        <div class="grid items-start gap-4 border-t border-dark-border pt-4 sm:grid-cols-2">
+          <Combobox
+            v-slot="{ open }"
+            :model-value="form.role.trim() ? form.role : null"
+            :disabled="creating"
+            nullable
+            @update:model-value="selectRole"
+          >
+            <div class="min-w-0 space-y-2">
+              <ComboboxLabel class="block text-sm font-medium text-gray-300">
+                {{ t('projectCreate.roleName') }}
+              </ComboboxLabel>
+              <!-- Let blur clear an empty field before the combobox can commit its first option on Tab. -->
+              <div
+                ref="roleMenuContainer"
+                class="relative"
+                @keydown.tab.capture="!form.role.trim() && $event.stopPropagation()"
+                @focusin="positionRoleMenu"
+                @pointerdown="positionRoleMenu"
               >
-                <ChevronDown class="w-4 h-4" />
-              </ComboboxButton>
-              <ComboboxOptions
-                v-if="roleOptions.length"
-                class="absolute z-50 w-full py-1 bg-dark-surface border border-dark-border rounded-lg shadow-lg overflow-auto"
-                :class="menuAbove ? 'bottom-full mb-1' : 'top-full mt-1'"
-                :style="{ maxHeight: menuHeight + 'px' }"
-              >
-                <ComboboxOption
-                  v-for="option in roleOptions"
-                  :key="option.name"
-                  v-slot="{ active, selected }"
-                  :value="option.name"
-                  as="template"
+                <ComboboxInput
+                  required
+                  :placeholder="t('projectCreate.roleNamePlaceholder')"
+                  class="w-full px-3 py-2 pr-10 bg-dark-surface border border-dark-border rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+                  @click="!open && roleMenuButton?.$el.click()"
+                  @change="editRole"
+                  @blur="roleQuery = ''"
+                />
+                <ComboboxButton
+                  ref="roleMenuButton"
+                  :aria-label="t('projectCreate.chooseRole')"
+                  class="absolute inset-y-0 right-0 px-3 flex items-center text-gray-400 hover:text-white"
                 >
-                  <li
-                    class="px-3 py-2 text-sm cursor-pointer break-words"
-                    :class="[active ? 'bg-primary/20 text-white' : 'text-gray-300', selected && 'text-primary']"
+                  <ChevronDown class="w-4 h-4" />
+                </ComboboxButton>
+                <ComboboxOptions
+                  v-if="roleOptions.length"
+                  class="absolute z-50 w-full py-1 bg-dark-surface border border-dark-border rounded-lg shadow-lg overflow-auto"
+                  :class="menuAbove ? 'bottom-full mb-1' : 'top-full mt-1'"
+                  :style="{ maxHeight: menuHeight + 'px' }"
+                >
+                  <ComboboxOption
+                    v-for="option in roleOptions"
+                    :key="option.name"
+                    v-slot="{ active, selected }"
+                    :value="option.name"
+                    as="template"
                   >
-                    {{ !option.name
-                      ? t('projectCreate.emptyRole')
-                      : option.create ? t('projectCreate.newRole', { name: option.name }) : option.name }}
-                  </li>
-                </ComboboxOption>
-              </ComboboxOptions>
+                    <li
+                      class="px-3 py-2 text-sm cursor-pointer break-words"
+                      :class="[active ? 'bg-primary/20 text-white' : 'text-gray-300', selected && 'text-primary']"
+                    >
+                      {{ option.create ? t('projectCreate.newRole', { name: option.name }) : option.name }}
+                    </li>
+                  </ComboboxOption>
+                </ComboboxOptions>
+              </div>
             </div>
-          </div>
-        </Combobox>
+          </Combobox>
 
-        <!-- Action name -->
-        <div class="space-y-2 mt-6">
-          <label class="block text-sm font-medium text-gray-300">{{ t('projectCreate.actionName') }}</label>
-          <Input
-            v-model="form.action"
-            :placeholder="t('projectCreate.actionNamePlaceholder')"
-            @input="projectStore.clearError()"
-          />
+          <div class="min-w-0 space-y-2">
+            <Input
+              v-model="form.action"
+              :label="t('projectCreate.actionName')"
+              :disabled="creating"
+              :error="duplicateAction ? t('projectManager.renameErrors.RENAME_CONFLICT') : undefined"
+            />
+            <AnimationNamePresets
+              v-model="form.action"
+              :disabled="creating"
+            />
+          </div>
         </div>
 
-        <!-- Actions -->
-        <div class="flex gap-3 pt-4">
+        <p
+          v-if="projectStore.error"
+          class="mt-3 break-words rounded-lg border border-danger/30 bg-danger/10 p-3 text-sm text-danger"
+          role="alert"
+        >
+          {{ projectStore.error }}
+        </p>
+        <div class="mt-5 flex flex-wrap justify-end gap-3">
           <Button
             variant="secondary"
-            class="flex-1"
+            :disabled="creating"
             @click="goBack"
           >
             {{ t('common.cancel') }}
           </Button>
           <Button
-            class="flex-1"
             :loading="creating"
             :disabled="!canCreate"
             @click="createProject"
@@ -204,34 +161,67 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, reactive, onMounted, onBeforeUnmount, watch } from 'vue';
 import { Combobox, ComboboxButton, ComboboxInput, ComboboxLabel, ComboboxOption, ComboboxOptions } from '@headlessui/vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { ArrowLeft, FolderOpen, AlertCircle, AlertTriangle, ChevronDown } from 'lucide-vue-next';
+import { ArrowLeft, ChevronDown } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useProjectStore } from '@/stores/project';
-import type { VideoInfo, VideoValidation } from '@/types';
+import { useSeedanceStore } from '@/stores/seedance';
+import { platformReady, session } from '@/region';
+import { collectProjectVideos } from '@/project-videos';
+import type { SourceMedia, VideoValidation } from '@/types';
+import ProjectVideoPicker from '@/components/project-manager/ProjectVideoPicker.vue';
+import AnimationNamePresets from '@/components/common/AnimationNamePresets.vue';
 import Card from '@/components/common/Card.vue';
 import Button from '@/components/common/Button.vue';
 import Input from '@/components/common/Input.vue';
 import Header from '@/components/layout/Header.vue';
-import { logEvent } from '@/debug/request-log';
 
 const router = useRouter();
 const route = useRoute();
 const projectStore = useProjectStore();
+const seedance = useSeedanceStore();
 const { t } = useI18n();
 
 const form = reactive({
-  role: '',
+  role: typeof route.query.role === 'string' ? route.query.role : '',
   action: '',
   videoPath: ''
 });
 
-const videoInfo = ref<VideoInfo>({ success: false });
 const validation = ref<VideoValidation>({ success: false });
 const creating = ref(false);
+const choosingFile = ref(false);
+const media = ref<SourceMedia[]>([]);
+const loadingVideos = ref(false);
+const videosFailed = ref(false);
+const videos = computed(() => collectProjectVideos(seedance.tasks, media.value));
+const selectedKey = ref('');
+const selectedVideo = computed(() => videos.value.find(video => video.key === selectedKey.value));
+let loadId = 0;
+
+async function loadVideos() {
+  const request = ++loadId;
+  loadingVideos.value = true;
+  videosFailed.value = false;
+  const [local] = await Promise.allSettled([api.sourceMedia.list(), seedance.loadTasks()]);
+  if (request !== loadId) return;
+  if (local.status === 'fulfilled') media.value = local.value;
+  videosFailed.value = local.status === 'rejected' || !!seedance.error;
+  loadingVideos.value = false;
+}
+
+watch(session, () => {
+  media.value = [];
+  void loadVideos();
+});
+watch(platformReady, ready => {
+  if (ready !== false) void loadVideos();
+});
+watch(() => form.action, projectStore.clearError);
+
 const roleQuery = ref('');
 const roleMenuContainer = ref<HTMLElement | null>(null);
 const roleMenuButton = ref<InstanceType<typeof ComboboxButton> | null>(null);
@@ -240,11 +230,9 @@ const menuHeight = ref(240);
 const roleOptions = computed(() => {
   const query = roleQuery.value.trim().toLowerCase();
   const options = projectStore.roles
-    .filter(role => role.name.toLowerCase().includes(query))
+    .filter(role => role.name.trim() && role.name.toLowerCase().includes(query))
     .map(role => ({ name: role.name, create: false }));
   const name = form.role.trim();
-  // Tab and blur commit the active option. Keep an empty name an explicit choice.
-  if (!name && options.length) options.unshift({ name: '', create: false });
   if (name && !projectStore.libraryFailed && !projectStore.roles.some(role => role.name.toLowerCase() === name.toLowerCase())) {
     options.unshift({ name, create: true });
   }
@@ -265,12 +253,11 @@ function editRole(event: Event) {
   projectStore.clearError();
 }
 
-onMounted(async () => {
+onMounted(() => {
   window.addEventListener('resize', positionRoleMenu);
   window.addEventListener('scroll', positionRoleMenu, { passive: true });
-  const role = route.query.role;
-  if (typeof role === 'string') form.role = role;
-  await projectStore.loadProjects();
+  void projectStore.loadProjects();
+  void loadVideos();
 });
 
 onBeforeUnmount(() => {
@@ -278,31 +265,43 @@ onBeforeUnmount(() => {
   window.removeEventListener('scroll', positionRoleMenu);
 });
 
-const canCreate = computed(() => {
-  return form.action.trim() &&
-         form.videoPath &&
-         videoInfo.value.success &&
-         (!validation.value.errors || validation.value.errors.length === 0);
+const duplicateAction = computed(() => {
+  const role = form.role.trim().toLowerCase();
+  const action = form.action.trim().toLowerCase();
+  return !!role && !!action && projectStore.projects.some(project =>
+    !project.legacy && project.role.toLowerCase() === role && project.action.toLowerCase() === action);
 });
+const canCreate = computed(() => Boolean(
+  !creating.value && !choosingFile.value && !duplicateAction.value && form.role.trim() && form.action.trim()
+  && (selectedVideo.value || (form.videoPath && validation.value.success && !validation.value.errors?.length))
+));
 
-async function selectVideo() {
-  const path = await api.system.selectVideoFile();
-  if (path) {
-    form.videoPath = path;
-    await loadVideoInfo();
-  }
+function selectFromLibrary(key: string) {
+  selectedKey.value = key;
+  form.videoPath = '';
+  validation.value = { success: false };
+  projectStore.clearError();
 }
 
-async function loadVideoInfo() {
-  if (!form.videoPath) return;
-
-  videoInfo.value = await api.video.getVideoInfo(form.videoPath);
-  validation.value = await api.video.validateVideo(form.videoPath);
-
-  // Auto-fill project name from filename
-  if (!form.action && videoInfo.value.success) {
-    const filename = form.videoPath.split(/[\\/]/).pop() || '';
-    form.action = filename.replace(/\.[^/.]+$/, '');
+async function selectVideo() {
+  if (choosingFile.value || creating.value) return;
+  choosingFile.value = true;
+  try {
+    const path = await api.system.selectVideoFile();
+    if (!path) return;
+    selectedKey.value = '';
+    form.videoPath = path;
+    projectStore.clearError();
+    validation.value = { success: false };
+    const result = await api.video.validateVideo(path);
+    validation.value = result;
+    if (!result.success && !result.errors?.length) {
+      projectStore.error = result.error || t('projectCreate.validationFailed');
+    }
+  } catch (error) {
+    projectStore.error = error instanceof Error ? error.message : t('projectCreate.validationFailed');
+  } finally {
+    choosingFile.value = false;
   }
 }
 
@@ -314,21 +313,28 @@ function selectRole(role: string | null) {
 
 async function createProject() {
   if (!canCreate.value) return;
-
+  const video = selectedVideo.value;
+  const role = form.role.trim();
+  const action = form.action.trim();
   creating.value = true;
+  projectStore.clearError();
   try {
-    const project = await projectStore.createProject({
-      role: form.role.trim(),
-      action: form.action.trim(),
-      video_path: form.videoPath,
-      frame_interval: 1
-    });
-
-    if (project) {
-      router.push('/editor');
+    if (video?.via === 'task') {
+      const result = await seedance.handoff(video.id, role, action);
+      if (!result?.success) {
+        projectStore.error = seedance.error?.message || t('seedance.handoff.failed');
+        return;
+      }
+      if (!await projectStore.loadProject(result.project_id)) return;
+    } else if (video) {
+      const project = await api.sourceMedia.createProject(video.id, role, action);
+      projectStore.setCurrentProject(project);
+    } else {
+      await projectStore.createProject({ role, action, video_path: form.videoPath, frame_interval: 1 });
     }
-  } catch (e) {
-    logEvent(['Failed to create project:', e].join(' '), 'error');
+    await router.push('/editor');
+  } catch (error) {
+    projectStore.error = error instanceof Error ? error.message : t('seedance.handoff.failed');
   } finally {
     creating.value = false;
   }

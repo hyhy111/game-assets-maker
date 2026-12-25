@@ -66,7 +66,7 @@
         class="flex flex-nowrap gap-1.5 overflow-hidden whitespace-nowrap text-xs text-gray-400"
         data-test="recent-video-metadata"
       >
-        <span class="shrink-0 rounded-md bg-black/20 px-2 py-1">{{ modelName(task.request.model, 'video') }}</span>
+        <span class="shrink-0 rounded-md bg-black/20 px-2 py-1">{{ modelName(task.request, 'video') }}</span>
         <span class="shrink-0 rounded-md bg-black/20 px-2 py-1">{{ task.request.resolution }}</span>
         <span class="shrink-0 rounded-md bg-black/20 px-2 py-1">{{ ratio }}</span>
         <span class="shrink-0 rounded-md bg-black/20 px-2 py-1">{{ duration }}</span>

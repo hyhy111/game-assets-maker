@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from src.utils.app_config import load_app_config, public_app_config, save_app_config
+from src.utils.app_config import ark_settings_update, load_app_config, public_app_config, save_app_config
 
 
 class ConfigAPI:
@@ -14,6 +14,12 @@ class ConfigAPI:
 
     def save_config(self, config: dict[str, Any]) -> bool:
         """Save application configuration"""
+        if isinstance(config.get("seedance"), dict):
+            settings = dict(config["seedance"])
+            # Public snapshots can be stale after a provider switch in AI settings.
+            if "api_key" not in settings:
+                settings.pop("api_key_provider", None)
+            config = {**config, "seedance": ark_settings_update(settings)}
         # Immediate settings have dedicated APIs; stale drafts must never
         # overwrite them or persist the runtime-only availability flag.
         save_app_config(

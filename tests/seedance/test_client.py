@@ -71,6 +71,40 @@ def test_create_task_uses_official_endpoint_and_json_body(fake_transport: FakeTr
     assert request.timeout == 30.0
 
 
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("standard", "dreamina-seedance-2-0-260128"),
+        ("fast", "dreamina-seedance-2-0-fast-260128"),
+        ("mini", "dreamina-seedance-2-0-mini-260615"),
+    ],
+)
+def test_byteplus_task_lifecycle_uses_the_same_provider(fake_transport, model, expected):
+    from backend.seedance.models import platform_model_id
+
+    client = ArkClient("ap-key", provider="byteplus", transport=fake_transport)
+    payload = {"model": platform_model_id(model), "content": [], "duration": 5}
+    fake_transport.queue_json(200, {"id": "task"})
+    fake_transport.queue_json(200, {"items": []})
+    fake_transport.queue_json(200, {"status": "queued"})
+    fake_transport.queue_empty(204)
+    client.create_task(payload)
+    client.list_tasks()
+    client.get_task("test/id")
+    client.delete_task("test/id")
+
+    url = "https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks"
+    assert [(r.method, r.url) for r in fake_transport.requests] == [
+        ("POST", url),
+        ("GET", url + "?page_size=1"),
+        ("GET", url + "/test%2Fid"),
+        ("DELETE", url + "/test%2Fid"),
+    ]
+    assert all(r.headers["Authorization"] == "Bearer ap-key" for r in fake_transport.requests)
+    assert json.loads(fake_transport.requests[0].body) == {**payload, "model": expected}
+    assert payload["model"].startswith("doubao-")
+
+
 def test_get_task_uses_remote_id_path_and_bearer_auth(fake_transport: FakeTransport):
     fake_transport.queue_json(200, {"id": "remote-1", "status": "running"})
 

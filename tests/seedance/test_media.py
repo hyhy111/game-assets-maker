@@ -105,6 +105,48 @@ def test_local_media_route_is_allowlisted_url_decoded_and_stops(tmp_path):
 
 
 @pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_seedance_media_route_serves_byte_ranges_for_webview_seeking(tmp_path, method):
+    from backend.main import start_assets_server
+    from backend.seedance.media import SeedanceMediaResolver
+
+    repository = TaskRepository(tmp_path / "cache")
+    task = repository.create_draft(SeedanceRequest(first_frame=_image(tmp_path / "first.png")))
+    payload = bytes(range(256)) * 8
+    video = repository.resolve_asset(task.local_id, "output/video.mp4")
+    video.parent.mkdir(parents=True, exist_ok=True)
+    video.write_bytes(payload)
+    repository.update(task.local_id, lambda current: current.output_paths.__setitem__("video", "output/video.mp4"))
+
+    stop_event = threading.Event()
+    startup_queue = Queue()
+    thread = threading.Thread(
+        target=start_assets_server,
+        args=(str(tmp_path), 0, stop_event, SeedanceMediaResolver(repository), None, startup_queue),
+        daemon=True,
+    )
+    thread.start()
+    port = startup_queue.get(timeout=1)
+    url = f"http://127.0.0.1:{port}/seedance-media/{task.local_id}/video"
+    try:
+        with urlopen(Request(url, headers={"Range": "bytes=16-63"}, method=method), timeout=2) as response:
+            assert response.status == 206
+            assert response.headers["Accept-Ranges"] == "bytes"
+            assert response.headers["Content-Range"] == f"bytes 16-63/{len(payload)}"
+            assert response.headers["Content-Length"] == "48"
+            assert response.headers["Content-Type"] == "video/mp4"
+            assert response.headers["Cache-Control"] == "no-store"
+            assert response.read() == (payload[16:64] if method == "GET" else b"")
+
+        with pytest.raises(HTTPError) as unsatisfiable:
+            urlopen(Request(url, headers={"Range": f"bytes={len(payload)}-"}), timeout=2)
+        assert unsatisfiable.value.code == 416
+    finally:
+        stop_event.set()
+        thread.join(timeout=1)
+    assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
 def test_assets_server_serves_only_allowlisted_data_prefixes(tmp_path, method):
     """The data root holds config.json (credentials); only project/ and cache/
     subtrees may be exposed over HTTP."""

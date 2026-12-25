@@ -1,5 +1,7 @@
 """BiRefNet device selection, without loading the checkpoint or requiring a GPU."""
 
+import sys
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -50,7 +52,10 @@ class _Model:
 
 
 @pytest.fixture(autouse=True)
-def _reset_device_state():
+def _reset_device_state(monkeypatch):
+    # Windows ships ONNX only. Use the same device double for the lazy torch imports.
+    if sys.platform == "win32":
+        monkeypatch.setitem(sys.modules, "torch", _Torch(cuda=True))
     birefnet._SESSIONS.clear()
     birefnet._CPU_FALLBACK = False
     yield

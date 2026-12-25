@@ -26,6 +26,7 @@ from backend.seedream.downloader import ImageDownloader
 from backend.seedream.models import ImageBatch, SeedreamRequest, platform_model_id
 from backend.seedream.repository import BatchRepository, utc_now_iso
 from backend.seedream.validation import _build_prompt_with_ratio, build_api_payload, validate_request
+from src.utils.ark_provider import VOLCENGINE
 
 EventSink = Callable[[str, dict[str, Any]], None]
 
@@ -52,8 +53,7 @@ class SeedreamBatchManager:
     ) -> None:
         self._client = client
         self._audit = getattr(client, "audit", None)
-        # Guards client swaps: update_client replaces the client for future
-        # attempts while _run_attempt captures it once at attempt start.
+        # Pin the provider and key once per batch, before starting any worker.
         self._client_lock = threading.Lock()
         self._repository = repository
         self._downloader = downloader
@@ -69,7 +69,7 @@ class SeedreamBatchManager:
             self._event_sink = sink
 
     def update_client(self, client: ArkClient) -> None:
-        """Swap the Ark client for future attempts; in-flight attempts keep theirs."""
+        """Swap the Ark client for future batches."""
         with self._client_lock:
             self._client = client
             self._audit = getattr(client, "audit", None)
@@ -77,9 +77,15 @@ class SeedreamBatchManager:
     def create_batch(self, request: SeedreamRequest) -> dict[str, Any]:
         """Persist the batch with N attempt placeholders before any paid request."""
         validate_request(request)
-        batch = self._repository.create_batch(request)
+        if request.source == PLATFORM_SOURCE:
+            client = None
+            batch = self._repository.create_batch(request)
+        else:
+            with self._client_lock:
+                client = self._client
+            batch = self._repository.create_batch(request, provider=getattr(client, "provider", VOLCENGINE))
         for index in range(len(batch.attempts)):
-            self._run_attempt_async(batch.local_id, index)
+            self._run_attempt_async(batch.local_id, index, client)
         return self.public_batch(batch)
 
     def get_batch(self, local_id: str) -> dict[str, Any]:
@@ -335,7 +341,7 @@ class SeedreamBatchManager:
         return json.dumps(
             {
                 "prompt": request.get("prompt", ""),
-                "model": request.get("model", ""),
+                "model": request.get("model_id") or request.get("model", ""),
                 "resolution": request.get("resolution", ""),
                 "ratio": request.get("ratio", ""),
                 "count": request.get("count", 0),
@@ -388,24 +394,24 @@ class SeedreamBatchManager:
             }
         )
 
-    def _run_attempt_async(self, batch_id: str, attempt_index: int) -> None:
+    def _run_attempt_async(self, batch_id: str, attempt_index: int, client: ArkClient | None) -> None:
         with self._active_lock:
             self._active_attempts.setdefault(batch_id, set()).add(attempt_index)
         thread = threading.Thread(
             target=self._run_attempt,
-            args=(batch_id, attempt_index),
+            args=(batch_id, attempt_index, client),
             name=f"seedream-attempt-{attempt_index}",
             daemon=True,
         )
         thread.start()
 
-    def _run_attempt(self, batch_id: str, attempt_index: int) -> None:
+    def _run_attempt(self, batch_id: str, attempt_index: int, client: ArkClient | None = None) -> None:
         batch = self._repository.get(batch_id)
         request = SeedreamRequest.from_dict(batch.request)
         if request.source == PLATFORM_SOURCE:
             self._run_platform_attempt(batch_id, attempt_index, request)
             return
-        self._run_ark_attempt(batch_id, attempt_index, request)
+        self._run_ark_attempt(batch_id, attempt_index, client if client is not None else self._client)
 
     def _run_platform_attempt(self, batch_id: str, attempt_index: int, request: SeedreamRequest) -> None:
         """One synchronous platform image job per attempt (sync endpoint held in this thread)."""
@@ -540,12 +546,8 @@ class SeedreamBatchManager:
         )
         self._emit(batch_id)
 
-    def _run_ark_attempt(self, batch_id: str, attempt_index: int, request: SeedreamRequest) -> None:
+    def _run_ark_attempt(self, batch_id: str, attempt_index: int, client: ArkClient) -> None:
         response_persisted = False
-        # Capture the client once: a credential swap mid-attempt must not
-        # change the key this attempt already started with.
-        with self._client_lock:
-            client = self._client
         audit = getattr(client, "audit", None)
         call_ids = {"batch_id": batch_id, "attempt_index": attempt_index}
         try:

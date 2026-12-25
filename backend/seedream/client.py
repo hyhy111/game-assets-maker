@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from backend.ark_audit import ArkAudit, provider_request_id, response_fields
+from src.utils.ark_provider import ARK_BASE_URLS, VOLCENGINE, provider_payload, validate_provider
 from src.utils.diagnostics import logged_urlopen, record_network_error
 
-_IMAGES_URL = "https://ark.cn-beijing.volces.com/api/v3/images/generations"
 _DEFAULT_TIMEOUT_SECONDS = 1500.0  # 25 minutes
 _MAX_WAIT_TIMEOUT_MS = "300000"  # 5 minutes server-side queue
 
@@ -63,22 +63,26 @@ class ArkClient:
         self,
         api_key: str,
         *,
+        provider: str = VOLCENGINE,
         transport: HttpTransport | None = None,
         timeout: float = _DEFAULT_TIMEOUT_SECONDS,
         audit: ArkAudit | None = None,
     ) -> None:
         self._api_key = api_key
+        self.provider = validate_provider(provider)
+        self._images_url = f"{ARK_BASE_URLS[self.provider]}/images/generations"
         self._transport = transport or UrllibTransport()
         self._timeout = timeout
         self.audit = audit
 
     def generate_image(self, payload: dict[str, Any]) -> dict[str, Any]:
+        payload = provider_payload(payload, self.provider)
         body = self._json_body(payload)
         call = self.audit.begin("image.create", payload=payload, paid=True) if self.audit else None
         try:
-            response = self._transport.request("POST", _IMAGES_URL, self._headers(), body, self._timeout)
+            response = self._transport.request("POST", self._images_url, self._headers(), body, self._timeout)
         except OSError as error:
-            record_network_error("POST", _IMAGES_URL, error, secrets=(self._api_key,))
+            record_network_error("POST", self._images_url, error, secrets=(self._api_key,))
             if call:
                 call.event("failure", error_type=type(error).__name__, errno=error.errno)
             raise SubmissionUnknownError("Ark image generation outcome is unknown") from error
@@ -92,13 +96,13 @@ class ArkClient:
         try:
             parsed = self._parse_response(response)
         except ArkResponseError as error:
-            record_network_error("POST", _IMAGES_URL, error, secrets=(self._api_key,), http_status=response.status)
+            record_network_error("POST", self._images_url, error, secrets=(self._api_key,), http_status=response.status)
             if call:
                 call.event("failure", error_type=type(error).__name__, http_status=response.status)
             raise SubmissionUnknownError("Ark image generation outcome is unknown") from error
         except ArkAPIError as error:
             record_network_error(
-                "POST", _IMAGES_URL, error, secrets=(self._api_key,), http_status=error.status, code=error.code
+                "POST", self._images_url, error, secrets=(self._api_key,), http_status=error.status, code=error.code
             )
             if call:
                 call.event("failure", http_status=error.status, error_code=error.code)
@@ -130,7 +134,7 @@ class ArkClient:
                 )
                 record_network_error(
                     "POST",
-                    _IMAGES_URL,
+                    self._images_url,
                     error,
                     secrets=(self._api_key,),
                     http_status=response.status,

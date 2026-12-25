@@ -10,15 +10,27 @@
       @click="openDetail"
       @dragstart="dragImage"
     >
+      <video
+        v-if="item.kind === 'video' && !item.thumbnail_url"
+        :src="item.url"
+        preload="metadata"
+        muted
+        playsinline
+        aria-hidden="true"
+        class="pointer-events-none h-full w-full object-contain"
+      />
       <img
-        :src="item.thumbnail_url"
+        v-else
+        :src="item.thumbnail_url || item.url"
         alt=""
         loading="lazy"
         draggable="false"
         class="h-full w-full object-contain"
       >
       <MediaPreviewDragHint v-if="item.kind === 'image'" />
-      <span class="media-overlay-badge absolute left-2 top-2">{{ t('aiCreation.sourceMedia.local') }}</span>
+      <span class="media-overlay-badge absolute left-2 top-2">
+        {{ t(item.generated_id ? 'seedance.status.downloaded' : 'aiCreation.sourceMedia.local') }}
+      </span>
     </button>
     <RouterLink
       :to="detailRoute"
@@ -31,13 +43,16 @@
         <dl class="mt-4 grid grid-cols-2 gap-3 border-t border-dark-border pt-4 text-xs">
           <div>
             <dt class="text-gray-500">
-              {{ t('aiCreation.sourceMedia.importedAt') }}
+              {{ t(item.generated_id ? 'aiCreation.recent.createdAt' : 'aiCreation.sourceMedia.importedAt') }}
             </dt>
             <dd class="mt-1 text-gray-300">
               {{ d(new Date(item.imported_at)) }}
             </dd>
           </div>
-          <div class="text-right">
+          <div
+            v-if="item.width && item.height"
+            class="text-right"
+          >
             <dt class="text-gray-500">
               {{ t('seedream.detail.dimensions') }}
             </dt>

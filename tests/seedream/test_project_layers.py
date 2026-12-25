@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from backend.api.frame_visibility import restore_hidden_frames, set_frame_hidden
 from backend.api.seedream_api import SeedreamAPI
 from src.utils.app_config import save_app_config
 
@@ -205,6 +206,124 @@ def _start_batch(api, project, frames):
     return {"project_path": str(project), "batch_id": started["data"]["batch_id"], "box_only": True}
 
 
+@pytest.fixture
+def retry_project(config_path, tmp_path):
+    project = tmp_path / "角色 A" / "跑步"
+    frames = _frames(project, 3)
+    api = SeedreamAPI(client_factory=FakeProjectSplitClient)
+    batch = _start_batch(api, project, frames)
+    for frame in frames:
+        assert api.process_layer_frame(dict(batch, image_path=str(frame)))["success"]
+    base = api.publish_layer_batch(batch)["data"]
+    request = {
+        "project_path": str(project),
+        "base_result_id": base["result_id"],
+        "frame_paths": [str(frames[1])],
+        "prompt": "original",
+    }
+    return frames, base, request
+
+
+@pytest.mark.parametrize("hide_first", [False, True])
+def test_retry_frame_only_submits_target_and_preserves_restorable_history(retry_project, hide_first):
+    frames, base, request = retry_project
+    project = Path(request["project_path"])
+    if hide_first:
+        set_frame_hidden(project, frames[0].name, True)
+    original = Path(base["path"])
+    raw = original.parent / "batches" / base["batch_id"]
+    before = _raw_hashes(original), _raw_hashes(raw)
+    calls = []
+
+    class NewCutout(FakeProjectSplitClient):
+        def generate_image(self, payload):
+            calls.append(base64.b64decode(payload["image"].split(",", 1)[1]))
+            result = super().generate_image(payload)
+            result["data"][1]["b64_json"] = _png("RGBA", (20, 20), (0, 0, 255, 128))
+            return result
+
+    api = SeedreamAPI(client_factory=NewCutout)
+    started = api.begin_layer_batch(request)
+    assert started["success"], started
+    batch = {"project_path": request["project_path"], "batch_id": started["data"]["batch_id"], "box_only": True}
+    (pending,) = api.list_layer_results(batch)["data"]["pending_batches"]
+    assert pending["remaining"] == [frames[1].name]
+    assert pending["completed_count"] == 0 and pending["retry_frame"] == frames[1].name
+    assert not api.process_layer_frame(dict(batch, image_path=str(frames[0])))["success"]
+    assert api.process_layer_frame(dict(batch, image_path=str(frames[1])))["success"]
+    updated = api.publish_layer_batch(batch)["data"]
+    assert updated["result_id"] != base["result_id"]
+    assert updated["source_matches"] and updated["frames"] == base["frames"]
+    assert (_raw_hashes(original), _raw_hashes(raw)) == before
+    if hide_first:
+        restore_hidden_frames(project)
+        assert all(item["source_matches"] for item in api.list_layer_results(batch)["data"]["results"])
+    assert not api.begin_layer_batch(request)["success"]
+    restored = api.restore_layer_result(dict(batch, result_id=updated["result_id"]))["data"]
+    assert restored["source_matches"]
+    changed = []
+    for frame in frames:
+        output = (Path(updated["path"]) / frame.name).read_bytes()
+        if output != (original / frame.name).read_bytes():
+            changed.append(frame)
+        assert (Path(restored["path"]) / frame.name).read_bytes() == output
+    assert changed == [frames[1]]
+    assert calls == [frames[1].read_bytes()]
+
+
+def test_retry_frame_rejects_multiple_hidden_or_stale_inputs(retry_project):
+    frames, _, request = retry_project
+    api = SeedreamAPI(client_factory=FakeProjectSplitClient)
+    assert not api.begin_layer_batch(dict(request, frame_paths=list(map(str, frames))))["success"]
+    assert not api.begin_layer_batch(dict(request, base_result_id="result-999"))["success"]
+    project = Path(request["project_path"])
+    set_frame_hidden(project, frames[1].name, True)
+    assert not api.begin_layer_batch(request)["success"]
+    restore_hidden_frames(project)
+    Image.new("RGB", (40, 40), "white").save(frames[0])
+    assert not api.begin_layer_batch(request)["success"]
+    assert not api.list_layer_results(request)["data"]["pending_batches"]
+
+
+def test_retry_prepares_all_reused_files_before_accepting_a_paid_request(retry_project, monkeypatch):
+    frames, base, request = retry_project
+    api = SeedreamAPI(client_factory=FakeProjectSplitClient)
+    original = Path(base["path"])
+    report = original / "layers" / frames[-1].stem / "report.json"
+    saved = report.read_bytes()
+    report.unlink()
+    assert not api.begin_layer_batch(request)["success"]
+    assert not api.list_layer_results(request)["data"]["pending_batches"]
+    assert not list((original.parent / ".staging").iterdir())
+
+    def no_links(*args):
+        raise OSError("Hard links are unavailable")
+
+    report.write_bytes(saved)
+    monkeypatch.setattr(Path, "hardlink_to", no_links)
+    started = api.begin_layer_batch(request)["data"]
+    staged = original.parent / ".staging" / started["batch_id"] / frames[0].name
+    assert staged.read_bytes() == (original / frames[0].name).read_bytes()
+    assert not staged.samefile(original / frames[0].name)
+
+
+def test_failed_retry_frame_preserves_selection_and_previous_result(retry_project, monkeypatch):
+    frames, base, request = retry_project
+    config = Path(request["project_path"]) / "cache" / "steps_config.json"
+    original = Path(base["path"])
+    before = config.read_bytes(), _raw_hashes(original)
+    api = SeedreamAPI(client_factory=FakeProjectSplitClient)
+    started = api.begin_layer_batch(request)
+    assert started["success"], started
+    batch = {"project_path": request["project_path"], "batch_id": started["data"]["batch_id"]}
+    monkeypatch.setattr(FakeProjectSplitClient, "fail_on", {frames[1].read_bytes()})
+    assert not api.process_layer_frame(dict(batch, image_path=str(frames[1])))["success"]
+    assert not api.publish_layer_batch(batch)["success"]
+    assert (config.read_bytes(), _raw_hashes(original)) == before
+    (only,) = api.list_layer_results(batch)["data"]["results"]
+    assert only["result_id"] == base["result_id"] and only["source_matches"]
+
+
 def test_resume_rejected_frame_after_restart_without_resubmitting_completed(config_path, tmp_path):
     from backend.seedream.client import ArkAPIError
 
@@ -281,7 +400,9 @@ def test_unknown_submission_never_retried(config_path, tmp_path):
     request = dict(batch, image_path=str(frames[0]))
     assert not api.process_layer_frame(request)["success"]
     api = SeedreamAPI(client_factory=Unknown)
-    assert api.list_layer_results(batch)["data"]["pending_batches"][0]["unknown_frame"] == frames[0].name
+    (pending,) = api.list_layer_results(batch)["data"]["pending_batches"]
+    assert pending["unknown_frame"] == frames[0].name
+    assert pending["created_at"]
     assert not api.process_layer_frame(request)["success"]
     assert len(calls) == 1
 

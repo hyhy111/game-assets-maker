@@ -2,6 +2,9 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from backend.platform.sources import PLATFORM_SOURCE
+from src.utils.ark_provider import VOLCENGINE
+
 MODEL_CAPABILITIES = {
     "standard": {
         "id": "doubao-seedance-2-0-260128",
@@ -85,6 +88,7 @@ class SeedanceTask:
     handoffs: list[dict[str, Any]]
     download_url_received_at: str | None = None
     source: str = "api-key"
+    provider: str | None = VOLCENGINE
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -97,6 +101,8 @@ class SeedanceTask:
         data = {key: value for key, value in values.items() if key in allowed}
         data.setdefault("download_url_received_at", None)
         data.setdefault("source", "api-key")
+        # Direct tasks created before provider selection always used Volcengine.
+        data.setdefault("provider", None if data["source"] == PLATFORM_SOURCE else VOLCENGINE)
         missing = sorted(allowed - data.keys())
         if missing:
             raise ValueError(f"Missing required Seedance task field: {missing[0]}")

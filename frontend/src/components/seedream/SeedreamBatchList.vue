@@ -158,7 +158,7 @@ function sequenceOf(batch: SeedreamBatch): string {
 }
 
 function modelLabel(batch: SeedreamBatch): string {
-  return modelName(batch.request.model, 'image');
+  return modelName(batch.request, 'image');
 }
 
 function thumbnailAttempts(batch: SeedreamBatch): SeedreamAttempt[] {

@@ -54,6 +54,13 @@ test('upgrade never reads credentials, explicit auto survives first login', () =
   assert.equal(initialPreference(storage, 'locale'), 'zh-CN')
 })
 
+test('all shipped locale packs match the source snapshot and message tokens', () => {
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', 'scripts/locales.mjs'], {
+    encoding: 'utf8',
+  })
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+})
+
 test('read-only locale CLI detects invalid messages and exact source changes', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gam-i18n-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

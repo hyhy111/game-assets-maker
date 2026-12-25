@@ -39,7 +39,7 @@ def test_load_migrates_tracked_config_once_without_seedance_api_key(monkeypatch,
     legacy_config = {
         "language": "en",
         "logger_config": {"max_log_files": 3},
-        "seedance": {"api_key": "tracked-secret", "default_duration": 6},
+        "seedance": {"api_key": "tracked-secret", "byteplus_api_key": "tracked-ap-secret", "default_duration": 6},
     }
     (tmp_path / "config.json").write_text(json.dumps(legacy_config), encoding="utf-8")
     runtime_path = tmp_path / "runtime" / "config.json"
@@ -51,8 +51,10 @@ def test_load_migrates_tracked_config_once_without_seedance_api_key(monkeypatch,
     assert migrated["language"] == "en"
     assert migrated["logger_config"]["max_log_files"] == 3
     assert migrated["seedance"]["api_key"] == ""
+    assert migrated["seedance"]["byteplus_api_key"] == ""
     assert migrated["seedance"]["default_duration"] == 6
     assert "api_key" not in json.loads(runtime_path.read_text(encoding="utf-8"))["seedance"]
+    assert "byteplus_api_key" not in json.loads(runtime_path.read_text(encoding="utf-8"))["seedance"]
 
     (tmp_path / "config.json").write_text(json.dumps({"language": "zh"}), encoding="utf-8")
     assert load_app_config()["language"] == "en"

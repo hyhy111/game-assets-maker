@@ -12,10 +12,14 @@ from backend.agent_control.server import AgentControlServer
 from src.agent_tools.ui_client import AgentUIClient
 
 
-def test_default_server_survives_occupied_port_and_cli_discovers_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize("existing_gam", [False, True])
+def test_default_server_survives_occupied_port_and_cli_discovers_it(tmp_path, monkeypatch, existing_gam):
     monkeypatch.setenv("GAM_DATA_MODE", "installed")
     monkeypatch.setenv("GAM_DATA_ROOT", str(tmp_path))
     with socket.socket() as occupied:
+        if existing_gam:
+            # Older GAM builds listen with SO_REUSEADDR, including on Windows.
+            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         occupied.bind(("127.0.0.1", 0))
         occupied.listen()
         monkeypatch.setattr(server_module, "DEFAULT_CONTROL_PORT", occupied.getsockname()[1], raising=False)

@@ -8,6 +8,8 @@ from backend.core.alpha_refine import validate_alpha_refine_params
 from backend.core.edge_shrink import validate_edge_shrink_params
 from backend.core.model_preloader import validate_background_model
 
+MIN_AGENT_START_FRAME = 5
+
 FIELDS = {
     1: {"frame_interval": (1, None), "start_frame": (0, None), "end_frame": (-1, None)},
     2: {
@@ -43,20 +45,14 @@ EXTRA_FIELDS = {
 }
 
 
-def merge_params(saved: dict[str, Any], step: int, patch: dict[str, Any]) -> dict[str, Any]:
+def merge_params(
+    saved: dict[str, Any], step: int, patch: dict[str, Any], *, operation: str = "step.run"
+) -> dict[str, Any]:
     if type(step) is not int or step not in FIELDS or not isinstance(patch, dict):
         raise ValueError("INPUT_INVALID")
     if set(patch) - (FIELDS[step].keys() | EXTRA_FIELDS[step] | {"fps"}):
         raise ValueError("Unsupported step parameter")
     merged = {**saved, **patch}
-    if (
-        step == 1
-        and "frame_overrides" not in patch
-        and any(
-            name in patch and patch[name] != saved.get(name) for name in ("start_frame", "end_frame", "frame_interval")
-        )
-    ):
-        merged["frame_overrides"] = {}
     if "fps" in patch and (type(patch["fps"]) is not int or not 1 <= patch["fps"] <= 60):
         raise ValueError("fps must be between 1 and 60")
     if step == 2:
@@ -76,8 +72,23 @@ def merge_params(saved: dict[str, Any], step: int, patch: dict[str, Any]) -> dic
             valid = type(value) is int and value >= low and (high is None or value <= high)
         if not valid:
             raise ValueError(f"Invalid step parameter: {name}")
-    if step == 1 and merged["end_frame"] != -1 and merged["end_frame"] < merged["start_frame"]:
-        raise ValueError("end_frame must not precede start_frame")
+    if step == 1:
+        # Reads and preview-only edits must preserve desktop and legacy selections.
+        selecting = operation == "step.run" or (operation == "step.set" and bool(patch.keys() - {"fps"}))
+        if selecting and merged["start_frame"] < MIN_AGENT_START_FRAME:
+            if "start_frame" in patch:
+                raise ValueError(f"CLI start_frame must be at least {MIN_AGENT_START_FRAME} (zero-based)")
+            if saved.get("frame_overrides") and "frame_overrides" not in patch:
+                raise ValueError(
+                    f"Set start_frame >= {MIN_AGENT_START_FRAME} and review saved frame_overrides before extraction"
+                )
+            merged["start_frame"] = MIN_AGENT_START_FRAME
+        if merged["end_frame"] != -1 and merged["end_frame"] < merged["start_frame"]:
+            raise ValueError("end_frame must not precede start_frame")
+        if "frame_overrides" not in patch and any(
+            merged[name] != saved.get(name) for name in ("start_frame", "end_frame", "frame_interval")
+        ):
+            merged["frame_overrides"] = {}
     if (
         step == 2
         and merged["model"] == "u2net"
@@ -127,7 +138,7 @@ class StepControl:
 
     def _apply_to_project(self, operation, payload, project_id, step, project):
         saved = self.process.get_step_params(project_id, step)
-        params = merge_params(saved, step, payload.get("patch", {}))
+        params = merge_params(saved, step, payload.get("patch", {}), operation=operation)
         data = {
             "project_id": project_id,
             "step": step,

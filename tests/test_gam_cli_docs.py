@@ -45,8 +45,9 @@ def test_draft_fields_and_flags_match_mapping():
             flags = {flag for action in patch._actions if action.dest in destinations for flag in action.option_strings}
             assert set(re.findall(r"`(--[\w-]+)`", row[2])) == flags, (kind, field)
 
-    # Seedream 5.5 is only selectable in development builds.
-    assert set(re.findall(r"图片模型 `([^`]+)`", table)) == IMAGE_MODELS.keys() - {SEEDREAM_55}
+    # Skills may also document Seedream 5.5, which is selectable only in development builds.
+    documented_images = set(re.findall(r"图片模型 `([^`]+)`", table))
+    assert IMAGE_MODELS.keys() - {SEEDREAM_55} <= documented_images <= IMAGE_MODELS.keys()
     assert set(re.findall(r"视频模型 `([^`]+)`", table)) == VIDEO_MODELS.keys()
 
 

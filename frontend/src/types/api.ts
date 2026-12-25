@@ -43,6 +43,7 @@ import type {
   SeedanceTaskListResult,
   SeedanceDeleteResult,
   SeedanceHandoffResult,
+  ApiKeyProvider,
   SeedanceSettings,
   SeedanceSettingsUpdate,
   SeedanceSettingsResult,
@@ -73,7 +74,7 @@ export interface PyWebViewWindow extends Window {
       get_project: (project_id: string) => Promise<Project | null>;
       get_preview_cleanup_plan: (created_from: string, created_to: string) => Promise<PreviewCleanupSummary>;
       clean_project_preview_frames: (created_from: string, created_to: string, project_ids: string[]) => Promise<PreviewCleanupSummary>;
-      create_project: (role: string, action: string, video_path: string, fps: number) => Promise<Project>;
+      create_project: (role: string, action: string, video_path: string, frame_interval: number, strict_names?: boolean) => Promise<Project>;
       trash_library_item?: (kind: 'project' | 'role', identifier: string) => Promise<LibraryDeleteResult>;
       delete_project: (project_id: string) => Promise<boolean>;
       delete_role: (role: string) => Promise<boolean>;
@@ -187,7 +188,7 @@ export interface PyWebViewWindow extends Window {
       seedance_handoff: (local_id: string, role: string, action: string) => Promise<SeedanceHandoffResult>;
       seedance_get_settings: () => Promise<SeedanceSettings>;
       seedance_save_settings: (settings: SeedanceSettingsUpdate) => Promise<SeedanceSettingsResult>;
-      seedance_test_connection: (api_key?: string) => Promise<SeedanceDataResult<{ configured: true }>>;
+      seedance_test_connection: (api_key?: string, api_key_provider?: ApiKeyProvider) => Promise<SeedanceDataResult<{ configured: true }>>;
       seedance_cache_status: () => Promise<SeedanceDataResult<SeedanceCacheInfo>>;
       seedance_clean_cache: (older_than_days?: number) => Promise<SeedanceDataResult<SeedanceCacheCleanResult>>;
 

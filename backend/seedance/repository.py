@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import shutil
@@ -10,7 +9,10 @@ from uuid import uuid4
 from filelock import FileLock
 
 from backend.image_layout import copy_generation_layout
-from backend.seedance.models import SeedanceRequest, SeedanceTask
+from backend.platform.sources import PLATFORM_SOURCE
+from backend.seedance.models import SeedanceRequest, SeedanceTask, platform_model_id
+from src.utils.ai_cache_paths import generation_history_roots
+from src.utils.ark_provider import BYTEPLUS, VOLCENGINE, byteplus_model_id
 
 
 def utc_now_iso() -> str:
@@ -23,18 +25,16 @@ class TaskRepository:
         self.tasks_root = self.cache_root / "tasks"
         self.tasks_root.mkdir(parents=True, exist_ok=True)
         self._domestic = domestic
-        self._account_root = self.tasks_root
-        if account:
-            key = hashlib.sha256(account.encode()).hexdigest()
-            self._account_root = self.tasks_root / ".accounts" / key
-            if not self._account_root.resolve().is_relative_to(self.tasks_root.resolve()):
-                raise ValueError("Invalid account cache directory")
+        self._history_roots = generation_history_roots(self.tasks_root, account)
 
-    def create_draft(self, request: SeedanceRequest) -> SeedanceTask:
-        task_dir, local_id = self._create_task_dir(request.source == "forfuner-ai")
+    def create_draft(self, request: SeedanceRequest, *, provider: str = VOLCENGINE) -> SeedanceTask:
+        platform = request.source == PLATFORM_SOURCE
+        task_dir, local_id = self._create_task_dir(platform)
         with self.task_lock(local_id):
             input_paths = self._copy_inputs(task_dir, request)
             request_data = request.to_dict()
+            if not platform and provider == BYTEPLUS:
+                request_data["model_id"] = byteplus_model_id(platform_model_id(request.model))
             request_data["first_frame"] = input_paths["first_frame"]
             request_data["last_frame"] = input_paths.get("last_frame")
             now = utc_now_iso()
@@ -56,6 +56,7 @@ class TaskRepository:
                 retry_of=None,
                 handoffs=[],
                 source=request.source,
+                provider=None if platform else provider,
             )
             self._write_unlocked(task)
             return task
@@ -66,10 +67,10 @@ class TaskRepository:
 
     def list(self) -> list[SeedanceTask]:
         tasks: list[SeedanceTask] = []
-        roots = {self._account_root, self.tasks_root}
-        for task_path in (path for root in roots for path in root.glob("*/task.json")):
+        local_ids = {path.parent.name for root in self._history_roots for path in root.glob("*/task.json")}
+        for local_id in local_ids:
             try:
-                tasks.append(self.get(task_path.parent.name))
+                tasks.append(self.get(local_id))
             except FileNotFoundError:
                 continue
         return sorted(tasks, key=lambda task: (task.created_at, task.local_id), reverse=True)
@@ -116,7 +117,7 @@ class TaskRepository:
         return resolved_asset
 
     def _create_task_dir(self, platform: bool = False) -> tuple[Path, str]:
-        root = self._account_root if platform else self.tasks_root
+        root = self._history_roots[0] if platform else self.tasks_root
         root.mkdir(parents=True, exist_ok=True)
         while True:
             local_id = uuid4().hex
@@ -186,5 +187,8 @@ class TaskRepository:
         local_path = Path(local_id)
         if not local_id or local_path.is_absolute() or local_path.name != local_id or local_id in {".", ".."}:
             raise ValueError("Invalid local task ID")
-        scoped = self._account_root / local_id
-        return scoped if scoped.is_dir() else self.tasks_root / local_id
+        for root in self._history_roots[:-1]:
+            scoped = root / local_id
+            if scoped.is_dir():
+                return scoped
+        return self.tasks_root / local_id

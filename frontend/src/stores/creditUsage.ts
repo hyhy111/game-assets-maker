@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowReactive, watch } from 'vue';
 import { httpGet, httpPost } from '@/api/http';
+import { currentRegion, session } from '@/region';
 import { useAuthStore } from '@/stores/auth';
 import { useBillingStore } from '@/stores/billing';
 
@@ -33,11 +34,30 @@ interface Availability {
 interface CreditQuote {
   quote: number;
   canSubmit: boolean;
-  message: string;
-  bonusPayment: number;
-  generalPayment: number;
+  message?: string;
+  bonusPayment?: number;
+  generalPayment?: number;
   reasonCode?: string;
   reasonCodes?: string[];
+}
+interface PriceSpec {
+  model: string;
+  size?: string;
+  resolution?: string;
+  duration?: number;
+  ratio?: string;
+  generate_audio?: boolean;
+}
+type QuoteRequest = PriceSpec & Record<string, unknown>;
+type CachedPrice = { quote: number; expiresAt: number };
+const PRICE_TTL_MS = 10 * 60_000;
+const MAX_SAVED_PRICES = 128;
+
+// Persist only pricing dimensions. Drafts and requests may also contain prompts or media.
+function priceKey(media: 'image' | 'video', spec: PriceSpec) {
+  return JSON.stringify(media === 'image'
+    ? [media, spec.model, spec.size ?? spec.resolution]
+    : [media, spec.model, spec.resolution, spec.duration, spec.ratio, spec.generate_audio]);
 }
 
 /** Server-calculated eligibility, isolated by account and bounded by expiry. */
@@ -48,13 +68,50 @@ export const useCreditUsageStore = defineStore('credit-usage', () => {
   const loading = ref(false);
   const error = ref('');
   const expired = ref(true);
+  // Quote responses include payment eligibility. Reuse them only within one availability snapshot.
+  const quotes = new Map<string, Promise<CreditQuote>>();
+  const prices = shallowReactive(new Map<string, CachedPrice>());
+  const storageKey = computed(() => {
+    const owner = String(auth.userInfo?.userId ?? '');
+    return auth.isLoggedIn && owner
+      ? `gam:credit-prices:v1:${currentRegion.value}:${owner}` : null;
+  });
+  function restorePrices() {
+    if (!storageKey.value) return;
+    try {
+      const rows = JSON.parse(localStorage.getItem(storageKey.value) ?? '[]');
+      if (!Array.isArray(rows)) return;
+      const latestExpiry = Date.now() + PRICE_TTL_MS;
+      for (const row of rows.slice(-MAX_SAVED_PRICES)) {
+        if (!Array.isArray(row)) continue;
+        const [key, quote, expiresAt] = row;
+        if (typeof key !== 'string' || !Number.isSafeInteger(quote) || quote < 0
+          || !Number.isSafeInteger(expiresAt) || expiresAt <= 0 || expiresAt > latestExpiry) continue;
+        prices.set(key, { quote, expiresAt });
+      }
+    } catch {
+      // Missing, corrupt or inaccessible storage is a cache miss.
+    }
+  }
+  function savePrices() {
+    if (!storageKey.value) return;
+    try {
+      const rows = [...prices].slice(-MAX_SAVED_PRICES).map(([key, price]) => [key, price.quote, price.expiresAt]);
+      localStorage.setItem(storageKey.value, JSON.stringify(rows));
+    } catch {
+      // Keep the in-memory cache if the WebView cannot write local storage.
+    }
+  }
   let revision = 0;
   let pending: Promise<void> | null = null;
   let refreshQueued = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let nextRefreshAt = 0;
   const ready = computed(() => !!data.value && !expired.value && !error.value);
   function reset() {
     revision += 1;
+    quotes.clear();
+    prices.clear();
     pending = null;
     refreshQueued = false;
     data.value = null;
@@ -64,10 +121,16 @@ export const useCreditUsageStore = defineStore('credit-usage', () => {
     if (timer) clearTimeout(timer);
     timer = null;
   }
+  function scheduleRefresh(delay: number) {
+    if (timer) clearTimeout(timer);
+    nextRefreshAt = Date.now() + delay;
+    timer = setTimeout(() => { void refresh(); }, delay);
+  }
   async function refresh(): Promise<void> {
     if (!auth.isLoggedIn) { reset(); return; }
     if (pending) return pending;
     const id = ++revision;
+    quotes.clear();
     const token = auth.token;
     loading.value = true;
     expired.value = true;
@@ -78,11 +141,14 @@ export const useCreditUsageStore = defineStore('credit-usage', () => {
         if (id !== revision || token !== auth.token || refreshQueued) return;
         data.value = result.data;
         expired.value = false;
-        if (timer) clearTimeout(timer);
+        const now = Date.now();
+        for (const [key, price] of prices) {
+          if (price.expiresAt <= now) prices.delete(key);
+        }
         const asOf = new Date(result.data.asOf).getTime();
         const next = new Date(result.data.refreshAt).getTime();
         const delay = Math.min(60_000, Math.max(250, Number.isFinite(next - asOf) ? next - asOf : 30_000));
-        timer = setTimeout(() => { expired.value = true; void refresh(); }, delay);
+        scheduleRefresh(delay);
       } catch (e) {
         if (id !== revision || refreshQueued) return;
         expired.value = true;
@@ -107,11 +173,50 @@ export const useCreditUsageStore = defineStore('credit-usage', () => {
     if (pending) refreshQueued = true;
     else void refresh();
   }
-  async function quote(media: 'image' | 'video', request: Record<string, unknown>) {
+  function eligibleAtPrice(media: 'image' | 'video', request: QuoteRequest, price: number) {
+    const size = media === 'image' ? request.size : request.resolution;
+    if (!size || (media === 'video' && request.duration === undefined)) return false;
+    const rows = matching(media, request.model, size, media === 'video' ? request.duration : undefined);
+    const row = rows[0];
+    return rows.length === 1 && row.canSubmit === true && row.quote === price
+      && row.generalAvailable + row.bonusAvailable >= price;
+  }
+  async function quote(media: 'image' | 'video', request: QuoteRequest): Promise<CreditQuote> {
+    if (!ready.value || !auth.isLoggedIn) throw new Error('积分可用范围加载失败');
+    const key = priceKey(media, request);
+    const id = revision;
     const token = auth.token;
-    const result = await httpPost<{ data: CreditQuote }>(`/app/credit/v2/quote/${media}`, request);
-    if (token !== auth.token) throw new Error('登录状态已变化，请重新获取报价');
-    return result.data;
+    const now = Date.now();
+    const price = prices.get(key);
+    if (price && price.expiresAt <= now) quotes.delete(key);
+    let result = quotes.get(key);
+    if (!result) {
+      // Only the price survives a refresh. Require the new snapshot to confirm both price and eligibility.
+      if (price && price.expiresAt > now && eligibleAtPrice(media, request, price.quote)) {
+        // Keep an open composer current even when focus events shift the account refresh timer.
+        if (price.expiresAt < nextRefreshAt) scheduleRefresh(price.expiresAt - now);
+        result = Promise.resolve({ quote: price.quote, canSubmit: true });
+      } else {
+        prices.delete(key);
+        result = httpPost<{ data: CreditQuote }>(`/app/credit/v2/quote/${media}`, request).then(response => response.data);
+      }
+      quotes.set(key, result);
+    }
+    try {
+      const data = await result;
+      if (id !== revision || token !== auth.token || !ready.value) throw new Error('登录状态已变化，请重新获取报价');
+      if (!Number.isSafeInteger(data?.quote) || data.quote < 0 || typeof data.canSubmit !== 'boolean') {
+        throw new Error('报价响应无法读取');
+      }
+      if (data.canSubmit && !prices.has(key)) {
+        prices.set(key, { quote: data.quote, expiresAt: Date.now() + PRICE_TTL_MS });
+        savePrices();
+      }
+      return data;
+    } catch (error) {
+      if (quotes.get(key) === result) quotes.delete(key);
+      throw error;
+    }
   }
   function bonusNotApplicable(quote: CreditQuote) {
     return !quote.canSubmit
@@ -126,8 +231,18 @@ export const useCreditUsageStore = defineStore('credit-usage', () => {
         && (duration === undefined || c.durationSec === duration);
     });
   }
-  function canPay(media: string, model: string, resolution?: string, duration?: number, count = 1) {
-    return ready.value && matching(media, model, resolution, duration).some(row => row.generalAvailable + row.bonusAvailable >= row.quote * count);
+  // The last server price is useful during refresh, but cannot authorize payment.
+  function estimatedUnitPrice(media: 'image' | 'video', spec: PriceSpec) {
+    if (!auth.isLoggedIn || error.value || !spec.resolution) return null;
+    // Before the first live snapshot, even an expired price can serve as a display-only estimate.
+    if (!data.value) return prices.get(priceKey(media, spec))?.quote ?? null;
+    const rows = matching(media, spec.model, spec.resolution, media === 'video' ? spec.duration : undefined);
+    const price = rows[0]?.quote;
+    return Number.isSafeInteger(price) && price >= 0 && rows.every(row => row.quote === price) ? price : null;
+  }
+  function canPay(media: string, model: string, resolution?: string, duration?: number, count = 1, unitPrice?: number) {
+    return ready.value && matching(media, model, resolution, duration).some(row =>
+      row.generalAvailable + row.bonusAvailable >= (unitPrice ?? row.quote) * count);
   }
   function canSelectModel(media: string, model: string) {
     if (!ready.value || !data.value) return false;
@@ -154,8 +269,14 @@ export const useCreditUsageStore = defineStore('credit-usage', () => {
       )));
     });
   }
-  watch(() => auth.token, () => { reset(); if (auth.isLoggedIn) void refresh(); });
-  watch(() => auth.isLoggedIn, loggedIn => { if (loggedIn) void refresh(); else reset(); }, { immediate: true });
+  const identity = [session, () => auth.token, () => auth.isLoggedIn, storageKey];
+  // Clear immediately, then fetch once after the session and token have both settled.
+  watch(identity, reset, { flush: 'sync' });
+  watch(identity, () => {
+    if (!auth.isLoggedIn) return;
+    restorePrices();
+    void refresh();
+  }, { immediate: true });
   // Polling may replace the account object without changing its balance or buckets.
   watch(() => JSON.stringify(billing.account), invalidate);
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {
@@ -181,5 +302,5 @@ export const useCreditUsageStore = defineStore('credit-usage', () => {
     window.addEventListener('seedance-task-updated', generationChanged);
     window.addEventListener('seedream-batch-updated', generationChanged);
   }
-  return { data, loading, error, ready, refresh, reset, quote, bonusNotApplicable, matching, canPay, canSelectModel };
+  return { data, loading, error, ready, refresh, reset, quote, bonusNotApplicable, matching, estimatedUnitPrice, canPay, canSelectModel };
 });

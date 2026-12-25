@@ -10,6 +10,7 @@ from backend.seedream.models import SeedreamRequest
 from backend.seedream.repository import BatchRepository
 
 CN = "https://ffnapp.forfunerai.com"
+CURRENT_CN = "https://cn.forfunerai.com/api"
 US = "https://us.forfunerai.com/api"
 
 
@@ -57,3 +58,40 @@ def test_account_history_preserves_local_work_and_old_readers(tmp_path, reposito
         us.get(first)
     with pytest.raises(FileNotFoundError):
         us.get(old)
+
+
+@pytest.mark.installed
+def test_cn_endpoint_change_keeps_same_owner_images_and_videos(tmp_path, monkeypatch):
+    from backend.main import API
+
+    root = tmp_path / "用户 目录" / ".gam"
+    monkeypatch.setenv("GAM_DATA_MODE", "installed")
+    monkeypatch.setenv("GAM_DATA_ROOT", str(root))
+    monkeypatch.setenv("GAM_CONFIG", str(root / "config.json"))
+    api = API()
+    image = tmp_path / "first.png"
+    Image.new("RGB", (300, 300)).save(image)
+    ids = {}
+    for endpoint in (CN, CURRENT_CN):
+        images = BatchRepository(api.storage_locations.ai_pic_cache_root, account=endpoint + ":7")
+        videos = TaskRepository(api.storage_locations.ai_video_cache_root, account=endpoint + ":7")
+        batch = images.create_batch(SeedreamRequest(source="forfuner-ai", reference_image=str(image)))
+        task = videos.create_draft(SeedanceRequest(first_frame=image, source="forfuner-ai"))
+        ids[endpoint] = (batch.local_id, task.local_id)
+
+    for endpoint, owner in ((CURRENT_CN, "7"), (CN, "7"), (CURRENT_CN, "8"), (US, "7"), (CURRENT_CN, "")):
+        assert api.set_platform_config(endpoint, "fixture" if owner else None, owner)["success"]
+        batches = api.seedream_list_batches()["batches"]
+        tasks = api.seedance_list_tasks()["tasks"]
+        if owner == "7" and endpoint in (CN, CURRENT_CN):
+            assert {item["local_id"] for item in batches} == {pair[0] for pair in ids.values()}
+            assert {item["local_id"] for item in tasks} == {pair[1] for pair in ids.values()}
+            for batch_id, task_id in ids.values():
+                assert api.seedream_media_resolver.resolve(batch_id, "reference").read_bytes() == image.read_bytes()
+                assert api.seedance_media_resolver.resolve(task_id, "first_frame").read_bytes() == image.read_bytes()
+        else:
+            assert batches == tasks == []
+            with pytest.raises(FileNotFoundError):
+                api.seedream_media_resolver.resolve(ids[CN][0], "reference")
+            with pytest.raises(FileNotFoundError):
+                api.seedance_media_resolver.resolve(ids[CN][1], "first_frame")

@@ -74,15 +74,20 @@
         >
       </label>
 
-      <label class="block text-sm text-gray-300">
-        {{ t('seedance.handoff.actionName') }}
-        <input
+      <div class="space-y-2">
+        <label class="block text-sm text-gray-300">
+          {{ t('seedance.handoff.actionName') }}
+          <input
+            v-model="action"
+            class="seedance-control mt-2"
+            :disabled="disabled || creating"
+          >
+        </label>
+        <AnimationNamePresets
           v-model="action"
-          class="seedance-control mt-2"
-          :placeholder="t('seedance.handoff.actionPlaceholder')"
-          :disabled="disabled"
-        >
-      </label>
+          :disabled="disabled || creating"
+        />
+      </div>
 
       <button
         type="submit"
@@ -100,6 +105,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { RoleSummary } from '@/types';
+import AnimationNamePresets from '@/components/common/AnimationNamePresets.vue';
 import Select from '@/components/common/Select.vue';
 import SeedancePanel from './SeedancePanel.vue';
 

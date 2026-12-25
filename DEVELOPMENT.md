@@ -34,11 +34,13 @@ uv run python -m backend.main
 
 Agent 控制服务优先使用本机 `8765` 端口；被占用时自动分配空闲端口。CLI 从当前数据目录的 `cache/agent-control.json` 发现实际端口，退出时清理记录。源码开发时请在同一工作区调用 CLI；使用 `GAM_DATA_ROOT` 时，桌面程序与 CLI 应指向同一数据目录。
 
+CLI 抽帧会跳过源视频前 5 帧。步骤 01 最早可选 `start_frame=5`（第 6 帧），替换帧也必须在选区内。桌面编辑器手动选帧仍可从索引 0 开始。
+
 ### 模型准备
 
 在 GAM 运行时，用 `gam-agent model status` 读取 BiRefNet 状态。源码开发用 `uv run python -m src.cli.agent model status`。加 `--load-local` 可以加载已有权重并等待最多 60 秒，不下载文件。查询成功后，`data.model.phase` 表示模型状态。Windows 的 `data.ready` 要求 Lite FP16 已加载、显卡和驱动兼容且 CUDA 组件已验证，macOS 只要求 BiRefNet 已加载。
 
-在兼容的 Windows 设备上，`gam-agent model prepare --source huawei` 优先用于中国大陆，其他地区用 `--source pypi`。每次调用启动一个异步阶段。缺少模型时先准备权重，等模型就绪后再调用一次准备 CUDA，最后用 `model status` 核对结果。
+Windows 的 `gam-install` 在安装或升级并启动客户端时自动检查兼容性，可加 `--no-cuda` 跳过。兼容设备上，`gam-agent model prepare --source huawei` 优先用于中国大陆，其他地区用 `--source pypi`。每次调用启动一个异步阶段。缺少模型时先准备权重，等模型就绪后再调用一次准备 CUDA，最后用 `model status` 核对结果。
 
 BiRefNet 和 U²-Net 权重均可在步骤 02 下载，就绪后可离线处理。源码开发可在仓库根目录提前下载 U²-Net（约 176 MB）。
 
@@ -171,11 +173,13 @@ uv run python -m backend.main
 
 The local agent control service prefers port `8765` and automatically selects a free port if occupied. The CLI discovers it through `cache/agent-control.json` in the active data root; shutdown removes the record. For source development, run the CLI from the same workspace. If using `GAM_DATA_ROOT`, point the desktop app and CLI to the same directory.
 
+CLI extraction skips the first five source frames. The earliest allowed start is `start_frame=5` (frame 6). Replacement frames must also stay within the selected range. Manual selection in the desktop editor still allows index 0.
+
 ### Models
 
 With GAM running, use `gam-agent model status` or `uv run python -m src.cli.agent model status` from source. Add `--load-local` to initialize existing weights and wait up to 60 seconds without downloading files. Check `data.model.phase` for model state. On Windows, `data.ready` requires a loaded Lite FP16 model, a compatible GPU and driver, and a verified CUDA runtime. On macOS, it requires a loaded BiRefNet model.
 
-On compatible Windows systems, `gam-agent model prepare --source huawei` uses the preferred sources for mainland China. Use `--source pypi` elsewhere. Each call starts one asynchronous stage. If the model needs preparation, wait for it to load before calling the command again for CUDA. Verify the result with `model status`.
+On Windows, `gam-install` checks compatibility after installing or updating with `--launch`. Use `--no-cuda` to skip setup. For compatible systems, `gam-agent model prepare --source huawei` uses the preferred sources for mainland China. Use `--source pypi` elsewhere. Each call starts one asynchronous stage. If the model needs preparation, wait for it to load before calling the command again for CUDA. Verify the result with `model status`.
 
 Download BiRefNet or U²-Net weights in step 02 for offline use. To prepare U²-Net (~176 MB) from source, run the following command from the repository root.
 

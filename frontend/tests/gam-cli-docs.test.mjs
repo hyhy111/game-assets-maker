@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import en from '../src/locales/en.ts'
 import zh from '../src/locales/zh-CN.ts'
+import { MODEL_RESOLUTIONS, SEEDREAM_55 } from '../src/seedream-ui.ts'
 
 const skills = new URL('../../.agents/skills/', import.meta.url)
 const skip = !existsSync(new URL('AGENTS.md', skills)) && 'GAM Skills submodule is not initialized'
@@ -27,7 +28,9 @@ test('gam-cli field names and card labels match both UI languages', { skip }, ()
     } else if (key.includes('.models.')) {
       const model = cells[0].split('`')[1]
       const kind = cells[0].startsWith('图片模型') ? 'seedream' : 'seedance'
-      assert.equal(key, `${kind}.models.${model}`)
+      if (kind === 'seedream') assert.ok(Object.hasOwn(MODEL_RESOLUTIONS, model), model)
+      const property = model === SEEDREAM_55 ? 'seedream55' : model
+      assert.equal(key, `${kind}.models.${property}`)
     }
     for (const [locale, label] of [
       [zh, zhName],

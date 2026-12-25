@@ -12,7 +12,13 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from src.utils.app_config import load_app_config, merge_config_update, public_app_config, save_app_config
+from src.utils.app_config import (
+    ark_settings_update,
+    load_app_config,
+    merge_config_update,
+    public_app_config,
+    save_app_config,
+)
 from src.utils.storage_locations import storage_locations_from_config
 from src.utils.storage_migration import (
     AI_CACHE_LOCATION,
@@ -108,10 +114,7 @@ class StorageSettingsAPI:
         sanitized.pop("cli_generation_enabled", None)
         seedance = sanitized.get("seedance")
         if isinstance(seedance, dict):
-            seedance.pop("api_key_configured", None)
-            api_key = seedance.get("api_key")
-            if api_key is not None and (not isinstance(api_key, str) or not api_key.strip()):
-                seedance.pop("api_key", None)
+            sanitized["seedance"] = ark_settings_update(seedance)
         return sanitized
 
     def _detect_migrations(self, draft: dict[str, Any]) -> list[LocationMigration]:

@@ -6,12 +6,14 @@ import hashlib
 import io
 import json
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from PIL import Image
 
 from backend.api.frame_visibility import set_frame_hidden
-from backend.platform.client import PlatformResponseError
+from backend.api.project_api import ProjectAPI
+from backend.platform.client import PlatformError
 from backend.platform.layer_split import (
     PlatformLayerSplitError,
     platform_process_frame,
@@ -178,11 +180,92 @@ def test_platform_process_frame_real_restore_foreground_and_quote_billing(tmp_pa
     manifest = json.loads((store.batches / batch["batch_id"] / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["completed_frames"] == ["frame_001.png"]
     assert manifest["pending_request"] is None
-    expected_key = "gam-" + hashlib.sha256(f"{batch['batch_id']}:frame_001.png".encode()).hexdigest()[:32]
+    assert UUID(manifest["batch_uuid"]).version == 4
+    assert manifest["batch_uuid"] == batch["batch_uuid"]
+    expected_key = "gam-" + hashlib.sha256(f"{batch['batch_uuid']}:frame_001.png".encode()).hexdigest()[:32]
     assert client.split_calls[0]["idemKey"] == expected_key
 
     published = store.publish(batch["batch_id"])
     assert published["status"] == "complete"
+
+
+def test_same_frame_name_in_different_batches_and_projects_has_distinct_keys(tmp_path):
+    client = FakePlatformClient([_ok_response() for _ in range(3)])
+    ids = []
+    for project in ("Mira/Idle", "Mira/Run", "Mira/Idle"):
+        store, [frame] = _project_store(tmp_path, project_name=project)
+        batch = store.begin([str(frame)], "p")
+        ids.append(batch["batch_id"])
+        platform_process_frame(
+            store, batch["batch_id"], frame, client, model="m", size="1K", download_transport=FakeDownloader()
+        )
+    assert ids == ["batch-001", "batch-001", "batch-002"]
+    assert len({call["idemKey"] for call in client.split_calls}) == 3
+
+
+def test_flat_legacy_project_can_start_cloud_batch_without_changing_project_metadata(tmp_path):
+    store, [frame] = _project_store(tmp_path, project_name="旧动画 Idle")
+    params = store.project / "cache" / "global_params.json"
+    params.parent.mkdir()
+    original = json.dumps({"project_name": store.project.name, "frame_interval": 2}).encode()
+    params.write_bytes(original)
+    projects = ProjectAPI(tmp_path)
+    [project] = projects.get_projects()
+    assert project["legacy"] is True
+    opened = LayerProjectStore(project["path"])
+    batch = opened.begin([str(frame)], "p")
+    assert batch["batch_id"] == "batch-001"
+    assert UUID(batch["batch_uuid"]).version == 4
+    assert params.read_bytes() == original
+    assert projects.get_project(project["id"])["frame_interval"] == 2
+
+
+def test_legacy_batch_gets_stable_uuid_only_on_safe_cloud_resume(tmp_path):
+    store, frames = _project_store(tmp_path, count=2)
+    batch_id = store.begin(list(map(str, frames)), "p")["batch_id"]
+    client = FakePlatformClient([_ok_response(), PlatformError(400, "INVALID_PARAM", "bad size"), _ok_response()])
+    platform_process_frame(
+        store, batch_id, frames[0], client, model="m", size="1K", download_transport=FakeDownloader()
+    )
+    path = store.batches / batch_id / "manifest.json"
+    legacy = json.loads(path.read_text(encoding="utf-8"))
+    legacy.pop("batch_uuid", None)
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+
+    assert store.list_results()["pending_batches"][0]["remaining"] == [frames[1].name]
+    assert json.loads(path.read_text(encoding="utf-8")) == legacy
+    with pytest.raises(PlatformError):
+        platform_process_frame(store, batch_id, frames[1], client, model="m", size="1K", resume=True)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert UUID(saved["batch_uuid"]).version == 4
+    assert saved["completed_frames"] == [frames[0].name]
+
+    reopened = LayerProjectStore(store.project)
+    platform_process_frame(
+        reopened, batch_id, frames[1], client, model="m", size="1K", resume=True, download_transport=FakeDownloader()
+    )
+    assert client.split_calls[1]["idemKey"] == client.split_calls[2]["idemKey"]
+    assert client.uploaded == [frames[0], frames[1], frames[1]]
+    assert reopened.publish(batch_id)["status"] == "complete"
+
+
+@pytest.mark.parametrize("has_pending_request", [True, False])
+def test_unknown_legacy_submission_is_not_rekeyed_or_resubmitted(tmp_path, has_pending_request):
+    store, [frame] = _project_store(tmp_path)
+    batch_id = store.begin([str(frame)], "p")["batch_id"]
+    path = store.batches / batch_id / "manifest.json"
+    legacy = json.loads(path.read_text(encoding="utf-8"))
+    legacy.pop("batch_uuid", None)
+    if has_pending_request:
+        legacy["pending_request"] = frame.name
+    else:
+        del legacy["pending_request"]
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    client = FakePlatformClient([])
+    with pytest.raises(ValueError, match="Previous submission outcome unknown"):
+        platform_process_frame(store, batch_id, frame, client, model="m", size="1K", resume=True)
+    assert client.uploaded == []
+    assert json.loads(path.read_text(encoding="utf-8")) == legacy
 
 
 def test_platform_cutout_uploads_only_visible_frames_without_renumbering(tmp_path):
@@ -199,18 +282,52 @@ def test_platform_cutout_uploads_only_visible_frames_without_renumbering(tmp_pat
     assert result["frames"] == [p.name for p in visible]
     assert client.uploaded == visible
     assert len(client.split_calls) == 2
+    assert client.split_calls[0]["idemKey"] != client.split_calls[1]["idemKey"]
+
+
+def test_retry_uploads_one_visible_original_with_a_new_key_and_checks_the_selected_version(tmp_path):
+    store, frames = _project_store(tmp_path, count=3)
+    set_frame_hidden(store.project, frames[0].name, True)
+    client = FakePlatformClient([_ok_response() for _ in range(3)])
+
+    def process(batch, frame):
+        return platform_process_frame(
+            store, batch["batch_id"], frame, client, model="m", size="1K", download_transport=FakeDownloader()
+        )
+
+    original = store.begin(list(map(str, frames[1:])), "cutout")
+    for frame in frames[1:]:
+        process(original, frame)
+    base = store.publish(original["batch_id"])
+    target = frames[2]
+    first = store.begin([str(target)], "retry", base_result_id=base["result_id"])
+    other = store.begin([str(frames[1])], "retry", base_result_id=base["result_id"])
+    assert process(first, target)["billing"]["charged_credits"] == PNG_PRICE_QUOTE
+    updated = store.publish(first["batch_id"])
+    assert updated["frames"] == base["frames"]
+    assert updated["skipped_frames"] == [frames[0].name]
+    assert updated["source_matches"]
+    with pytest.raises(ValueError, match="selected cutout"):
+        process(other, frames[1])
+    assert client.uploaded == [*frames[1:], target]
+    assert client.split_calls[-1]["idemKey"] != client.split_calls[-2]["idemKey"]
+    assert client.split_calls[-1]["prompt"] == "cutout"
 
 
 def test_failed_split_leaves_no_frame_raw_and_cleans_temp(tmp_path):
     store, [frame] = _project_store(tmp_path)
     batch = store.begin([str(frame)], "p")
-    client = FakePlatformClient([{
-        "jobId": "1",
-        "status": "FAILED",
-        "quote": 0,
-        "layers": [],
-        "error": {"message": "上游参数拒绝（已全额退还）"},
-    }])
+    client = FakePlatformClient(
+        [
+            {
+                "jobId": "1",
+                "status": "FAILED",
+                "quote": 0,
+                "layers": [],
+                "error": {"message": "上游参数拒绝（已全额退还）"},
+            }
+        ]
+    )
 
     with pytest.raises(PlatformLayerSplitError, match="已全额退还"):
         platform_process_frame(store, batch["batch_id"], frame, client, model="m", size="1K", sleep=lambda _: None)
@@ -225,11 +342,13 @@ def test_failed_split_leaves_no_frame_raw_and_cleans_temp(tmp_path):
 
 def test_timeout_retries_reuse_same_idem_key_and_replay_after_submitting(tmp_path):
     frame = _make_source_frame(tmp_path / "frame.png")
-    client = FakePlatformClient([
-        TimeoutError("read timed out"),
-        {"jobId": "7", "status": "SUBMITTING", "quote": 60, "layers": []},
-        _ok_response(quote=61),
-    ])
+    client = FakePlatformClient(
+        [
+            TimeoutError("read timed out"),
+            {"jobId": "7", "status": "SUBMITTING", "quote": 60, "layers": []},
+            _ok_response(quote=61),
+        ]
+    )
     out_dir = tmp_path / "out"
 
     result = platform_split_frame(
@@ -309,13 +428,25 @@ def test_platform_process_frame_duplicate_and_sha_mismatch_rejected(tmp_path):
     client = FakePlatformClient([_ok_response()])
 
     platform_process_frame(
-        store, batch["batch_id"], frame1, client, model="m", size="1K",
-        download_transport=FakeDownloader(), sleep=lambda _: None,
+        store,
+        batch["batch_id"],
+        frame1,
+        client,
+        model="m",
+        size="1K",
+        download_transport=FakeDownloader(),
+        sleep=lambda _: None,
     )
     with pytest.raises(ValueError):
         platform_process_frame(
-            store, batch["batch_id"], frame1, client, model="m", size="1K",
-            download_transport=FakeDownloader(), sleep=lambda _: None,
+            store,
+            batch["batch_id"],
+            frame1,
+            client,
+            model="m",
+            size="1K",
+            download_transport=FakeDownloader(),
+            sleep=lambda _: None,
         )
 
     # 内容被改动（对批次内下一张未完成帧做哈希校验）
@@ -332,27 +463,28 @@ def test_platform_process_frame_resume_fingerprint_guard(tmp_path):
     client = FakePlatformClient([_ok_response()])
 
     with pytest.raises(ValueError, match="Refresh before resuming"):
-        platform_process_frame(
-            store, batch["batch_id"], frame1, client, model="m", size="1K", resume=True
-        )
+        platform_process_frame(store, batch["batch_id"], frame1, client, model="m", size="1K", resume=True)
     assert client.split_calls == []
 
 
 def test_platform_process_frame_timeout_keeps_unknown_pending_request(tmp_path):
-    from backend.platform.client import PlatformError
-
     store, [frame] = _project_store(tmp_path)
     batch = store.begin([str(frame)], "p")
     # SUBMISSION_UNKNOWN 服务端明确未确认结果 -> 不能视为已退款，不可盲目重试
-    client = FakePlatformClient([{
-        "jobId": "88", "status": "SUBMISSION_UNKNOWN", "quote": 60, "layers": [],
-        "error": {"message": "上游状态未确认"},
-    }])
+    client = FakePlatformClient(
+        [
+            {
+                "jobId": "88",
+                "status": "SUBMISSION_UNKNOWN",
+                "quote": 60,
+                "layers": [],
+                "error": {"message": "上游状态未确认"},
+            }
+        ]
+    )
 
     with pytest.raises(PlatformLayerSplitError, match="结果未知"):
-        platform_process_frame(
-            store, batch["batch_id"], frame, client, model="m", size="1K", sleep=lambda _: None
-        )
+        platform_process_frame(store, batch["batch_id"], frame, client, model="m", size="1K", sleep=lambda _: None)
 
     raw = store.batches / batch["batch_id"]
     manifest = json.loads((raw / "manifest.json").read_text(encoding="utf-8"))
@@ -368,16 +500,24 @@ def test_platform_process_frame_timeout_keeps_unknown_pending_request(tmp_path):
     # 4xx 明确拒绝则允许修正后重试（清掉 pending_request）
     store2, [frame2] = _project_store(tmp_path, project_name="proj2")
     batch2 = store2.begin([str(frame2)], "p")
-    client2 = FakePlatformClient([
-        PlatformError(400, "INVALID_PARAM", "bad size"),
-        _ok_response(quote=55),
-    ])
+    client2 = FakePlatformClient(
+        [
+            PlatformError(400, "INVALID_PARAM", "bad size"),
+            _ok_response(quote=55),
+        ]
+    )
     with pytest.raises(PlatformError):
         platform_process_frame(store2, batch2["batch_id"], frame2, client2, model="m", size="1K")
     assert store2.list_results()["pending_batches"][0]["unknown_frame"] is None
     retried = platform_process_frame(
-        store2, batch2["batch_id"], frame2, client2, model="m", size="1K",
-        download_transport=FakeDownloader(), sleep=lambda _: None,
+        store2,
+        batch2["batch_id"],
+        frame2,
+        client2,
+        model="m",
+        size="1K",
+        download_transport=FakeDownloader(),
+        sleep=lambda _: None,
     )
     assert retried["billing"]["settled_credits"] == 55
 
@@ -391,7 +531,9 @@ def test_platform_process_frame_local_only_reuses_saved_raw_without_recharge(tmp
 
     # 未产生本地图层前 local_only 拒绝
     with pytest.raises(ValueError, match="Saved layers unavailable"):
-        platform_process_frame(store, batch["batch_id"], frame1, FakePlatformClient([]), model="m", size="1K", local_only=True)
+        platform_process_frame(
+            store, batch["batch_id"], frame1, FakePlatformClient([]), model="m", size="1K", local_only=True
+        )
 
     # 模拟原始图层已落盘、但 restore 阶段崩溃
     real_restore = mod.restore_layers
@@ -407,8 +549,14 @@ def test_platform_process_frame_local_only_reuses_saved_raw_without_recharge(tmp
     client = FakePlatformClient([_ok_response(quote=65)])
     with pytest.raises(RuntimeError, match="simulated crash"):
         platform_process_frame(
-            store, batch["batch_id"], frame1, client, model="m", size="1K",
-            download_transport=FakeDownloader(), sleep=lambda _: None,
+            store,
+            batch["batch_id"],
+            frame1,
+            client,
+            model="m",
+            size="1K",
+            download_transport=FakeDownloader(),
+            sleep=lambda _: None,
         )
     assert (raw / "frame_001" / "request.json").is_file()
     listed = store.list_results()["pending_batches"][0]
@@ -418,8 +566,15 @@ def test_platform_process_frame_local_only_reuses_saved_raw_without_recharge(tmp
 
     # local_only 本地重还原：不再上传、不再发起拆层请求、不再计费
     reused = platform_process_frame(
-        store, batch["batch_id"], frame1, client, model="m", size="1K",
-        local_only=True, box_only=True, download_transport=FakeDownloader(),
+        store,
+        batch["batch_id"],
+        frame1,
+        client,
+        model="m",
+        size="1K",
+        local_only=True,
+        box_only=True,
+        download_transport=FakeDownloader(),
     )
     assert reused["billing"] == {"source": "platform", "settled_credits": 0, "charged_credits": 0}
     assert len(client.split_calls) == 1

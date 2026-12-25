@@ -212,6 +212,7 @@ import { useAICreationStore, type RecentGenerationFilter } from '@/stores/aiCrea
 import { useSeedanceStore } from '@/stores/seedance';
 import { useSeedreamStore } from '@/stores/seedream';
 import { api } from '@/api';
+import { platformReady, session } from '@/region';
 import type { SourceMedia } from '@/types';
 import Button from '@/components/common/Button.vue';
 import SourceMediaCard from './SourceMediaCard.vue';
@@ -247,9 +248,14 @@ let localMediaLoadId = 0;
 
 const mediaEntries = computed(() => {
   const filter = workspace.recentFilter;
-  const localEntries = localMedia.value.filter(item => item.kind === filter).map(item => ({
-    kind: 'local' as const, key: `local:${item.id}`, createdAt: item.imported_at, item,
-  }));
+  // Prefer the full generation card whenever this account can see the batch or task.
+  const history = filter === 'image' ? seedream.batches : seedance.tasks;
+  const generatedIds = new Set(history.map(item => item.local_id));
+  const localEntries = localMedia.value
+    .filter(item => item.kind === filter && (!item.generated_id || !generatedIds.has(item.generated_id)))
+    .map(item => ({
+      kind: 'local' as const, key: `local:${item.id}`, createdAt: item.imported_at, item,
+    }));
   const generatedEntries = filter === 'image'
     ? imageGroups.value.map(group => ({
       kind: 'image' as const, key: `image:${group.key}`, createdAt: group.items[0].created_at, group,
@@ -266,6 +272,12 @@ const loading = computed(() => loadingLocalMedia.value || (workspace.recentFilte
 const error = computed(() => workspace.recentFilter === 'image' ? seedream.error : seedance.error);
 
 onMounted(() => Promise.all([loadCurrent(), loadLocalMedia()]));
+// Include downloads completed since the last scan when the account changes.
+watch(session, loadLocalMedia);
+watch(platformReady, ready => {
+  // A session change invalidates in-flight lists. Reload after account or guest sync.
+  if (ready !== false) void loadCurrent();
+});
 watch(() => workspace.recentFilter, () => {
   expandedPromptKeys.value = new Set();
   return loadCurrent();

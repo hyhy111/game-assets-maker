@@ -16,7 +16,8 @@ from src.agent_tools.discovery import DEFAULT_CONTROL_PORT, control_endpoint_pat
 
 class ReusableTCPServer(ThreadingMixIn, TCPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows reuse can bind a second GAM to a live listener instead of triggering discovery.
+    allow_reuse_address = sys.platform != "win32"
 
 
 class AgentControlHandler(BaseHTTPRequestHandler):

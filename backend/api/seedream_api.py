@@ -25,6 +25,7 @@ from backend.image_layout import (
     delete_edit_source,
     delete_generation_layout,
     edit_source_path,
+    layout_path,
     write_generation_layout,
 )
 from backend.platform.client import PlatformClient, PlatformError, PlatformUnauthorizedError
@@ -44,6 +45,7 @@ from backend.seedream.restore import restore_layers
 from backend.seedream.validation import _ALLOWED_RATIOS, ValidationError, validate_request
 from src.utils.ai_cache_paths import ai_pic_cache_root
 from src.utils.app_config import load_app_config, save_app_config
+from src.utils.ark_provider import api_key_provider, configured_api_keys, provider_api_key
 from src.utils.storage_locations import StorageLocations
 from src.utils.system_paths import open_directory
 
@@ -202,7 +204,7 @@ class SeedreamAPI:
             if source == PLATFORM_SOURCE:
                 self._require_platform()
                 return self._split_layer_platform(request_data)
-            api_key = self._require_api_key()
+            config = self._require_api_key()
             request = LayerSplitRequest.from_dict(request_data)
             image_path = Path(str(request_data.get("image_path") or ""))
             if not image_path.is_file():
@@ -211,7 +213,7 @@ class SeedreamAPI:
             if not out_dir:
                 raise ValidationError("out_dir", "OUTPUT_REQUIRED", "Output directory is required")
             _, width, height = read_image_metadata(image_path)
-            client = self._new_client(api_key)
+            client = self._new_client(config)
             result = submit_layer_split(client, request, image_path.read_bytes(), width=width, height=height)
             summary = save_split_result(result, out_dir)
             settled = layer_split_credits(result.usage["input_images"], result.pixel_counts)
@@ -238,7 +240,9 @@ class SeedreamAPI:
                 or not all(isinstance(path, str) for path in frame_paths)
             ):
                 raise ValueError("Project path and frame paths are required")
-            data = LayerProjectStore(project_path).begin(frame_paths, prompt)
+            data = LayerProjectStore(project_path).begin(
+                frame_paths, prompt, base_result_id=request_data.get("base_result_id")
+            )
             return {"success": True, "data": data}
         except Exception as error:
             return self._error_response(error)
@@ -565,26 +569,43 @@ class SeedreamAPI:
                 shutil.copy2(source, backup)
             temporary = source.with_name(f".{source.name}.resize.tmp")
             save_options = {"quality": 95} if image_format.upper() in {"JPEG", "JPG"} else {}
-            canvas.save(temporary, format=image_format, **save_options)
-            os.replace(temporary, source)
-
-            generation_layout = write_generation_layout(
-                source,
-                {
-                    "source_width": width,
-                    "source_height": height,
-                    "measured_top": top,
-                    "measured_bottom": bottom,
-                    "measured_height": measured_height,
-                    "target_height": target_height,
-                    "character_height_ratio": target_height / height,
-                    "bottom_distance": bottom_distance,
-                    "bottom_margin_ratio": bottom_distance / height,
-                    "scale": scale,
-                },
-                width=width,
-                height=height,
-            )
+            # The editor and copied video inputs need the unscaled canvas for subsequent edits.
+            edit_source = edit_source_path(source)
+            edit_temp = edit_source.with_name(f".{edit_source.name}.tmp")
+            new_layout = not layout_path(source).exists()
+            new_source = not edit_source.exists()
+            try:
+                canvas.save(temporary, format=image_format, **save_options)
+                working.save(edit_temp, format="PNG")
+                generation_layout = write_generation_layout(
+                    source,
+                    {
+                        "source_width": width,
+                        "source_height": height,
+                        "measured_top": top,
+                        "measured_bottom": bottom,
+                        "measured_height": measured_height,
+                        "target_height": target_height,
+                        "character_height_ratio": target_height / height,
+                        "bottom_distance": bottom_distance,
+                        "bottom_margin_ratio": bottom_distance / height,
+                        "scale": scale,
+                    },
+                    width=width,
+                    height=height,
+                )
+                os.replace(edit_temp, edit_source)
+                os.replace(temporary, source)
+            except OSError:
+                # A locked image on Windows must not leave a new layout on the untouched candidate.
+                if new_layout:
+                    delete_generation_layout(source)
+                if new_source:
+                    delete_edit_source(source)
+                raise
+            finally:
+                edit_temp.unlink(missing_ok=True)
+                temporary.unlink(missing_ok=True)
 
             return {
                 "success": True,
@@ -860,11 +881,12 @@ class SeedreamAPI:
             # No manager yet: the next _ensure_manager reads the fresh config.
             return
         config = load_app_config()["seedance"]
-        self._manager.update_client(self._new_client(config["api_key"]))
+        self._manager.update_client(self._new_client(config))
 
-    def _new_client(self, api_key: str) -> ArkClient:
+    def _new_client(self, config: dict[str, Any]) -> ArkClient:
+        api_key = provider_api_key(config)
         if self._client_factory is ArkClient:
-            return ArkClient(api_key, audit=ArkAudit())
+            return ArkClient(api_key, provider=api_key_provider(config), audit=ArkAudit())
         return self._client_factory(api_key)
 
     def _ensure_manager(self) -> SeedreamBatchManager:
@@ -879,7 +901,7 @@ class SeedreamAPI:
             repository = BatchRepository(cache_root, account=self._account, domestic=self._domestic)
             platform = self._build_platform_images()
             self._manager = SeedreamBatchManager(
-                self._new_client(config["api_key"]),
+                self._new_client(config),
                 repository,
                 ImageDownloader(
                     repository,
@@ -926,7 +948,9 @@ class SeedreamAPI:
         return self._platform_config
 
     def _decorate_batch(self, batch: dict[str, Any]) -> dict[str, Any]:
-        decorated = self._redact_value(deepcopy(batch), self._configured_api_key())
+        decorated = deepcopy(batch)
+        for key in configured_api_keys(load_app_config()["seedance"]):
+            decorated = self._redact_value(decorated, key)
         local_id = decorated.get("local_id")
         if not isinstance(local_id, str):
             return decorated
@@ -947,6 +971,8 @@ class SeedreamAPI:
                     attempt["can_open_directory"] = source.is_file()
                     if attempt["can_open_directory"]:
                         attempt["absolute_path"] = str(source.resolve())
+                        if attempt.get("generation_layout"):
+                            attempt["image_url"] += f"?edited={source.stat().st_mtime_ns}"
                     attempt["has_original_backup"] = backup.is_file()
                 except (OSError, TypeError, ValueError):
                     attempt["has_original_backup"] = False
@@ -990,11 +1016,11 @@ class SeedreamAPI:
             + " }));"
         )
 
-    def _require_api_key(self) -> str:
-        api_key = load_app_config()["seedance"].get("api_key")
-        if not isinstance(api_key, str) or not api_key:
+    def _require_api_key(self) -> dict[str, Any]:
+        config = load_app_config()["seedance"]
+        if not provider_api_key(config):
             raise ValidationError("api_key", "API_KEY_NOT_CONFIGURED", "Configure an API key before continuing")
-        return api_key
+        return config
 
     def _error_response(self, error: Exception) -> dict[str, Any]:
         if isinstance(error, ValidationError):
@@ -1018,7 +1044,10 @@ class SeedreamAPI:
 
         token = self._platform_config.snapshot()[1] if self._platform_config else None
         error_id = record_exception(
-            "seedream", error, secrets=(self._configured_api_key(), token), code=error_data["code"]
+            "seedream",
+            error,
+            secrets=(*configured_api_keys(load_app_config()["seedance"]), token),
+            code=error_data["code"],
         )
         if error_data["message"] == "Unable to complete Seedream request":
             error_data["error_id"] = error_id
@@ -1027,15 +1056,9 @@ class SeedreamAPI:
 
     @staticmethod
     def _safe_text(message: str) -> str:
-        api_key = SeedreamAPI._configured_api_key()
-        if api_key and api_key in message:
+        if any(key in message for key in configured_api_keys(load_app_config()["seedance"])):
             return "Unable to complete Seedream request"
         return message
-
-    @staticmethod
-    def _configured_api_key() -> str:
-        api_key = load_app_config()["seedance"].get("api_key")
-        return api_key if isinstance(api_key, str) else ""
 
     @staticmethod
     def _active_window() -> Any | None:

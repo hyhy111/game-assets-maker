@@ -3,8 +3,9 @@
     <div class="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
       <slot />
     </div>
+    <!-- Match the player's bottom padding and border rounding at fractional display scales. -->
     <div
-      class="shrink-0 space-y-3 border-t border-dark-border p-4"
+      class="flex shrink-0 flex-col gap-3 border-y border-t-dark-border border-b-transparent px-4 pt-4 pb-7 [&_button.w-full]:h-10"
       data-test="step-actions"
     >
       <template v-if="process.isProcessing">

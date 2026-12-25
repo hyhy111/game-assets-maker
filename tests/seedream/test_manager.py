@@ -156,6 +156,26 @@ def test_in_flight_attempt_keeps_original_client_after_update(tmp_path):
     assert new_transport.calls[0][2]["Authorization"] == "Bearer new-key"
 
 
+def test_pending_images_keep_the_provider_selected_at_batch_creation(tmp_path, monkeypatch):
+    from backend.seedream.client import ArkClient
+
+    original = FakeTransport(_ok_response())
+    replacement = FakeTransport(_ok_response())
+    manager = _make_manager(tmp_path, original)
+    pending = []
+    monkeypatch.setattr(manager, "_run_attempt_async", lambda *args: pending.append(args))
+    manager.create_batch(SeedreamRequest(prompt="hero", count=2))
+    manager.update_client(ArkClient("other-key", provider="byteplus", transport=replacement))
+    other = manager.create_batch(SeedreamRequest(prompt="hero"))
+    assert other["request"]["model_id"] == "dola-seedream-5-0-pro-260628"
+    assert other["request"]["model"] == "pro"
+    for args in pending:
+        manager._run_attempt(*args)
+    assert len(original.calls) == 2
+    assert len(replacement.calls) == 1
+    assert json.loads(replacement.calls[0][3])["model"] == other["request"]["model_id"]
+
+
 def test_manager_success_persists_response_then_downloads_then_succeeds(tmp_path):
     transport = FakeTransport(_ok_response())
     manager = _make_manager(tmp_path, transport)

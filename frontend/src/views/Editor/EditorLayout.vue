@@ -13,7 +13,7 @@
           v-if="projectStore.currentProject && paramsLoaded"
           :preview-unavailable="previewUnavailable"
           v-bind="currentStep === 2 ? { hiddenFrames, visibilityUpdating, visibleFrameCount: playerStore.comparison?.original.length ?? playerStore.frames.length } : {}"
-          @cloud-busy="cloudBusy = $event"
+          @cloud-busy="setCloudBusy"
           @reset-post-processing="openPostProcessingReset()"
           @undo-post-processing="openPostProcessingReset('last')"
         />
@@ -436,6 +436,13 @@ const previewMessage = computed(() => {
 const timelineFrameCount = ref(0);
 const visibilityUpdating = ref(false);
 const cloudBusy = ref(false);
+let cloudRetryFrame: string | undefined;
+
+function setCloudBusy(busy: boolean, retryFrame?: string) {
+  cloudBusy.value = busy;
+  cloudRetryFrame = retryFrame;
+}
+
 let frameLoadRequestId = 0;
 const frameEditor = ref<{ projectId: string; filename: string; imageUrl: string; originalImageUrl: string; initialRestoreUnsupported: boolean; revision: string; step: number } | null>(null);
 const frameEditorLoading = ref(false);
@@ -673,7 +680,7 @@ watch([currentStep, currentProject], async ([step]) => {
   if (!currentProject.value) return;
   if (frameEditor.value?.projectId === currentProject.value.id && frameEditor.value.step === step) return;
   const projectId = currentProject.value.id;
-  const loaded = await loadFramesForStep(step);
+  const loaded = await loadFramesForStep(step, step === 2 ? cloudRetryFrame : undefined);
   if (loaded && paramsLoaded.value && currentProject.value?.id === projectId && currentStep.value === step) signalEditorReady();
 }, { immediate: true, deep: true });
 
@@ -688,7 +695,7 @@ async function retryPreview() {
   if (await loadFramesForStep(currentStep.value)) signalEditorReady();
 }
 
-async function loadFramesForStep(step: number) {
+async function loadFramesForStep(step: number, preferredFilename?: string) {
   const project = currentProject.value;
   if (!project) return false;
 
@@ -784,6 +791,10 @@ async function loadFramesForStep(step: number) {
       // For Step 2 and 3, play the entire sequence loop correctly
       // Response frames are already sequential from output dir
       playerStore.setPlaybackRange(0, frames.length - 1, 1);
+      if (preferredFilename) {
+        const index = frames.findIndex(frame => frame.filename === preferredFilename);
+        if (index >= 0) playerStore.goToFrame(index);
+      }
     }
     return isCurrentRequest();
   } catch (e) {

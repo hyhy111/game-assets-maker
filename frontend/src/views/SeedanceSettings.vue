@@ -75,19 +75,34 @@
           :title="t('seedance.settings.apiKey')"
           :description="t('seedance.settings.apiKeyDescription')"
         >
-          <div class="flex items-center gap-2 text-sm">
+          <label class="block text-sm text-gray-300">
+            {{ t('seedance.settings.apiKeyProvider') }}
+            <Select
+              v-model="draft.api_key_provider"
+              class="mt-2"
+              :options="providerOptions"
+              :disabled="saving || clearingKey"
+              :aria-label="t('seedance.settings.apiKeyProvider')"
+              data-test="api-key-provider"
+            />
+          </label>
+          <p class="mt-2 text-xs leading-5 text-[var(--seedance-muted)]">
+            {{ t('seedance.settings.apiKeyProviderHint') }}
+          </p>
+          <div class="mt-4 flex items-center gap-2 text-sm">
             <span
               class="h-2 w-2 rounded-full"
-              :class="settings.api_key_configured ? 'bg-success' : 'bg-gray-500'"
+              :class="providerConfigured ? 'bg-success' : 'bg-gray-500'"
             />
-            <span :class="settings.api_key_configured ? 'text-success' : 'text-gray-400'">
-              {{ settings.api_key_configured ? t('seedance.settings.apiKeyConfigured') : t('seedance.ui.keyNotConfigured') }}
+            <span :class="providerConfigured ? 'text-success' : 'text-gray-400'">
+              {{ providerConfigured ? t('seedance.settings.apiKeyConfigured') : t('seedance.ui.keyNotConfigured') }}
             </span>
           </div>
           <input
             v-model="apiKey"
             type="password"
             autocomplete="new-password"
+            :disabled="saving || clearingKey"
             class="seedance-control mt-4"
             :placeholder="t('seedance.settings.apiKeyHint')"
           >
@@ -99,6 +114,7 @@
               type="button"
               variant="secondary"
               :loading="connectionLoading"
+              :disabled="saving || clearingKey"
               @click="testConnection"
             >
               {{ t('seedance.settings.testConnection') }}
@@ -106,6 +122,7 @@
             <Button
               type="button"
               variant="danger"
+              :disabled="saving || !providerConfigured"
               @click="openClearConfirmation"
             >
               {{ t('seedance.ui.clearKey') }}
@@ -463,7 +480,7 @@
           id="clear-key-title"
           class="text-lg font-semibold text-white"
         >
-          {{ t('seedance.settings.clearKeyTitle') }}
+          {{ t('seedance.settings.clearKeyTitle') }} · {{ providerOptions.find(option => option.value === draft.api_key_provider)?.label }}
         </h2>
         <p
           id="clear-key-description"
@@ -685,6 +702,8 @@ import ProjectPreviewCleanup from '@/components/settings/ProjectPreviewCleanup.v
 import SeedancePageBar from '@/components/seedance/SeedancePageBar.vue';
 import SeedancePanel from '@/components/seedance/SeedancePanel.vue';
 import { trapModalTab } from '@/modal-focus';
+import { currentRegion } from '@/region';
+import { customKeyModelOptions } from '@/custom-key-models';
 import { storageRootForSelection } from '@/storage-paths';
 import { correctDuration, correctResolution, DURATION_OPTIONS, formatBytes, MODEL_RESOLUTIONS, validationIssueForApiError } from '@/seedance-ui';
 import {
@@ -701,6 +720,7 @@ import { useProjectStore } from '@/stores/project';
 import { useSeedanceStore } from '@/stores/seedance';
 import { useSeedreamStore } from '@/stores/seedream';
 import type {
+  ApiKeyProvider,
   ProcessingSettings,
   SeedanceSettings,
   SeedreamSettings,
@@ -726,6 +746,7 @@ const leaveModalRoot = ref<HTMLElement | null>(null);
 const savedSnapshot = ref('');
 const pendingRoute = ref('');
 const connectionLoading = ref(false);
+let connectionRevision = 0;
 const saving = ref(false);
 const auditSaving = ref(false);
 const auditError = ref('');
@@ -756,7 +777,9 @@ const seedreamDraft = reactive<SeedreamSettings>({
   default_resolution: '2K',
   default_ratio: '16:9',
 });
-const draft = reactive<Omit<SeedanceSettings, 'api_key_configured' | 'retention_days' | 'last_cleanup_at' | 'default_priority' | 'default_expires_after'>>({
+type SeedanceDraft = Omit<SeedanceSettings, 'api_key_configured' | 'configured_providers' | 'retention_days' | 'last_cleanup_at' | 'default_priority' | 'default_expires_after'>;
+const draft = reactive<SeedanceDraft & { api_key_provider: ApiKeyProvider }>({
+  api_key_provider: 'volcengine',
   cache_dir: '',
   default_model: 'mini',
   default_resolution: '720p',
@@ -776,8 +799,19 @@ const migrationProgress = ref<StorageMigrationProgress | null>(null);
 const executingMigration = ref(false);
 const restartRequired = ref(false);
 const settings = computed(() => store.settings);
+const providerOptions = computed(() => [
+  { value: 'volcengine', label: t('seedance.settings.volcengine') },
+  { value: 'byteplus', label: t('seedance.settings.byteplus') },
+]);
+const providerConfigured = computed(() => {
+  const saved = settings.value;
+  if (!saved) return false;
+  return saved.configured_providers?.includes(draft.api_key_provider)
+    ?? (saved.api_key_configured && (saved.api_key_provider ?? 'volcengine') === draft.api_key_provider);
+});
 const settingsReady = computed(() => Boolean(
   store.settings
+  && !clearingKey.value
   && seedanceSettingsLoaded.value
   && seedreamStore.settings
   && configStore.config
@@ -785,11 +819,11 @@ const settingsReady = computed(() => Boolean(
   && !configStore.error
 ));
 const supported = computed(() => MODEL_RESOLUTIONS[draft.default_model]);
-const seedanceModelOptions = computed(() => [
+const seedanceModelOptions = computed(() => customKeyModelOptions(draft.api_key_provider, [
   { value: 'standard', label: t('seedance.models.standard') },
   { value: 'fast', label: t('seedance.models.fast') },
   { value: 'mini', label: t('seedance.models.mini') },
-]);
+]));
 const seedanceResolutionOptions = computed(() => supported.value.map(value => ({ value, label: value })));
 const seedanceRatioOptions = computed(() => [
   { value: 'adaptive', label: t('seedance.create.adaptive') },
@@ -800,11 +834,11 @@ const seedanceRatioOptions = computed(() => [
 const seedanceDurationOptions = computed(() => DURATION_OPTIONS.map(value => ({ value, label: t('seedance.ui.seconds', { value }) })));
 const seedreamAllowedRatios = ALLOWED_RATIOS;
 const seedreamSupportedResolutions = computed(() => SEEDREAM_MODEL_RESOLUTIONS[seedreamDraft.default_model]);
-const seedreamModelOptions = computed(() => [
+const seedreamModelOptions = computed(() => customKeyModelOptions(draft.api_key_provider, [
   ...(SEEDREAM_55_ENABLED ? [{ value: SEEDREAM_55, label: t('seedream.models.seedream55') }] : []),
   { value: 'pro', label: t('seedream.models.pro') },
   { value: 'flash', label: t('seedream.models.flash') },
-]);
+]));
 const seedreamResolutionOptions = computed(() => seedreamSupportedResolutions.value.map(value => ({ value, label: value })));
 const seedreamRatioOptions = computed(() => seedreamAllowedRatios.map(value => ({ value, label: value })));
 const seedreamCountOptions = computed(() => allowedCounts.map(value => ({ value, label: String(value) })));
@@ -871,10 +905,7 @@ onMounted(async () => {
     storageDraft.project_dir = storageResult.settings.project_dir;
     storageDraft.cache_dir = storageResult.settings.cache_dir;
   }
-  if (store.settings) {
-    Object.assign(draft, store.settings);
-    draft.default_duration = correctDuration(draft.default_duration);
-  }
+  if (store.settings) syncSeedanceDraft(store.settings);
   if (configStore.config) syncAppDraft(configStore.config);
   if (seedreamStore.settings) Object.assign(seedreamDraft, seedreamStore.settings);
   markSettingsSaved();
@@ -884,10 +915,19 @@ onMounted(async () => {
   }
 });
 
+function syncSeedanceDraft(value: SeedanceSettings) {
+  const { api_key_configured, configured_providers, ...defaults } = value;
+  // Legacy keys always belong to Volcengine. Region only suggests a first provider.
+  const provider = defaults.api_key_provider ?? (api_key_configured ? 'volcengine' : configured_providers?.[0])
+    ?? (currentRegion.value === 'US' ? 'byteplus' : 'volcengine');
+  Object.assign(draft, defaults, { api_key_provider: provider });
+  draft.default_duration = correctDuration(draft.default_duration);
+  if (configStore.config) configStore.config.seedance = value;
+}
+
 watch(settings, (value) => {
   if (value) {
-    Object.assign(draft, value);
-    draft.default_duration = correctDuration(draft.default_duration);
+    syncSeedanceDraft(value);
     // Fallback while the storage endpoint is unavailable: keep the cache
     // directory draft aligned with the Seedance settings.
     if (!storageSettings.value) storageDraft.cache_dir = value.cache_dir;
@@ -1013,16 +1053,29 @@ async function selectStorageDirectory(field: 'project_dir' | 'cache_dir') {
   storageDraft[field] = storageRootForSelection(path, field === 'project_dir' ? 'project' : 'cache', currentRoot);
 }
 
+watch(() => draft.api_key_provider, () => {
+  apiKey.value = '';
+}, { flush: 'sync' });
+
+function resetConnection() {
+  connectionRevision++;
+  connectionResult.value = '';
+  connectionLoading.value = false;
+}
+
+watch([() => draft.api_key_provider, apiKey], resetConnection, { flush: 'sync' });
+
 async function testConnection() {
+  const revision = ++connectionRevision;
   connectionLoading.value = true;
   try {
-    const result = await store.testConnection(apiKey.value);
-    if (!result) return;
+    const result = await store.testConnection(apiKey.value, draft.api_key_provider);
+    if (!result || revision !== connectionRevision) return;
     connectionResult.value = result.success
       ? t('seedance.ui.connectionOk')
       : `${result.error.code}: ${result.error.message}`;
   } finally {
-    connectionLoading.value = false;
+    if (revision === connectionRevision) connectionLoading.value = false;
   }
 }
 
@@ -1049,10 +1102,11 @@ function onClearKeydown(event: KeyboardEvent) {
 
 async function clearKey() {
   clearingKey.value = true;
-  const saved = await store.saveSettings({ api_key: null });
+  const saved = await store.saveSettings({ api_key_provider: draft.api_key_provider, api_key: null });
   clearingKey.value = false;
   if (saved) {
     apiKey.value = '';
+    resetConnection();
     closeClearConfirmation();
     saveFeedback.value = t('seedance.settings.saved');
   }
@@ -1126,7 +1180,7 @@ async function setArkAuditEnabled(enabled: boolean) {
 
 async function savePlain() {
   const appSaved = await configStore.saveConfig({ ...appDraft, processing: { ...processingDraft } });
-  const update = { ...draft, ...(apiKey.value ? { api_key: apiKey.value } : {}) };
+  const update = { ...draft, ...(apiKey.value.trim() ? { api_key: apiKey.value.trim() } : {}) };
   const seedanceSaved = appSaved ? await store.saveSettings(update) : null;
   const seedreamSaved = seedanceSaved ? await seedreamStore.saveSettings({ ...seedreamDraft }) : null;
   if (seedreamSaved) {
@@ -1150,7 +1204,7 @@ async function saveWithMigrationCheck() {
     seedance: {
       ...draft,
       cache_dir: storageDraft.cache_dir,
-      ...(apiKey.value ? { api_key: apiKey.value } : {}),
+      ...(apiKey.value.trim() ? { api_key: apiKey.value.trim() } : {}),
     },
     seedream: { ...seedreamDraft },
   };
@@ -1160,12 +1214,8 @@ async function saveWithMigrationCheck() {
     return false;
   }
   if (!result.migration_required) {
-    // Plain save (equivalent path spellings): no migration to fail, so rebuild
-    // the Seedance manager for a newly entered key like the normal flow does.
-    if (apiKey.value) {
-      const keySaved = await store.saveSettings({ api_key: apiKey.value });
-      if (!keySaved) return false;
-    }
+    // Equivalent paths save immediately. Refresh the active provider and key status.
+    if (!await store.loadSettings()) return false;
     apiKey.value = '';
     // The storage endpoint persisted the app-level keys too; mirror the
     // processing defaults so the editor picks them up without a reload.

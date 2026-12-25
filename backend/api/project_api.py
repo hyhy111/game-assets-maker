@@ -222,17 +222,28 @@ class ProjectAPI:
         return steps
 
     def create_project(
-        self, role: str, action: str, video_path: str = "", frame_interval: int = 1, *, copy_video: bool = False
+        self,
+        role: str,
+        action: str,
+        video_path: str = "",
+        frame_interval: int = 1,
+        *,
+        copy_video: bool = False,
+        strict_names: bool = False,
     ) -> dict[str, Any]:
         """Create a new action project under a role."""
         # Backward compatibility with the old signature: (name, video_path, frame_interval)
-        if isinstance(video_path, int):
+        if isinstance(video_path, int) and not strict_names:
             video_path = action
             action = role
             role = UNKNOWN_ROLE
 
-        safe_role = self._validate_rename_name(role) if copy_video else sanitize_segment(role, UNKNOWN_ROLE)
-        safe_action = self._validate_rename_name(action) if copy_video else self._sanitize_name(action)
+        if strict_names or copy_video:
+            safe_role = self._validate_rename_name(role)
+            safe_action = self._validate_rename_name(action)
+        else:
+            safe_role = sanitize_segment(role, UNKNOWN_ROLE)
+            safe_action = self._sanitize_name(action)
         project_id = make_project_id(safe_role, safe_action)
 
         # Check for duplicate action in the same role (case-insensitive)

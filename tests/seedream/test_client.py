@@ -49,6 +49,31 @@ def _error_response_with_headers(
     return HttpResponse(status, headers, json.dumps(body).encode("utf-8"))
 
 
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("seedream-5.5", "dola-seedream-5-5-261028"),
+        ("pro", "dola-seedream-5-0-pro-260628"),
+        ("flash", "dola-seedream-5-0-flash-260915"),
+    ],
+)
+def test_byteplus_images_use_the_matching_model_and_preserve_options(model, expected):
+    from backend.seedream.client import ArkClient
+
+    transport = FakeTransport(_ok_response())
+    client = ArkClient("ap-key", provider="byteplus", transport=transport)
+    payload = build_api_payload(
+        SeedreamRequest(prompt="hero", model=model, transparent_background=model == "seedream-5.5")
+    )
+    client.generate_image(payload)
+    method, url, headers, body, _ = transport.calls[0]
+    assert method == "POST"
+    assert url == "https://ark.ap-southeast.bytepluses.com/api/v3/images/generations"
+    assert headers["Authorization"] == "Bearer ap-key"
+    assert json.loads(body) == {**payload, "model": expected}
+    assert payload["model"].startswith("doubao-")
+
+
 def test_client_sends_correct_request_body_and_headers():
     transport = FakeTransport(_ok_response())
     from backend.seedream.client import ArkClient

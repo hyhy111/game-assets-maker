@@ -19,9 +19,9 @@ STEP_EXPLANATIONS: dict[int, dict[str, Any]] = {
             },
             {
                 "name": "start_frame",
-                "effect": "从零开始的首个提取帧索引。",
-                "default": 0,
-                "recommended": "默认值：0",
+                "effect": "CLI 抽帧跳过前 5 帧，起始帧最小为源视频零基索引 5（第 6 帧）。",
+                "default": 5,
+                "recommended": "视频至少 6 帧。默认沿用已存起点，低于 5 时从 5 开始，已有手动替换时需重新选帧。",
                 "risk": "过晚的起点会丢失动作开头。",
             },
             {

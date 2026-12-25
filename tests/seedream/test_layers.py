@@ -36,14 +36,19 @@ def _split_response() -> HttpResponse:
     return HttpResponse(200, {}, json.dumps(body).encode("utf-8"))
 
 
-def test_submit_layer_split_posts_forced_payload_and_parses_usage():
+@pytest.mark.parametrize(
+    ("provider", "expected_model"),
+    [("volcengine", "doubao-seedream-5-5-261028"), ("byteplus", "dola-seedream-5-5-261028")],
+)
+def test_submit_layer_split_posts_forced_payload_and_parses_usage(provider, expected_model):
     transport = FakeTransport(_split_response())
-    client = ArkClient("secret-key", transport=transport)
+    client = ArkClient("secret-key", transport=transport, provider=provider)
     request = LayerSplitRequest.from_dict({"prompt": "拆出角色层", "max_images": 16, "size": "2K"})
 
     result = submit_layer_split(client, request, b"frame-bytes", width=1920, height=1080)
 
     sent = json.loads(transport.calls[0][3])
+    assert sent["model"] == expected_model
     assert sent["layer_decomposition"] is True
     assert sent["layer_decomposition_options"] == {"max_images": 2}
     assert sent["size"] == "1.5K"

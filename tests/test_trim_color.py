@@ -9,6 +9,8 @@ from PIL import Image
 
 from backend.api.batch_trim_api import BatchTrimAPI
 from backend.core.color_calibration import foreground, image_palette, read_image
+from backend.seedance.models import SeedanceRequest
+from backend.seedance.repository import TaskRepository
 
 
 def animation(root, name, color, task=None):
@@ -80,6 +82,39 @@ def test_catalog_uses_project_video_deduplicates_and_excludes_hidden(tmp_path):
     with pytest.raises(ValueError, match="Reference unavailable"):
         api.colors.preview(ids[1], "1.png", options)
     assert api.colors.references(ids, "")["seeds"][0]["actions"] == ["walk"]
+
+
+def test_account_scoped_video_uses_its_generation_input_for_trim(tmp_path):
+    cache = tmp_path / "视频 cache"
+    api = BatchTrimAPI(tmp_path, video_cache=cache)
+    repository = TaskRepository(cache, account="platform:test")
+    first = tmp_path / "first.png"
+    image = Image.new("RGB", (128, 128), "green")
+    image.paste((123, 70, 85), (32, 32, 96, 96))
+    image.save(first)
+    ids = []
+    for name in ("idle", "walk"):
+        draft = repository.create_draft(SeedanceRequest(first_frame=first, source="forfuner-ai"))
+        video = repository.resolve_asset(draft.local_id, "output/video.mp4")
+        video.touch()
+        repository.update(draft.local_id, lambda row: row.output_paths.update(video="output/video.mp4"))
+        ids.append(animation(tmp_path, name, (50, 60, 70), video.parent.parent))
+
+    (seed,) = api.colors.references(ids, "")["seeds"]
+    assert seed["actions"] == ["idle", "walk"]
+    assert seed["url"].startswith("data:image/png;base64,")
+    options = {"projectIds": ids, "reference": {"kind": "seed", "projectId": ids[0], "key": seed["key"]}}
+    assert api.colors.preview(ids[1], "1.png", options)["adjusted"]
+    results = api.execute_trim({"projectIds": ids, "mode": "individual", "calibration": options})
+    assert [result["status"] for result in results] == ["success", "success"]
+
+
+@pytest.mark.parametrize("scope", ["other", ".accounts/invalid", ".accounts/" + "a" * 64 + "/extra"])
+def test_unrecognized_task_directories_are_not_trim_references(tmp_path, scope):
+    cache = tmp_path / "video cache"
+    api = BatchTrimAPI(tmp_path, video_cache=cache)
+    project = animation(tmp_path, "idle", (50, 60, 70), task(cache, f"{scope}/seed"))
+    assert not api.colors.references([project], "")["seeds"]
 
 
 @pytest.mark.parametrize("mode", ["global", "individual"])

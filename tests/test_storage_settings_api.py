@@ -89,6 +89,20 @@ def test_get_settings_reflects_custom_configured_directories(api, tmp_path: Path
 # ==================== Save: path change detection ====================
 
 
+def test_migration_preserves_domestic_key_and_commits_international_key_only_on_confirmation(api, tmp_path):
+    draft = _draft(project_dir=str(tmp_path / "new projects"))
+    draft["seedance"] = {"api_key_provider": "byteplus", "api_key": "new-ap"}
+    result = api.save_settings(draft)
+    assert result["migration_required"]
+    assert "new-ap" not in json.dumps(result)
+    assert load_app_config()["seedance"]["byteplus_api_key"] == ""
+    assert api.execute_migration(result["migration"]["token"])["success"]
+    settings = load_app_config()["seedance"]
+    assert settings["api_key_provider"] == "byteplus"
+    assert settings["byteplus_api_key"] == "new-ap"
+    assert settings["api_key"] == "secret-key"
+
+
 def test_save_with_equivalent_path_spelling_is_a_plain_save(api, storage_env: Path):
     absolute_spelling = str(storage_env / "project")
 

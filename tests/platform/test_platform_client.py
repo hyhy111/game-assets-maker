@@ -100,9 +100,7 @@ def test_post_form_upload_never_sends_authorization_orders_file_last_and_ignores
             "q-signature": "deadbeef",
         }
         data = b"\x89PNG\r\n\x1a\n" + b"payload-bytes" * 32
-        resp = UrllibTransport().post_form_upload(
-            url, fields, "file", "input.png", "image/png", data, 10.0
-        )
+        resp = UrllibTransport().post_form_upload(url, fields, "file", "input.png", "image/png", data, 10.0)
     finally:
         server.shutdown()
         server.server_close()
@@ -123,9 +121,9 @@ def test_post_form_upload_never_sends_authorization_orders_file_last_and_ignores
     raw_parts = body.split(b"--" + boundary)
     parts = [p for p in raw_parts[1:-1] if p not in (b"\r\n", b"--\r\n")]
     assert len(parts) == len(fields) + 1
-    for part, (name, value) in zip(parts[:-1], fields.items()):
+    for part, (name, value) in zip(parts[:-1], fields.items(), strict=True):
         assert f'name="{name}"\r\n'.encode() in part
-        assert not name.encode() == b"file"
+        assert name != "file"
         assert part.endswith(f"\r\n\r\n{value}\r\n".encode())
     last = parts[-1]
     assert b'name="file"; filename="input.png"\r\n' in last

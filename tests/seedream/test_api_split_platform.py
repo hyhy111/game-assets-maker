@@ -47,61 +47,73 @@ class FakeLayerHttpTransport:
         self.fg_url = "https://ark-cdn.test/fg-layer.png"
 
     def request(self, method, url, headers, body, timeout):
-        payload = json.loads(body.decode("utf-8")) if body and headers.get("Content-Type") == "application/json" else None
+        payload = (
+            json.loads(body.decode("utf-8")) if body and headers.get("Content-Type") == "application/json" else None
+        )
         self.requests.append((method, url, payload))
         if url.endswith("/app/gen/assets/cos-upload"):
             if not self.cos_mode:
                 return ajax_error(404, "COS 直传未开启")
-            return ajax_ok({
-                "assetId": "8800123",
-                "uploadUrl": "https://cos-bucket.test/",
-                "contentType": "image/png",
-                "expireSeconds": 900,
-                "fields": {
-                    "key": "gen-input/202612/1/8800123.png",
-                    "Content-Type": "image/png",
-                    "success_action_status": "200",
-                    "policy": "pol",
-                    "q-signature": "sig",
-                },
-            })
+            return ajax_ok(
+                {
+                    "assetId": "8800123",
+                    "uploadUrl": "https://cos-bucket.test/",
+                    "contentType": "image/png",
+                    "expireSeconds": 900,
+                    "fields": {
+                        "key": "gen-input/202612/1/8800123.png",
+                        "Content-Type": "image/png",
+                        "success_action_status": "200",
+                        "policy": "pol",
+                        "q-signature": "sig",
+                    },
+                }
+            )
         if url == "https://cos-bucket.test/":
             self.cos_form_headers.append(dict(headers))
             from backend.platform.client import HttpResponse
 
-            return HttpResponse(200, {}, b"<PostResponse><ETag>\"abc\"</ETag></PostResponse>")
+            return HttpResponse(200, {}, b'<PostResponse><ETag>"abc"</ETag></PostResponse>')
         if url.endswith("/app/gen/assets/8800123/cos-complete"):
             return ajax_ok({"assetId": "8800123", "storageType": "cos"})
         if url.endswith("/app/gen/assets"):
             return ajax_ok({"assetId": "8800123"})
         if url.endswith("/app/image/layer-splits/capabilities"):
-            return ajax_ok({"models": [{"model": "srv-model-x", "displayName": "模型X", "sizes": ["2K", "auto"]}], "maxImages": 2})
+            return ajax_ok(
+                {"models": [{"model": "srv-model-x", "displayName": "模型X", "sizes": ["2K", "auto"]}], "maxImages": 2}
+            )
         if url.endswith("/app/image/layer-splits/quote-preview"):
-            return ajax_ok({"quote": self.quote, "baseCredits": self.quote, "canSubmit": True, "shortfall": 0, "message": "ok"})
+            return ajax_ok(
+                {"quote": self.quote, "baseCredits": self.quote, "canSubmit": True, "shortfall": 0, "message": "ok"}
+            )
         if url.endswith("/app/image/layer-splits"):
             if self.split_status == "SUCCEEDED":
-                return ajax_ok({
+                return ajax_ok(
+                    {
+                        "jobId": "123456789",
+                        "status": "SUCCEEDED",
+                        "quote": self.quote,
+                        "error": None,
+                        "layers": [
+                            {"url": self.bg_url, "size": "64x64", "zIndex": 0},
+                            {
+                                "url": self.fg_url,
+                                "size": "64x64",
+                                "zIndex": 1,
+                                "boundingBox": {"normalized": [200, 200, 800, 800]},
+                            },
+                        ],
+                    }
+                )
+            return ajax_ok(
+                {
                     "jobId": "123456789",
-                    "status": "SUCCEEDED",
-                    "quote": self.quote,
-                    "error": None,
-                    "layers": [
-                        {"url": self.bg_url, "size": "64x64", "zIndex": 0},
-                        {
-                            "url": self.fg_url,
-                            "size": "64x64",
-                            "zIndex": 1,
-                            "boundingBox": {"normalized": [200, 200, 800, 800]},
-                        },
-                    ],
-                })
-            return ajax_ok({
-                "jobId": "123456789",
-                "status": self.split_status,
-                "quote": 0,
-                "layers": [],
-                "error": {"message": "上游参数拒绝，已全额退还"},
-            })
+                    "status": self.split_status,
+                    "quote": 0,
+                    "layers": [],
+                    "error": {"message": "上游参数拒绝，已全额退还"},
+                }
+            )
         raise AssertionError(f"Unexpected request: {method} {url}")
 
 
@@ -128,8 +140,16 @@ class _CustomKeyArkClient:
         _CustomKeyArkClient.payloads.append(payload)
         return {
             "data": [
-                {"b64_json": base64.b64encode(_png_bytes("RGBA", (64, 64), (1, 2, 3, 255))).decode(), "size": "64x64", "z_index": 0},
-                {"b64_json": base64.b64encode(_png_bytes("RGBA", (64, 64), (0, 0, 0, 0))).decode(), "size": "64x64", "z_index": 1},
+                {
+                    "b64_json": base64.b64encode(_png_bytes("RGBA", (64, 64), (1, 2, 3, 255))).decode(),
+                    "size": "64x64",
+                    "z_index": 0,
+                },
+                {
+                    "b64_json": base64.b64encode(_png_bytes("RGBA", (64, 64), (0, 0, 0, 0))).decode(),
+                    "size": "64x64",
+                    "z_index": 1,
+                },
             ],
             "usage": {"input_images": 1, "generated_images": 2},
         }
@@ -155,14 +175,16 @@ def test_platform_split_layers_no_longer_unavailable_and_billed_by_quote(config_
     _CustomKeyArkClient.payloads = []
     api = SeedreamAPI(client_factory=_CustomKeyArkClient, platform_config=config)
 
-    result = api.split_layers({
-        "source": "forfuner-ai",
-        "model": "srv-model-x",
-        "size": "2K",
-        "prompt": "拆出人物",
-        "image_path": str(_frame(tmp_path)),
-        "out_dir": str(tmp_path / "out"),
-    })
+    result = api.split_layers(
+        {
+            "source": "forfuner-ai",
+            "model": "srv-model-x",
+            "size": "2K",
+            "prompt": "拆出人物",
+            "image_path": str(_frame(tmp_path)),
+            "out_dir": str(tmp_path / "out"),
+        }
+    )
 
     assert result["success"] is True, result
     assert result["billing"] == {"source": "platform", "settled_credits": 64, "charged_credits": 64}
@@ -189,14 +211,16 @@ def test_platform_split_layers_cos_direct_upload_keeps_str_asset_id(config_path,
     config.set("http://platform.test", "jwt-token")
     api = SeedreamAPI(platform_config=config)
 
-    result = api.split_layers({
-        "source": "forfuner-ai",
-        "model": "srv-model-x",
-        "size": "2K",
-        "prompt": "拆出人物",
-        "image_path": str(_frame(tmp_path)),
-        "out_dir": str(tmp_path / "out"),
-    })
+    result = api.split_layers(
+        {
+            "source": "forfuner-ai",
+            "model": "srv-model-x",
+            "size": "2K",
+            "prompt": "拆出人物",
+            "image_path": str(_frame(tmp_path)),
+            "out_dir": str(tmp_path / "out"),
+        }
+    )
 
     assert result["success"] is True, result
     urls = [(m, u) for m, u, _ in transport.requests]
@@ -225,14 +249,16 @@ def test_platform_process_layer_frame_success_and_failure(config_path, tmp_path,
     assert batch["success"] is True
     batch_id = batch["data"]["batch_id"]
 
-    processed = api.process_layer_frame({
-        "source": "forfuner-ai",
-        "model": "srv-model-x",
-        "size": "1K",
-        "project_path": str(project),
-        "batch_id": batch_id,
-        "image_path": str(frame1),
-    })
+    processed = api.process_layer_frame(
+        {
+            "source": "forfuner-ai",
+            "model": "srv-model-x",
+            "size": "1K",
+            "project_path": str(project),
+            "batch_id": batch_id,
+            "image_path": str(frame1),
+        }
+    )
     assert processed["success"] is True, processed
     assert processed["data"]["billing"] == {"source": "platform", "settled_credits": 58, "charged_credits": 58}
     assert processed["data"]["summary"]
@@ -241,30 +267,41 @@ def test_platform_process_layer_frame_success_and_failure(config_path, tmp_path,
     project2 = tmp_path / "proj2"
     frame2 = _project_frame(project2, "frame_001.png")
     transport.split_status = "FAILED"
-    b2 = api.begin_layer_batch({"project_path": str(project2), "frame_paths": [str(frame2)], "prompt": "p"})["data"]["batch_id"]
-    failed = api.process_layer_frame({
-        "source": "forfuner-ai",
-        "model": "srv-model-x",
-        "size": "1K",
-        "project_path": str(project2),
-        "batch_id": b2,
-        "image_path": str(frame2),
-    })
+    b2 = api.begin_layer_batch({"project_path": str(project2), "frame_paths": [str(frame2)], "prompt": "p"})["data"][
+        "batch_id"
+    ]
+    failed = api.process_layer_frame(
+        {
+            "source": "forfuner-ai",
+            "model": "srv-model-x",
+            "size": "1K",
+            "project_path": str(project2),
+            "batch_id": b2,
+            "image_path": str(frame2),
+        }
+    )
     assert failed["success"] is False
     assert failed["error"]["code"] != "PLATFORM_SPLIT_UNAVAILABLE"
     assert "已全额退还" in failed["error"]["message"]
     assert not (project2 / "output" / "02_layers" / "batches" / b2 / "frame_001").exists()
-    manifest2 = json.loads((project2 / "output" / "02_layers" / "batches" / b2 / "manifest.json").read_text(encoding="utf-8"))
+    manifest2 = json.loads(
+        (project2 / "output" / "02_layers" / "batches" / b2 / "manifest.json").read_text(encoding="utf-8")
+    )
     assert manifest2["pending_request"] is None
 
 
 def test_platform_unconfigured_still_returns_platform_not_configured(config_path, tmp_path):
     save_app_config({"seedance": {"api_key": "custom-key"}})
     api = SeedreamAPI(client_factory=_CustomKeyArkClient, platform_config=None)
-    r = api.split_layers({
-        "source": "forfuner-ai", "model": "m", "size": "1K",
-        "image_path": str(_frame(tmp_path)), "out_dir": str(tmp_path / "o"),
-    })
+    r = api.split_layers(
+        {
+            "source": "forfuner-ai",
+            "model": "m",
+            "size": "1K",
+            "image_path": str(_frame(tmp_path)),
+            "out_dir": str(tmp_path / "o"),
+        }
+    )
     assert r["success"] is False
     assert r["error"]["code"] == "PLATFORM_NOT_CONFIGURED"
 
@@ -277,14 +314,16 @@ def test_custom_key_source_still_uses_api_key_billing_and_formula(config_path, t
     _CustomKeyArkClient.payloads = []
     api = SeedreamAPI(client_factory=_CustomKeyArkClient, platform_config=config)
 
-    result = api.split_layers({
-        "source": "api-key",
-        "prompt": "自定义key拆层",
-        "image_path": str(_frame(tmp_path)),
-        "out_dir": str(tmp_path / "custom-out"),
-        "size": "2K",
-        "model": "whatever-client-sent",
-    })
+    result = api.split_layers(
+        {
+            "source": "api-key",
+            "prompt": "自定义key拆层",
+            "image_path": str(_frame(tmp_path)),
+            "out_dir": str(tmp_path / "custom-out"),
+            "size": "2K",
+            "model": "whatever-client-sent",
+        }
+    )
     assert result["success"] is True
     assert result["billing"]["source"] == "api-key"
     from backend.seedream.layers import layer_split_credits
@@ -315,9 +354,6 @@ def test_layer_split_capabilities_and_quote_bridge_methods(config_path):
     assert q["data"]["quote"] == 71
     assert transport.requests[-1][2] == {"model": "srv-model-x", "size": "2K"}
     assert transport.requests[-1][1].endswith("/app/image/layer-splits/quote-preview")
-
-    # 未登录（后端返回 401）经 _error_response 映射为 UNAUTHORIZED
-    transport_biz = FakeLayerHttpTransport()
 
     class _ErrTransport:
         def request(self, method, url, headers, body, timeout):

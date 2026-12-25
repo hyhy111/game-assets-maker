@@ -50,6 +50,7 @@ import type {
   SeedanceTaskListResult,
   SeedanceDeleteResult,
   SeedanceHandoffResult,
+  ApiKeyProvider,
   SeedanceSettings,
   SeedanceSettingsUpdate,
   SeedanceSettingsResult,
@@ -190,7 +191,8 @@ export const projectApi = {
       data.role,
       data.action,
       data.video_path,
-      data.frame_interval
+      data.frame_interval,
+      true // Require explicit names for new projects, even on the local-file path.
     );
   },
 
@@ -619,8 +621,9 @@ export const seedanceApi = {
     return callApi<SeedanceSettingsResult>('seedance_save_settings', 'seedanceSaveSettings', settings);
   },
 
-  async testConnection(apiKey?: string): Promise<SeedanceDataResult<{ configured: true }>> {
-    return callApi<SeedanceDataResult<{ configured: true }>>('seedance_test_connection', 'seedanceTestConnection', apiKey);
+  async testConnection(apiKey?: string, provider?: ApiKeyProvider): Promise<SeedanceDataResult<{ configured: true }>> {
+    const args = provider === undefined ? [apiKey] : [apiKey, provider];
+    return callApi('seedance_test_connection', 'seedanceTestConnection', ...args);
   },
 
   async getCacheStatus(): Promise<SeedanceDataResult<SeedanceCacheInfo>> {
@@ -662,7 +665,12 @@ export const seedreamApi = {
     return callApi<LayerSplitResult>('seedream_split_layers', 'seedreamSplitLayers', request);
   },
 
-  async beginLayerBatch(request: { project_path: string; frame_paths: string[]; prompt: string }): Promise<SeedreamDataResult<LayerBatchRecord>> {
+  async beginLayerBatch(request: {
+    project_path: string;
+    frame_paths: string[];
+    prompt: string;
+    base_result_id?: string;
+  }): Promise<SeedreamDataResult<LayerBatchRecord>> {
     return callApi('seedream_begin_layer_batch', 'seedreamBeginLayerBatch', request);
   },
 

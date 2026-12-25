@@ -381,12 +381,20 @@ def test_service_run_step1_completes_project(api, test_assets, asset_catalog):
     service = AgentWorkflowService(root=Path.cwd(), ui_client=AgentUIClient(port=1))
     created = service.create_project("agent", "step1", video)
 
-    response = service.run_step(created["data"]["project_id"], 1, {"end_frame": 3, "fps": 6})
+    invalid_patch = {"project_id": created["data"]["project_id"], "step": 1, "patch": {"start_frame": 0}}
+    rejected = service.step_operation("step.set", invalid_patch)
+    assert rejected["error"]["code"] == "INPUT_INVALID"
+    assert "start_frame must be at least 5" in rejected["error"]["message"]
+    rejected = service.run_step(created["data"]["project_id"], 1, {"start_frame": 4})
+    assert rejected["error"]["code"] == "INPUT_INVALID"
+    assert "start_frame must be at least 5" in rejected["error"]["message"]
+    response = service.run_step(created["data"]["project_id"], 1, {"end_frame": 8, "fps": 6})
 
     assert response["ok"] is True
     assert response["operation"] == "step.run"
     assert response["data"]["step"] == 1
     assert response["data"]["status"] == "completed"
+    assert response["data"]["params_used"]["start_frame"] == 5
     assert response["data"]["requires_review"] is False
 
 

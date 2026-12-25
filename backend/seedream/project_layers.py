@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from backend.core.step_sources import (
     activate_layer_result,
@@ -21,6 +22,7 @@ from backend.core.step_sources import (
     local_comparison_result,
     parameter_lock,
     step2_inputs,
+    step2_source,
     write_config,
 )
 from backend.seedream.client import ArkAPIError
@@ -59,6 +61,16 @@ def _write_json(path: Path, data: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
+def _reuse_file(source: Path, target: Path) -> None:
+    # Published layers are immutable. Keep each batch self-contained even on volumes without hard links.
+    if not source.is_file() or source.is_symlink():
+        raise ValueError("The selected cutout is missing saved layers")
+    try:
+        target.hardlink_to(source)
+    except OSError:
+        shutil.copy2(source, target)
+
+
 class LayerProjectStore:
     def __init__(self, project_path: str | Path):
         self.project = Path(project_path)
@@ -66,45 +78,113 @@ class LayerProjectStore:
         self.batches = self.root / "batches"
         self.staging = self.root / ".staging"
 
-    def begin(self, frame_paths: list[str], prompt: str) -> dict[str, Any]:
+    def begin(self, frame_paths: list[str], prompt: str, *, base_result_id: str | None = None) -> dict[str, Any]:
         if not frame_paths or not prompt.strip():
             raise ValueError("Frames and a prompt are required")
         paths = sorted((Path(value).resolve() for value in frame_paths), key=lambda path: path.name)
         inputs = step2_inputs(self.project.resolve())
-        if paths != inputs.visible:
-            raise ValueError("Select all visible Step 1 frames")
         names = [path.name for path in paths]
         if len({name.casefold() for name in names}) != len(names) or any(not path.is_file() for path in paths):
             raise ValueError("Input frames must be existing files with unique names")
         if any(path.suffix.lower() != ".png" for path in paths):
             raise ValueError("Input frames must be PNG files")
-        # Keep the original sequence fingerprint, even when only visible frames are billed.
-        frames = [
-            {"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in inputs.originals
-        ]
-        visible = set(names)
+        if base_result_id is not None:
+            if len(paths) != 1 or paths[0] not in inputs.visible:
+                raise ValueError("Choose one visible Step 1 frame to retry")
+            current = self._retry_source(base_result_id)
+            base = json.loads(self._result_metadata(base_result_id).read_text(encoding="utf-8"))
+            base_raw, previous = self._batch(base["batch_id"])
+            frames = previous["frames"]
+            if (
+                previous["source_fingerprint"] != current["source_fingerprint"]
+                or [frame["name"] for frame in frames] != base["frames"]
+                or names[0] not in base["frames"]
+            ):
+                raise ValueError("The selected cutout has incomplete layer data")
+            fingerprint = current["source_fingerprint"]
+            skipped = base.get("skipped_frames", [])
+            prompt = previous["prompt"]
+        else:
+            if paths != inputs.visible:
+                raise ValueError("Select all visible Step 1 frames")
+            # Keep the original sequence fingerprint, even when only visible frames are billed.
+            originals = [
+                {"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                for path in inputs.originals
+            ]
+            fingerprint = frame_fingerprint(originals)
+            skipped = inputs.skipped
+            visible = set(names)
+            frames = [frame for frame in originals if frame["name"] in visible]
         batch_id = self._next_id(self.batches, "batch")
         raw = self.batches / batch_id
         raw.mkdir(parents=True)
         manifest = {
             "batch_id": batch_id,
+            "batch_uuid": uuid4().hex,
             "created_at": _now(),
             "status": "in_progress",
             "prompt": prompt,
-            "frames": [frame for frame in frames if frame["name"] in visible],
-            "skipped_frames": inputs.skipped,
-            "source_fingerprint": frame_fingerprint(frames),
+            "frames": frames,
+            "skipped_frames": skipped,
+            "source_fingerprint": fingerprint,
             "completed_frames": [],
             "pending_request": None,
         }
-        _write_json(raw / "manifest.json", manifest)
+        stage = None
+        try:
+            if base_result_id is not None:
+                (self.staging / batch_id).mkdir(parents=True)
+                stage = self.staging / batch_id
+                manifest["retry_frame"] = names[0]
+                manifest["base_result_id"] = base_result_id
+                for name in base["frames"]:
+                    if name == names[0]:
+                        continue
+                    self._reuse_frame(current["path"], base_raw, stage, raw, name)
+                    manifest["completed_frames"].append(name)
+            _write_json(raw / "manifest.json", manifest)
+        except BaseException:
+            if stage is not None:
+                shutil.rmtree(stage, ignore_errors=True)
+            shutil.rmtree(raw, ignore_errors=True)
+            raise
         return {**manifest, "raw_dir": str(raw)}
+
+    def _retry_source(self, result_id: str) -> dict[str, Any]:
+        current = step2_source(self.project)
+        if current["result_id"] != result_id or not current["source_matches"]:
+            raise ValueError("The selected cutout has changed. Refresh before retrying.")
+        return current
+
+    def _check_batch_source(self, manifest: dict[str, Any]) -> None:
+        if "base_result_id" in manifest:
+            fingerprint = self._retry_source(manifest["base_result_id"])["source_fingerprint"]
+        else:
+            fingerprint = current_frame_fingerprint(self.project)
+        if fingerprint != manifest["source_fingerprint"]:
+            raise ValueError("Step 1 frames changed. Refresh before resuming.")
+
+    @staticmethod
+    def _reuse_frame(base: Path, base_raw: Path, stage: Path, raw: Path, name: str) -> None:
+        stem = Path(name).stem
+        layers = Path("layers") / stem
+        (stage / layers).mkdir(parents=True)
+        (raw / stem).mkdir()
+        _reuse_file(base / name, stage / name)
+        for file in ("foreground.png", "layer-01.png", "report.json"):
+            _reuse_file(base / layers / file, stage / layers / file)
+        for file in ("source.png", "summary.json", "request.json", "layer-00.png", "layer-01.png"):
+            _reuse_file(base_raw / stem / file, raw / stem / file)
 
     def _visibility_matches(self, manifest: dict[str, Any]) -> bool:
         hidden = hidden_source_names(self.project)
-        return hidden.issuperset(manifest.get("skipped_frames", [])) and not any(
-            frame["name"] in hidden for frame in manifest["frames"]
-        )
+        if not hidden.issuperset(manifest.get("skipped_frames", [])):
+            return False
+        if "retry_frame" in manifest:
+            # A frame hidden after the original run still has a reusable cutout.
+            return manifest["retry_frame"] not in hidden
+        return not any(frame["name"] in hidden for frame in manifest["frames"])
 
     def _pending_batch(self, raw: Path, manifest: dict[str, Any]) -> dict[str, Any]:
         if not self._visibility_matches(manifest):
@@ -127,8 +207,11 @@ class LayerProjectStore:
                 unknown = name
         return {
             "batch_id": raw.name,
+            "created_at": manifest.get("created_at", ""),
             "prompt": manifest["prompt"],
-            "completed_count": len(done),
+            "completed_count": int(manifest["retry_frame"] in done) if "retry_frame" in manifest else len(done),
+            "retry_frame": manifest.get("retry_frame"),
+            "base_result_id": manifest.get("base_result_id"),
             "remaining": remaining,
             "local_frames": local,
             "unknown_frame": unknown,
@@ -148,8 +231,8 @@ class LayerProjectStore:
         raw, manifest = self._batch(batch_id)
         if manifest["status"] != "in_progress":
             raise ValueError("Layer batch is not accepting frames")
-        if resume and current_frame_fingerprint(self.project) != manifest["source_fingerprint"]:
-            raise ValueError("Step 1 frames changed. Refresh before resuming.")
+        if resume or "retry_frame" in manifest:
+            self._check_batch_source(manifest)
         pending = self._pending_batch(raw, manifest)
         if pending["unknown_frame"]:
             raise ValueError("Previous submission outcome unknown. Check usage before starting a new batch.")
@@ -210,11 +293,9 @@ class LayerProjectStore:
         expected = {frame["name"] for frame in manifest["frames"]}
         if manifest["status"] != "in_progress" or set(manifest["completed_frames"]) != expected:
             raise ValueError("Layer batch is incomplete")
-        if (
-            not self._visibility_matches(manifest)
-            or current_frame_fingerprint(self.project) != manifest["source_fingerprint"]
-        ):
+        if not self._visibility_matches(manifest):
             raise ValueError("Step 1 frames changed. Refresh before processing.")
+        self._check_batch_source(manifest)
         stage = self.staging / batch_id
         for name in expected:
             if not (stage / name).is_file() or not (stage / "layers" / Path(name).stem / "report.json").is_file():

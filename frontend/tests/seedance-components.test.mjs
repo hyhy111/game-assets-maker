@@ -175,12 +175,15 @@ test('Seedance task card renders real metadata and state-derived actions', async
 });
 
 test('Seedance generation information provides a one-click full-prompt copy control', async () => {
+  const task = seedanceTaskFixture();
+  task.request.model_id = 'dreamina-seedance-2-0-260128';
   const html = await renderSfc('components/seedance/SeedanceGenerationInfo.vue', {
     props: {
-      task: seedanceTaskFixture(),
+      task,
       output: { resolution: '720p', ratio: '16:9', duration: '5s', fps: '24' },
     },
   });
+  assert.match(html, /Dreamina Seedance 2\.0/);
   assert.match(html, /完整提示词/);
   assert.match(html, /aria-label="复制提示词"/);
   assert.match(html, /lucide-copy/);

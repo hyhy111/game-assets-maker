@@ -126,8 +126,17 @@ test('guests with an existing custom key see which account will be billed', asyn
   assert.match(html, /cloud-model-name"[^>]*>\s*Seedream 5\.5\s*<\/span>/);
   assert.doesNotMatch(html, /ai-split-configure-key/);
   assert.equal(bindings.generationSource.value, 'api-key');
-  assert.match(bindings.costLabel(2), /火山方舟/);
+  assert.match(bindings.costLabel(2), /火山方舟（国内版）/);
   assert.doesNotMatch(bindings.costLabel(2), /积分/);
+});
+
+test('cloud cutouts show the active custom key provider even in the Chinese UI', async () => {
+  const { bindings } = await mountStep2({
+    extraScript: { get_config: times(2, { seedance: { api_key_configured: true, api_key_provider: 'byteplus' } }) },
+  });
+  assert.equal(bindings.generationSource.value, 'api-key');
+  assert.match(bindings.costLabel(2), /2 帧.*BytePlus ModelArk（国际版）/);
+  assert.equal(bindings.cloudModelName.value, 'Dola Seedream 5.5');
 });
 
 test('a signed-in user can submit with a configured key when the entire batch exceeds available credits', async () => {
@@ -366,6 +375,40 @@ test('platform source with sufficient credits runs frames with source/model/size
   assert.ok(!bridge.calls.some(call => call.method === 'seedream_publish_layer_batch') === false);
 });
 
+test('dismiss only the chosen unknown submission, keeping resumable work and other projects visible', async () => {
+  const warning = {
+    batch_id: 'batch-004', created_at: '2026-12-23T18:42:32Z', completed_count: 0,
+    remaining: [frames[0].filename], local_frames: [], unknown_frame: frames[0].filename, prompt: 'original',
+  };
+  const other = { ...warning, batch_id: 'batch-003' };
+  const resumable = { ...warning, batch_id: 'batch-002', unknown_frame: null };
+  const mount = (pending, currentProject = project) => mountStep2({
+    piniaState: { project: { currentProject } },
+    beforeRender(view) { view.pendingBatches.value = pending; },
+    extraScript: {
+      seedream_list_layer_results: times(3, { success: true, data: { results: [], pending_batches: pending } }),
+    },
+  });
+  const { html, bindings, bridge } = await mount([warning, other, resumable]);
+  assert.equal(html.match(/data-test="ai-dismiss-warning"/g)?.length, 2);
+  assert.match(html, /aria-label="关闭 batch-004"/);
+  assert.match(html, /data-test="ai-resume"/);
+  const calls = bridge.calls.length;
+  bindings.dismissBatchWarning(warning);
+  assert.equal(bridge.calls.length, calls);
+  assert.equal(bindings.pendingBatches.value.length, 3);
+  assert.deepEqual(bindings.visiblePendingBatches.value.map(b => b.batch_id), ['batch-003', 'batch-002']);
+  await bindings.loadAiResults();
+  assert.equal(bindings.visiblePendingBatches.value.length, 2);
+
+  const reopened = await mount([warning]);
+  assert.doesNotMatch(reopened.html, /ai-pending-batch|重新开始会对所有可见帧再次计费/);
+  const another = await mount([warning], { ...project, path: '/projects/hero/run' });
+  assert.match(another.html, /ai-dismiss-warning/);
+  const recreated = await mount([{ ...warning, created_at: '2026-12-24T01:23:45Z' }]);
+  assert.match(recreated.html, /ai-dismiss-warning/);
+});
+
 test('publish-only resume (0 paid frames) is allowed even when platform source selected while logged out', async () => {
   const pending = {
     batch_id: 'batch-001', completed_count: 2, remaining: [],
@@ -448,4 +491,123 @@ test('explicit custom key selection provides settings when missing, even with an
   assert.equal(bindings.generationSource.value, 'api-key');
   bindings.selectSource('forfuner-ai');
   assert.equal(bindings.aiSplitDisabled.value, false);
+});
+
+const cutouts = frames.map(frame => ({ ...frame, path: `${layerResult.path}/${frame.filename}` }));
+
+test('current-frame retry rejects stale history and comparison previews', async () => {
+  const stale = { ...layerResult, source_matches: false };
+  const { bindings, bridge } = await mountStep2({
+    piniaState: { player: { frames: cutouts, currentIndex: 1 } },
+    extraScript: {
+      seedream_list_layer_results: times(1, { success: true, data: { results: [stale] } }),
+      seedream_select_layer_result: times(1, { success: true, data: stale }),
+    },
+  });
+  assert.equal(bindings.selectedAiResult.value, stale.result_id);
+  await bindings.retryCurrentFrame();
+  bindings.aiResults.value = [layerResult, { ...layerResult, result_id: 'result-002' }];
+  bindings.s2Params.value.processed = true;
+  bindings.playerStore.frames = frames;
+  await bindings.retryCurrentFrame();
+  bindings.playerStore.frames = cutouts;
+  bindings.playerStore.startComparison(layerResult, bindings.aiResults.value);
+  await bindings.retryCurrentFrame();
+  assert.ok(!bridge.calls.some(call => call.method === 'seedream_begin_layer_batch'));
+});
+
+test('resuming an already paid retry publishes only against its original version', async () => {
+  const pending = {
+    batch_id: 'batch-002', base_result_id: layerResult.result_id, retry_frame: frames[1].filename,
+    completed_count: 1, remaining: [], local_frames: [], unknown_frame: null, prompt: 'original',
+  };
+  const updated = { ...layerResult, result_id: 'result-002', batch_id: pending.batch_id };
+  const { bindings, bridge } = await mountStep2({
+    extraScript: {
+      seedream_list_layer_results: [
+        { resolve: { success: true, data: { results: [layerResult], pending_batches: [pending] } } },
+        { resolve: { success: true, data: { results: [layerResult, updated] } } },
+      ],
+      seedream_publish_layer_batch: times(1, { success: true, data: updated }),
+    },
+  });
+  await bindings.resumeBatch({ ...pending, base_result_id: 'result-999' });
+  assert.ok(!bridge.calls.some(call => call.method === 'seedream_publish_layer_batch'));
+  await bindings.resumeBatch(pending);
+  assert.equal(bindings.selectedAiResult.value, updated.result_id);
+  assert.ok(!bridge.calls.some(call => call.method === 'seedream_process_layer_frame'));
+});
+
+test('custom-key retry matches the source by filename after hiding a frame and keeps history on failure', async () => {
+  const { bindings, bridge } = await mountStep2({
+    props: { hiddenFrames: [frames[0].filename] },
+    piniaState: { player: { frames: [cutouts[1]], currentIndex: 0 } },
+    extraScript: {
+      seedream_list_layer_results: times(2, { success: true, data: { results: [layerResult] } }),
+      seedream_begin_layer_batch: times(1, { success: true, data: { batch_id: 'batch-002' } }),
+      seedream_process_layer_frame: times(1, { success: false, error: { message: 'retry failed' } }),
+    },
+  });
+  await bindings.retryCurrentFrame();
+  const request = bridge.calls.find(call => call.method === 'seedream_begin_layer_batch').args[0];
+  assert.equal(request.base_result_id, layerResult.result_id);
+  assert.deepEqual(request.frame_paths, [frames[1].path]);
+  const sent = bridge.calls.filter(call => call.method === 'seedream_process_layer_frame');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].args[0].image_path, frames[1].path);
+  assert.equal(sent[0].args[0].source, undefined);
+  assert.match(bindings.aiSplitState.error, /retry failed/);
+  assert.equal(bindings.selectedAiResult.value, layerResult.result_id);
+  assert.ok(!bridge.calls.some(call => call.method === 'seedream_publish_layer_batch'));
+});
+
+test('platform retry quotes and submits just the current frame when credits cannot cover the batch', async () => {
+  const updated = { ...layerResult, result_id: 'result-002', batch_id: 'batch-002' };
+  const quote = { quote: 73, canSubmit: true, generalAvailable: 73, bonusAvailable: 0 };
+  const { html, bindings, bridge } = await mountStep2({
+    piniaState: {
+      auth: { status: 'authenticated', token: 'jwt-token', userInfo: { userId: 'user-1' } },
+      player: { frames: cutouts, currentIndex: 1 },
+    },
+    beforeRender(view) {
+      view.selectSource('forfuner-ai');
+      view.sourceFrames.value = frames;
+      view.aiResults.value = [layerResult];
+      view.selectedAiResult.value = layerResult.result_id;
+      Object.assign(view.s2Params.value, { active_layer_result: layerResult.result_id, processed: true });
+      Object.assign(view.platformSplit.state, quote, {
+        models: CAPS.models, selectedModel: CAPS.models[0].model, size: '1K', loading: false,
+      });
+    },
+    extraScript: {
+      seedream_quote_layer_split: times(2, { success: true, data: quote }),
+      seedream_list_layer_results: [
+        { resolve: { success: true, data: { results: [layerResult] } } },
+        { resolve: { success: true, data: { results: [layerResult, updated] } } },
+      ],
+      seedream_begin_layer_batch: times(1, { success: true, data: { batch_id: updated.batch_id } }),
+      seedream_process_layer_frame: times(1, { success: true, data: {
+        summary: {}, billing: { source: 'platform', settled_credits: quote.quote },
+      } }),
+      seedream_publish_layer_batch: times(1, { success: true, data: updated }),
+      seedream_select_layer_result: times(1, { success: true, data: updated }),
+    },
+    debounceWait: 450,
+  });
+  const retry = html.match(/<button[^>]+data-test="ai-split-retry-frame"[^>]*>[\s\S]*?<\/button>/)?.[0];
+  assert.match(retry, />\s*73积分\s*<\/span>/);
+  const estimate = html.match(/<p[^>]+data-test="ai-split-estimate"[^>]*>[\s\S]*?<\/p>/)?.[0];
+  assert.match(estimate, /\btext-center\b/);
+  assert.match(estimate, /2 帧，预计消耗 146 积分/);
+  assert.doesNotMatch(retry, /\sdisabled[=\s>]/);
+  assert.equal(bindings.aiSplitDisabled.value, true);
+  await bindings.retryCurrentFrame();
+  const sent = bridge.calls.filter(call => call.method === 'seedream_process_layer_frame');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].args[0].image_path, frames[1].path);
+  assert.equal(sent[0].args[0].source, 'forfuner-ai');
+  assert.equal(bindings.aiSplitState.total, 1);
+  assert.equal(bindings.aiSplitState.settledCredits, quote.quote);
+  assert.equal(bridge.calls.filter(call => call.method === 'seedream_publish_layer_batch').length, 1);
+  assert.equal(bindings.selectedAiResult.value, updated.result_id);
 });
