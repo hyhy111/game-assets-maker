@@ -1254,6 +1254,11 @@ class API:
             if window is None:
                 return False
             bridge._set_window(window)
+            if sys.platform == "win32":
+                from backend.waffo_popup import attach_payment_popups, is_us_subscription
+
+                if is_us_subscription(url):
+                    window.events.loaded += lambda: attach_payment_popups(window)
             # Remove the titlebar text field from hit-testing as soon as the
             # window is shown, so the native close button stays clickable.
             window.events.shown += lambda: schedule_macos_window_controls(window)
