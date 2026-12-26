@@ -117,6 +117,7 @@ export async function openSubscriptionPage(): Promise<void> {
   const language = us ? 'en' : subscriptionLanguage(getLocale());
   const target = us ? new URL(US_SUBSCRIPTION_URL) : cnSubscriptionTarget(config.url, language);
   target.searchParams.set('lang', language);
+  if (us) target.searchParams.set('desktop', '1');
   // Keep the token in the fragment so it is absent from the HTTP request.
   target.hash = (target.hash ? target.hash + '&' : '') + 'token=' + encodeURIComponent(token);
   await callOpenWindow(target.href);

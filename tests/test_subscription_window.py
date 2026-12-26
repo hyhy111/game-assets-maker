@@ -101,37 +101,51 @@ def test_subscription_window_hides_titlebar_text_when_shown(monkeypatch):
     assert scheduled == [window]
 
 
-def test_only_windows_us_subscription_installs_payment_popup_handler(monkeypatch):
-    from backend import main, waffo_popup
+def test_only_us_checkout_uses_system_browser(monkeypatch):
+    from backend import main
 
     api = main.API()
-    attached = []
-    monkeypatch.setattr(waffo_popup, "attach_payment_popups", attached.append)
-    us = "https://us.forfunerai.com/subscription/index.html?lang=en#token=test"
-    for platform, url, expected in [
-        ("win32", us.replace("us.", "cn."), False),
-        ("darwin", us, False),
-        ("win32", us.replace("ai.com/", "ai.com.example.org/"), False),
-        ("win32", us, True),
-    ]:
-        window = _SubscriptionWindow()
+    opened = []
+    monkeypatch.setattr(main.webbrowser, "open_new_tab", lambda url: opened.append(url) or True)
+    us = "https://us.forfunerai.com/subscription/index.html?lang=en&desktop=1"
+    pay = "https://pancake.waffo.ai/shop/checkout/cs_1#token=waffo.test"
+    bridges = []
+    for platform in ("win32", "darwin"):
         monkeypatch.setattr(sys, "platform", platform)
-        monkeypatch.setattr(main.webview, "create_window", lambda *a, **kw: window)
-        assert api.open_subscription_window(url)
-        for handler in window.events.loaded.handlers:
-            handler()
-        assert (window in attached) == expected
+        for url in (us.replace("us.", "cn."), us.replace("ai.com/", "ai.com.example.org/"), us):
+            window = _SubscriptionWindow()
+            window.get_current_url = lambda: url
+
+            def create(*args, **kwargs):
+                bridges.append(kwargs["js_api"])
+                return window
+
+            monkeypatch.setattr(main.webview, "create_window", create)
+            assert api.open_subscription_window(url + "#token=app-secret")
+            bridge = bridges[-1]
+            if url != us:
+                assert not hasattr(bridge, "open_waffo_checkout")
+                continue
+            for bad in (us, pay.replace("https:", "http:"), pay.replace(".ai/", ".ai.evil/"),
+                        pay.replace(".ai/", ".ai@evil/"), pay + "&token=app-secret",
+                        pay + '\\n', pay.replace("pancake", "cashier"), None):
+                assert not bridge.open_waffo_checkout(bad)
+            assert bridge.open_waffo_checkout(pay)
+            window.get_current_url = lambda: "https://other.example/"
+            assert not bridge.open_waffo_checkout(pay)
+    assert opened == [pay, pay]
 
 
-def test_google_pay_popup_requires_exact_cashier_and_payment_hosts():
-    from backend.waffo_popup import _is_payment_popup
+def test_checkout_open_failure_is_safe(monkeypatch):
+    from backend import main
 
-    source = "https://cashier.waffo.com/example"
-    target = "https://pay.google.com/gp/p/ui/pay?ng=true#example"
-    assert _is_payment_popup(source, target)
-    assert _is_payment_popup(source, "https://pay.google.com/gp/p/loading")
-    assert not _is_payment_popup("https://other.example/", target)
-    for bad in ("http://pay.google.com/gp/p/loading", "https://pay.google.com/help",
-                "https://pay.google.com@evil.example/gp/p/loading",
-                "https://pay.google.com.evil.example/gp/p/ui/pay"):
-        assert not _is_payment_popup(source, bad)
+    bridge = main.USSubscriptionWindowBridge()
+    window = _SubscriptionWindow()
+    window.get_current_url = lambda: "https://us.forfunerai.com/subscription/index.html"
+    bridge._set_window(window)
+
+    def fail(url):
+        raise OSError(url)
+
+    monkeypatch.setattr(main.webbrowser, "open_new_tab", fail)
+    assert not bridge.open_waffo_checkout("https://pancake.waffo.ai/checkout/cs_1#token=test")
