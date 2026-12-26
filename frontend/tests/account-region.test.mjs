@@ -182,7 +182,7 @@ test('US checkout checks availability twice and opens the isolated English page 
   ]));
   assert.deepEqual(windowCalls(bridge), [{
     method: 'open_subscription_window',
-    args: [usCheckout + '?lang=en#token=us%2Btoken%26value'],
+    args: [usCheckout + '?lang=en&desktop=1#token=us%2Btoken%26value'],
   }]);
 });
 

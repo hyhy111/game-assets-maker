@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import threading
+import webbrowser
 from collections.abc import Callable
 from contextlib import suppress
 from functools import wraps
@@ -397,12 +398,7 @@ def start_assets_server(
 
 
 class SubscriptionWindowBridge:
-    """订阅落地页隔离窗专用 pywebview 桥。
-
-    js_api 会把对象的所有公开方法暴露给页面，独立小类把暴露面物理限定为
-    close_subscription_window 这一个无副作用函数；主窗 API 类（文件系统、
-    项目等能力）结构上不可能被带进来。落地页为自有域名静态页。
-    """
+    """Expose only the close action to ordinary subscription windows."""
 
     def __init__(self):
         self._window = None
@@ -418,6 +414,32 @@ class SubscriptionWindowBridge:
         except Exception as e:
             # 用户可能已手动关闭窗口，destroy 抛异常属于正常竞态
             print(f"close_subscription_window: {e}")
+            return False
+
+
+def _us_subscription(url):
+    try:
+        page = urlsplit(url)
+        return (page.scheme == "https" and page.netloc == "us.forfunerai.com"
+                and page.path == "/subscription/index.html")
+    except (ValueError, TypeError):
+        return False
+
+
+class USSubscriptionWindowBridge(SubscriptionWindowBridge):
+    """Only the US landing page may hand a Waffo checkout to the OS."""
+
+    def open_waffo_checkout(self, url: str) -> bool:
+        # The fragment is Waffo's buyer session. Never log the URL.
+        if not isinstance(url, str) or not re.fullmatch(
+            r"https://pancake\.waffo\.ai/[A-Za-z0-9_./~%?&=+:-]+#token=[A-Za-z0-9._~%+/=-]+", url
+        ):
+            return False
+        try:
+            if not self._window or not _us_subscription(self._window.get_current_url()):
+                return False
+            return webbrowser.open_new_tab(url)
+        except Exception:
             return False
 
 
@@ -1230,13 +1252,12 @@ class API:
     def open_subscription_window(self, url: str) -> bool:
         """Open subscription landing page in an isolated PyWebView window.
 
-        js_api=SubscriptionWindowBridge() so the landing page can close this
-        window via the one exposed function (security: bridge carries no other
-        capability; token travels in the URL fragment, not the bridge).
+        US checkout has a separate, restricted browser handoff. Neither
+        subscription window receives the main application's API.
         """
         try:
             if not url or not url.startswith(("http://", "https://")):
-                print(f"open_subscription_window: invalid url {url!r}")
+                print("Invalid subscription URL")
                 return False
             # PyWebView's Cocoa backend schedules child-window creation on the
             # AppKit main thread. Keep this call on the JS API worker thread so
@@ -1248,7 +1269,7 @@ class API:
 
     def _create_subscription_window(self, url: str) -> bool:
         try:
-            bridge = SubscriptionWindowBridge()
+            bridge = USSubscriptionWindowBridge() if _us_subscription(url) else SubscriptionWindowBridge()
             window = webview.create_window(
                 "",
                 url,
@@ -1260,11 +1281,6 @@ class API:
             if window is None:
                 return False
             bridge._set_window(window)
-            if sys.platform == "win32":
-                from backend.waffo_popup import attach_payment_popups, is_us_subscription
-
-                if is_us_subscription(url):
-                    window.events.loaded += lambda: attach_payment_popups(window)
             # Remove the titlebar text field from hit-testing as soon as the
             # window is shown, so the native close button stays clickable.
             window.events.shown += lambda: schedule_macos_window_controls(window)
