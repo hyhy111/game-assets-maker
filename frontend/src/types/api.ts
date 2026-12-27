@@ -145,8 +145,9 @@ export interface PyWebViewWindow extends Window {
       ignore_app_update: (version: string) => Promise<boolean>;
       open_app_update: () => Promise<boolean>;
       open_github_repository: () => Promise<boolean>;
-      /** 打开订阅落地页隔离窗（js_api=None，token 走 postMessage） */
+      /** Open an isolated landing page with the session token in the URL fragment. */
       open_subscription_window: (url: string) => Promise<boolean>;
+      invalidate_us_subscription_windows?: () => Promise<boolean>;
 
       // Batch Trim API
       check_projects_for_trim: (project_ids: string[]) => Promise<ProjectTrimStatus[]>;

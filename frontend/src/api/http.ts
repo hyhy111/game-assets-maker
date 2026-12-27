@@ -61,6 +61,8 @@ interface AjaxBody {
 export interface RequestOptions {
   /** 跳过静默恢复。认证接口（登录/取用户信息）用：用"重登"去救一次登录，定义上就是错的 */
   noRecovery?: boolean;
+  /** Called just before this request is replayed after same-session authentication. */
+  onReplay?: () => void;
 }
 
 interface InternalOptions extends RequestOptions {
@@ -137,6 +139,7 @@ async function request<T>(path: string, init: RequestInit, options: InternalOpti
       ensureCurrent();
       if (recovered) {
         logEvent('静默重登成功，重放原请求', 'ok');
+        options.onReplay?.();
         return request<T>(path, init, { retried: true, noRecovery });
       }
       logEvent('静默恢复失败 → 回游客态', 'error');

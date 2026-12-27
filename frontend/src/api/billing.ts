@@ -49,8 +49,8 @@ export interface SubscriptionStatus {
   queuedPeriods: number;
 }
 
-export function fetchSubscriptionPageConfig(): Promise<SubscriptionPageUrlResult> {
-  return httpGet('/app/config/subscription-page-url', { cache: 'no-store' });
+export function fetchSubscriptionPageConfig(onReplay?: () => void): Promise<SubscriptionPageUrlResult> {
+  return httpGet('/app/config/subscription-page-url', { cache: 'no-store', onReplay });
 }
 
 /** 积分账户（需登录）。http 层返回完整 AjaxResult，取 .data 解包 */

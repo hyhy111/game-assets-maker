@@ -420,14 +420,17 @@ class SubscriptionWindowBridge:
 def _us_subscription(url):
     try:
         page = urlsplit(url)
-        return (page.scheme == "https" and page.netloc == "us.forfunerai.com"
-                and page.path == "/subscription/index.html")
+        return page.scheme == "https" and page.netloc == "us.forfunerai.com" and page.path == "/subscription/index.html"
     except (ValueError, TypeError):
         return False
 
 
 class USSubscriptionWindowBridge(SubscriptionWindowBridge):
     """Only the US landing page may hand a Waffo checkout to the OS."""
+
+    def __init__(self, retired: threading.Event | None = None):
+        super().__init__()
+        self._retired = retired or threading.Event()
 
     def open_waffo_checkout(self, url: str) -> bool:
         # The fragment is Waffo's buyer session. Never log the URL.
@@ -436,7 +439,7 @@ class USSubscriptionWindowBridge(SubscriptionWindowBridge):
         ):
             return False
         try:
-            if not self._window or not _us_subscription(self._window.get_current_url()):
+            if not self._window or not _us_subscription(self._window.get_current_url()) or self._retired.is_set():
                 return False
             return webbrowser.open_new_tab(url)
         except Exception:
@@ -477,6 +480,9 @@ class API:
         close_handler: Callable[[], dict[str, Any]] | None = None,
     ):
         self._project_mutation_lock = threading.RLock()
+        self._subscription_lock = threading.Lock()
+        self._us_session_retired = threading.Event()
+        self._us_subscriptions: set[USSubscriptionWindowBridge] = set()
         self._window = window
         self._assets_base_url = assets_base_url.rstrip("/")
         self._restart_handler = restart_handler
@@ -1263,13 +1269,28 @@ class API:
             # AppKit main thread. Keep this call on the JS API worker thread so
             # PyWebView recognizes it as a child window and creates it now.
             return self._create_subscription_window(url)
-        except Exception as e:
-            print(f"Error opening subscription window: {e}")
+        except Exception:
+            # A native error can include the URL and its session fragment.
+            print("Error opening subscription window")
             return False
+
+    def invalidate_us_subscription_windows(self) -> bool:
+        """Retire the old session before attempting to close any native windows."""
+        with self._subscription_lock:
+            self._us_session_retired.set()
+            self._us_session_retired = threading.Event()
+            bridges, self._us_subscriptions = self._us_subscriptions, set()
+        for bridge in bridges:
+            bridge.close_subscription_window()
+        return True
 
     def _create_subscription_window(self, url: str) -> bool:
         try:
-            bridge = USSubscriptionWindowBridge() if _us_subscription(url) else SubscriptionWindowBridge()
+            bridge = (
+                USSubscriptionWindowBridge(self._us_session_retired)
+                if _us_subscription(url)
+                else SubscriptionWindowBridge()
+            )
             window = webview.create_window(
                 "",
                 url,
@@ -1281,13 +1302,29 @@ class API:
             if window is None:
                 return False
             bridge._set_window(window)
+            if isinstance(bridge, USSubscriptionWindowBridge):
+
+                def forget_window():
+                    with self._subscription_lock:
+                        self._us_subscriptions.discard(bridge)
+                        bridge._set_window(None)
+
+                window.events.closed += forget_window
+                # Never hold the lock while waiting for native window creation or destruction.
+                with self._subscription_lock:
+                    retired = bridge._retired.is_set()
+                    if not retired:
+                        self._us_subscriptions.add(bridge)
+                if retired:
+                    bridge.close_subscription_window()
+                    return False
             # Remove the titlebar text field from hit-testing as soon as the
             # window is shown, so the native close button stays clickable.
             window.events.shown += lambda: schedule_macos_window_controls(window)
             window.events.loaded += lambda: self._inject_subscription_close_button(window)
             return True
-        except Exception as e:
-            print(f"Error creating subscription window: {e}")
+        except Exception:
+            print("Error creating subscription window")
             return False
 
     @staticmethod

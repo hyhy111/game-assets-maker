@@ -37,7 +37,9 @@ class _SubscriptionWindow:
     def __init__(self) -> None:
         self.destroyed = 0
         self.scripts = []
-        self.events = type("Events", (), {"loaded": _LoadedEvent(), "shown": _LoadedEvent()})()
+        self.events = type(
+            "Events", (), {"loaded": _LoadedEvent(), "shown": _LoadedEvent(), "closed": _LoadedEvent()}
+        )()
 
     def destroy(self) -> None:
         self.destroyed += 1
@@ -114,9 +116,9 @@ def test_only_us_checkout_uses_system_browser(monkeypatch):
         monkeypatch.setattr(sys, "platform", platform)
         for url in (us.replace("us.", "cn."), us.replace("ai.com/", "ai.com.example.org/"), us):
             window = _SubscriptionWindow()
-            window.get_current_url = lambda: url
+            window.get_current_url = lambda url=url: url
 
-            def create(*args, **kwargs):
+            def create(*args, window=window, **kwargs):
                 bridges.append(kwargs["js_api"])
                 return window
 
@@ -126,14 +128,72 @@ def test_only_us_checkout_uses_system_browser(monkeypatch):
             if url != us:
                 assert not hasattr(bridge, "open_waffo_checkout")
                 continue
-            for bad in (us, pay.replace("https:", "http:"), pay.replace(".ai/", ".ai.evil/"),
-                        pay.replace(".ai/", ".ai@evil/"), pay + "&token=app-secret",
-                        pay + '\\n', pay.replace("pancake", "cashier"), None):
+            for bad in (
+                us,
+                pay.replace("https:", "http:"),
+                pay.replace(".ai/", ".ai.evil/"),
+                pay.replace(".ai/", ".ai@evil/"),
+                pay + "&token=app-secret",
+                pay + "\\n",
+                pay.replace("pancake", "cashier"),
+                None,
+            ):
                 assert not bridge.open_waffo_checkout(bad)
             assert bridge.open_waffo_checkout(pay)
             window.get_current_url = lambda: "https://other.example/"
             assert not bridge.open_waffo_checkout(pay)
     assert opened == [pay, pay]
+
+
+def test_session_change_retires_only_us_windows_even_if_native_close_fails(monkeypatch):
+    from backend import main
+
+    api = main.API()
+    opened = []
+    windows = []
+    us = "https://us.forfunerai.com/subscription/index.html?desktop=1"
+    pay = "https://pancake.waffo.ai/shop/checkout/cs_1#token=test"
+    monkeypatch.setattr(main.webbrowser, "open_new_tab", lambda url: opened.append(url) or True)
+
+    def create(_title, url, **kwargs):
+        window = _SubscriptionWindow()
+        window.get_current_url = lambda: url
+        windows.append((window, kwargs["js_api"]))
+        return window
+
+    def failed_close():
+        raise OSError("already closing")
+
+    monkeypatch.setattr(main.webview, "create_window", create)
+    for url in (us, us, us.replace("us.", "cn.")):
+        assert api.open_subscription_window(url)
+    windows[0][0].destroy = failed_close
+    assert api.invalidate_us_subscription_windows()
+    assert api.invalidate_us_subscription_windows()
+    assert windows[1][0].destroyed == 1
+    assert windows[2][0].destroyed == 0
+    for _, bridge in windows[:2]:
+        assert not bridge.open_waffo_checkout(pay)
+    assert not opened
+    assert api.open_subscription_window(us)
+    assert windows[-1][1].open_waffo_checkout(pay)
+    assert opened == [pay]
+
+
+def test_session_change_during_window_creation_rejects_late_checkout(monkeypatch):
+    from backend import main
+
+    api = main.API()
+    window = _SubscriptionWindow()
+    us = "https://us.forfunerai.com/subscription/index.html?desktop=1"
+
+    def create(*args, **kwargs):
+        api.invalidate_us_subscription_windows()
+        return window
+
+    monkeypatch.setattr(main.webview, "create_window", create)
+    assert not api.open_subscription_window(us)
+    assert window.destroyed == 1
 
 
 def test_checkout_open_failure_is_safe(monkeypatch):

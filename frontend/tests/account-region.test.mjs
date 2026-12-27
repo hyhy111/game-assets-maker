@@ -19,6 +19,7 @@ async function setup(entries = {}) {
     decrypt_credential: [{ resolve: JSON.stringify({ email: 'sample@example.org', password: 'fixture' }) }],
     encrypt_credential: [{ resolve: 'sealed' }],
     open_subscription_window: [{ resolve: true }],
+    invalidate_us_subscription_windows: [{ resolve: true }],
   });
   setActivePinia(createPinia());
   const region = await loadFrontendModule('/src/region.ts');
@@ -141,6 +142,7 @@ test('US session keeps its own keys and blocks checkout when the flag is missing
 const usCheckout = 'https://us.forfunerai.com/subscription/index.html';
 const usConfig = { url: usCheckout, purchaseEnabled: true };
 const windowCalls = bridge => bridge.calls.filter(c => c.method === 'open_subscription_window');
+const invalidations = bridge => bridge.calls.filter(c => c.method === 'invalidate_us_subscription_windows');
 
 test('CN menu stays available without a flag check and ignores the US gate', async () => {
   const { bridge, auth } = await setup({ 'gam:auth:token': 'cn', 'gam:locale': 'zh-CN' });
@@ -184,6 +186,137 @@ test('US checkout checks availability twice and opens the isolated English page 
     method: 'open_subscription_window',
     args: [usCheckout + '?lang=en&desktop=1#token=us%2Btoken%26value'],
   }]);
+});
+
+for (const expiredAt of ['menu', 'click']) {
+  test('US checkout uses the authenticated replay after silent recovery at ' + expiredAt, async () => {
+    const { auth, bridge } = await setup({
+      'gam:us:v1:auth:token': 'old',
+      'gam:us:v1:auth:credentials': 'sealed',
+    });
+    globalThis.fetch = async () => ok({ user: { userId: '7' } });
+    await auth.init();
+    const page = await loadFrontendModule('/src/composables/useSubscriptionPage.ts');
+    const { canPurchase, refreshAvailability } = page.useSubscriptionAvailability();
+    const requests = [];
+    globalThis.fetch = async (url, init) => {
+      if (url.endsWith('/login')) return ok({ token: 'fresh+token&value' });
+      requests.push(init.headers.get('Authorization'));
+      return requests.length === (expiredAt === 'menu' ? 1 : 2) ? ok({ code: 401 }) : ok(usConfig);
+    };
+    await refreshAvailability();
+    assert.equal(canPurchase.value, true);
+    await page.openSubscriptionPage();
+    assert.deepEqual(requests, [
+      'Bearer old', expiredAt === 'menu' ? 'Bearer fresh+token&value' : 'Bearer old', 'Bearer fresh+token&value',
+    ]);
+    assert.deepEqual(windowCalls(bridge)[0].args, [usCheckout + '?lang=en&desktop=1#token=fresh%2Btoken%26value']);
+    assert.deepEqual(invalidations(bridge), []);
+  });
+}
+
+test('a token replaced during the authenticated replay cannot open US checkout', async t => {
+  const { bridge } = await setup({
+    'gam:us:v1:auth:token': 'old',
+    'gam:us:v1:auth:credentials': 'sealed',
+  });
+  const page = await loadFrontendModule('/src/composables/useSubscriptionPage.ts');
+  const replay = Promise.withResolvers();
+  let count = 0;
+  globalThis.fetch = async url => {
+    if (url.endsWith('/login')) return ok({ token: 'fresh' });
+    return ++count === 1 ? ok({ code: 401 }) : replay.promise;
+  };
+  const opening = page.openSubscriptionPage();
+  await t.waitFor(() => assert.equal(count, 2));
+  storage.set('gam:us:v1:auth:token', 'different');
+  replay.resolve(ok(usConfig));
+  await assert.rejects(opening, /Session changed/);
+  assert.deepEqual(windowCalls(bridge), []);
+});
+
+for (const change of ['logout', 'account switch', 'region switch']) {
+  test('US windows survive silent recovery and are invalidated on ' + change, async () => {
+    const { auth, region, bridge } = await setup({
+      'gam:us:v1:auth:token': 'old',
+      'gam:us:v1:auth:credentials': 'sealed',
+    });
+    const page = await loadFrontendModule('/src/composables/useSubscriptionPage.ts');
+    globalThis.fetch = async () => ok(usConfig);
+    await page.openSubscriptionPage();
+    globalThis.fetch = async () => ok({ token: 'fresh', user: { userId: '7' } });
+    assert.equal(await auth.silentRelogin(), true);
+    assert.deepEqual(invalidations(bridge), []);
+    if (change === 'logout') await auth.logout();
+    if (change === 'account switch') await auth.login('other@example.org', 'fixture');
+    if (change === 'region switch') region.rememberRegion('CN');
+    assert.deepEqual(invalidations(bridge).map(call => call.args), [[]]);
+  });
+}
+
+test('a late US window is retired before the next session opens one', async t => {
+  const { auth } = await setup({ 'gam:us:v1:auth:token': 'old' });
+  const late = Promise.withResolvers();
+  const bridge = createScriptedPyWebViewBridge({
+    set_platform_config: Array.from({ length: 6 }, () => ({ resolve: { success: true } })),
+    open_subscription_window: [{ resolve: () => late.promise }, { resolve: true }],
+    invalidate_us_subscription_windows: [{ resolve: true }, { resolve: true }],
+  });
+  const page = await loadFrontendModule('/src/composables/useSubscriptionPage.ts');
+  globalThis.fetch = async () => ok({ ...usConfig, user: { userId: '8' }, token: 'new' });
+  const oldWindow = page.openSubscriptionPage();
+  await t.waitFor(() => assert.equal(windowCalls(bridge).length, 1));
+  await auth.logout();
+  assert.equal(invalidations(bridge).length, 1);
+  await auth.login('other@example.org', 'fixture');
+  const newWindow = page.openSubscriptionPage();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(windowCalls(bridge).length, 1);
+  late.resolve(true);
+  await assert.rejects(oldWindow, /Session changed/);
+  await newWindow;
+  assert.deepEqual(bridge.calls.filter(c => c.method.includes('subscription_window')).map(c => c.method), [
+    'open_subscription_window', 'invalidate_us_subscription_windows',
+    'invalidate_us_subscription_windows', 'open_subscription_window',
+  ]);
+  assert.deepEqual(windowCalls(bridge)[1].args, [usCheckout + '?lang=en&desktop=1#token=new']);
+});
+
+test('a US checkout queued behind an old window must still belong to the current session', async () => {
+  const { auth } = await setup({ 'gam:us:v1:auth:token': 'old' });
+  const cleanup = Promise.withResolvers();
+  const bridge = createScriptedPyWebViewBridge({
+    set_platform_config: Array.from({ length: 8 }, () => ({ resolve: { success: true } })),
+    open_subscription_window: [{ resolve: true }],
+    invalidate_us_subscription_windows: [{ resolve: () => cleanup.promise }],
+  });
+  const page = await loadFrontendModule('/src/composables/useSubscriptionPage.ts');
+  globalThis.fetch = async () => ok({ ...usConfig, user: { userId: '8' }, token: 'new' });
+  await page.openSubscriptionPage();
+  await auth.logout();
+  await auth.login('other@example.org', 'fixture');
+  const queued = page.openSubscriptionPage();
+  await new Promise(resolve => setImmediate(resolve));
+  await auth.logout();
+  cleanup.resolve(true);
+  await assert.rejects(queued, /Session changed/);
+  await auth.login('other@example.org', 'fixture');
+  assert.equal(windowCalls(bridge).length, 1);
+  assert.equal(invalidations(bridge).length, 1);
+});
+
+test('US logout still works with a legacy bridge that only opens subscription windows', async () => {
+  const { auth, bridge } = await setup({ 'gam:us:v1:auth:token': 'old' });
+  const page = await loadFrontendModule('/src/composables/useSubscriptionPage.ts');
+  bridge.window.pywebview.api = {
+    get_app_version: async () => '1.0.5',
+    open_subscription_window: async () => true,
+    set_platform_config: async () => ({ success: true }),
+  };
+  globalThis.fetch = async () => ok(usConfig);
+  await page.openSubscriptionPage();
+  await auth.logout();
+  assert.equal(auth.token, null);
 });
 
 test('US checkout requires top-level boolean true and the exact same-region HTTPS endpoint', async () => {
@@ -260,6 +393,7 @@ for (const change of ['logout', 'account switch', 'region switch and return', 't
     await availability;
     assert.equal(canPurchase.value, false);
     assert.deepEqual(windowCalls(bridge), []);
+    assert.deepEqual(invalidations(bridge), []);
   });
 }
 

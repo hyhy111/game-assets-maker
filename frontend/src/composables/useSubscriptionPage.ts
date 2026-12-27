@@ -1,11 +1,14 @@
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { fetchSubscriptionPageConfig, type SubscriptionPageUrlResult } from '@/api/billing';
 import { isLoggedOut } from '@/api/credentialVault';
 import { apiBase, currentRegion, session } from '@/region';
 import { getToken } from '@/api/http';
 import { isApiAvailable } from '@/api';
+import type { PyWebViewWindow } from '@/types/api';
 import { subscriptionLanguage } from '@/locales/preferences';
 import { getLocale } from '@/locales';
+
+declare const window: PyWebViewWindow;
 
 const US_SUBSCRIPTION_URL = 'https://us.forfunerai.com/subscription/index.html';
 export const PURCHASE_UNAVAILABLE = 'Purchases unavailable';
@@ -17,13 +20,15 @@ function usCheckoutEnabled(config: SubscriptionPageUrlResult) {
 function checkoutSession() {
   const epoch = session.value;
   const region = currentRegion.value;
-  const token = getToken();
+  let token = getToken();
   if (!token || isLoggedOut()) throw new Error('Session changed');
   return {
     epoch,
     region,
+    // Accept a rotated token only when this config request is actually replayed.
+    fetchConfig: () => fetchSubscriptionPageConfig(() => { token = getToken(); }),
     currentToken() {
-      if (epoch !== session.value || region !== currentRegion.value || token !== getToken() || isLoggedOut()) {
+      if (!token || epoch !== session.value || region !== currentRegion.value || token !== getToken() || isLoggedOut()) {
         throw new Error('Session changed');
       }
       return token;
@@ -52,7 +57,7 @@ export function useSubscriptionAvailability() {
     try {
       const checkout = checkoutSession();
       checkingEpoch.value = checkout.epoch;
-      const config = await fetchSubscriptionPageConfig();
+      const config = await checkout.fetchConfig();
       checkout.currentToken();
       if (id === request && usCheckoutEnabled(config)) enabledEpoch.value = checkout.epoch;
     } catch {
@@ -65,16 +70,30 @@ export function useSubscriptionAvailability() {
   return { canPurchase, checking, refreshAvailability, invalidate };
 }
 
-/** The isolated window exposes only its close action. Header refreshes billing on focus. */
+// A session may end while the bridge is still opening a window. Finish retiring
+// those windows before a new session can open one through the same bridge.
+let usWindowQueue: Promise<unknown> = Promise.resolve();
+let hasUSWindow = false;
+
+async function invalidateUSWindows() {
+  try {
+    await window.pywebview?.api.invalidate_us_subscription_windows?.();
+  } catch {
+    // A disconnected bridge must not prevent logout.
+  }
+}
+
+watch(session, () => {
+  if (!hasUSWindow) return;
+  hasUSWindow = false;
+  usWindowQueue = Promise.all([usWindowQueue, invalidateUSWindows()]);
+}, { flush: 'sync' });
+
 async function callOpenWindow(url: string): Promise<void> {
   if (!isApiAvailable()) {
     throw new Error('PyWebView bridge not available');
   }
-  const w = window as unknown as {
-    pywebview?: { api?: Record<string, (...args: unknown[]) => Promise<unknown>> };
-  };
-  const api = w.pywebview?.api;
-  const fn = api?.['open_subscription_window'];
+  const fn = window.pywebview?.api.open_subscription_window;
   if (typeof fn !== 'function') {
     throw new Error('open_subscription_window not exposed by backend');
   }
@@ -110,7 +129,7 @@ function cnSubscriptionTarget(url: string, language: string): URL {
 /** Recheck the node at click time, even when the menu already showed an enabled button. */
 export async function openSubscriptionPage(): Promise<void> {
   const checkout = checkoutSession();
-  const config = await fetchSubscriptionPageConfig();
+  const config = await checkout.fetchConfig();
   const token = checkout.currentToken();
   const us = checkout.region === 'US';
   if (us && !usCheckoutEnabled(config)) throw new Error(PURCHASE_UNAVAILABLE);
@@ -120,5 +139,23 @@ export async function openSubscriptionPage(): Promise<void> {
   if (us) target.searchParams.set('desktop', '1');
   // Keep the token in the fragment so it is absent from the HTTP request.
   target.hash = (target.hash ? target.hash + '&' : '') + 'token=' + encodeURIComponent(token);
-  await callOpenWindow(target.href);
+  if (!us) return callOpenWindow(target.href);
+
+  const opening = usWindowQueue.then(async () => {
+    checkout.currentToken();
+    const previous = hasUSWindow;
+    hasUSWindow = true;
+    try {
+      await callOpenWindow(target.href);
+    } catch (error) {
+      if (checkout.epoch === session.value) hasUSWindow = previous;
+      throw error;
+    }
+    if (checkout.epoch !== session.value) {
+      await invalidateUSWindows();
+      throw new Error('Session changed');
+    }
+  });
+  usWindowQueue = opening.catch(() => {});
+  return opening;
 }
