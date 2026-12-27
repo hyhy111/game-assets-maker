@@ -1,5 +1,37 @@
 # 更新日志 / Changelog
 
+## v1.0.6
+
+### 新增
+
+- **云端 AI 抠图**支持续处理和版本对比。步骤 02 可单独重抠当前帧，只对这一帧计费。新版本沿用其余帧，需重新执行步骤 03。
+- **统一调色后导出**支持选取参考图，在本地预览并调整多个动作的颜色。两种裁剪方式都会把各动作的预览帧率写入 `_animation.json`。
+- **AI 创作**支持在火山方舟和 BytePlus ModelArk 之间切换，分别保存自定义 Key。ForFuner AI 开放 Seedream 5.5 透明背景选项时，可直接生成透明 PNG。
+- **服务区域和语言**可分别选择。中国大陆和国际区的账号、会员、积分互不通用。界面支持 12 种语言，可跟随系统。
+- **本机素材共享**让共用缓存目录的用户在切换账号、切换区域或退出登录后仍能查看和复用已下载的图片与视频。管理任务或删除成品需切回原账号。
+- **`gam-agent`** 可查询积分和预计消耗、检查 BiRefNet 状态并准备模型。提交生成任务时可用 `--expected-source` 限定计费渠道。
+
+### 修复与改进
+
+- 删除角色或动作时，GAM 会将文件移入 Windows 回收站或 macOS 废纸篓。
+- 减少刷新动画库时重复读取源帧的次数。单个项目的步骤配置损坏时，其他项目仍可正常加载。
+- 国际区用户在应用内选择套餐后，Waffo 收银台会在系统默认浏览器中打开，改善 Windows 和 macOS 上的支付兼容性。
+
+### What's new
+
+- **Cloud AI Cutout** lets you resume a batch and compare versions. Redo a single frame in Step 02 and pay only for that frame. The new version keeps the other frames and requires another run of Step 03.
+- **Match colors and export** lets you choose a reference image and preview color adjustments across actions locally. Both crop modes save each action’s preview frame rate in `_animation.json`.
+- **AI Creation** lets you switch between Volcengine Ark and BytePlus ModelArk with separate API keys. Generate transparent PNGs when ForFuner AI offers the transparent background option for Seedream 5.5.
+- **Service region and language** are independent. Mainland China and International accounts, memberships and credits are separate. The interface supports 12 languages and can follow your system language.
+- **Shared local media** stays visible to anyone using the same cache folder, even after signing out or switching accounts or regions. Switch back to the original account to manage tasks or delete downloaded images and videos.
+- **`gam-agent`** can check credits and estimated costs, report BiRefNet status and prepare the model. Use `--expected-source` to submit a generation task only when the selected billing source matches.
+
+### Fixes and improvements
+
+- Deleting a character or action moves its files to the Windows Recycle Bin or macOS Trash.
+- Refreshing the animation library reads source frames less often. A damaged step configuration in one project no longer prevents other projects from loading.
+- After you select a plan in the app, Waffo checkout for the International region opens in your default browser for better compatibility on Windows and macOS.
+
 ## v1.0.5
 
 ### 新增
