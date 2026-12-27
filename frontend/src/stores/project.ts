@@ -51,14 +51,23 @@ export const useProjectStore = defineStore('project', () => {
       projects.value = data.sort((a, b) => Date.parse(b.modified_at) - Date.parse(a.modified_at));
       libraryFailed.value = false;
       libraryPath.value = '';
-      try {
-        roles.value = await api.project.getRoles();
-      } catch (e) {
-        // The role endpoint summarizes the same projects. Keep the successful snapshot usable.
-        logEvent(`Failed to load roles: ${e}`, 'error');
-        const counts = new Map<string, number>();
-        for (const { role } of projects.value) counts.set(role, (counts.get(role) ?? 0) + 1);
-        roles.value = Array.from(counts, ([name, projectCount]) => ({ name, projectCount }));
+      // Build both views from one scan. Older bridges may omit the role on project records.
+      const counts = new Map<string, number>();
+      for (const { role } of data) {
+        if (role) counts.set(role, (counts.get(role) ?? 0) + 1);
+      }
+      roles.value = Array.from(counts, ([name, projectCount]) => ({ name, projectCount }))
+        .sort((a, b) => {
+          const left = a.name.toLowerCase();
+          const right = b.name.toLowerCase();
+          return left < right ? -1 : left > right ? 1 : 0;
+        });
+      if (data.some(project => !project.role)) {
+        try {
+          roles.value = await api.project.getRoles();
+        } catch (e) {
+          logEvent(`Failed to load roles: ${e}`, 'error');
+        }
       }
     } catch (e) {
       libraryFailed.value = true;

@@ -43,6 +43,7 @@ from backend.core.step_sources import (
     current_frame_fingerprint,
     output_preview_fps,
     parameter_lock,
+    read_step_config,
     source_identity,
     step2_inputs,
     step2_source,
@@ -185,6 +186,8 @@ class ProcessAPI:
     def _start_processing(self, project_id: str, step: int, params: dict[str, Any]) -> str:
         if any(task.project_id == project_id and task.status in ("pending", "running") for task in self.tasks.values()):
             raise ValueError("PROCESSING_ACTIVE")
+        # Check before extraction can replace frames or invalidate downstream results.
+        read_step_config(self._get_project_path(project_id))
         if step == 2:
             model = params.get("model", "u2net")
             if self.get_model_status(model)["phase"] != "ready":
@@ -648,12 +651,8 @@ class ProcessAPI:
         return project, output
 
     def _load_processing_config(self, project_id: str) -> dict[str, Any]:
-        config = self._migrate_legacy_params(self._get_project_path(project_id))
-        config_path = self._get_steps_config_path(project_id)
-        if config_path.is_file():
-            with config_path.open(encoding="utf-8") as stream:
-                config.update(json.load(stream))
-        return config
+        project = self._get_project_path(project_id)
+        return {**self._migrate_legacy_params(project), **read_step_config(project)}
 
     def _get_background_color(self, project_id: str) -> tuple | None:
         """Get background color from steps_config.json"""
@@ -676,21 +675,7 @@ class ProcessAPI:
 
     def _write_background_color(self, project_id: str, bg_hsv: tuple):
         """Save background color to steps_config.json"""
-        config_path = self._get_project_path(project_id) / "cache" / "steps_config.json"
-        print(f"[DEBUG] _save_background_color called with HSV: {bg_hsv}")
-        print(f"[DEBUG] Config path: {config_path}")
-
-        config = {}
-        if config_path.exists():
-            try:
-                with open(config_path, encoding="utf-8") as f:
-                    config = json.load(f)
-                print(f"[DEBUG] Loaded existing config, keys: {list(config.keys())}")
-            except Exception as e:
-                print(f"[Error] Error reading config: {e}")
-        else:
-            print("[WARNING] Config file does not exist!")
-
+        config = read_step_config(self._get_project_path(project_id))
         config["background_color"] = self._background_color_entry(bg_hsv)
         self._save_steps_config(project_id, config)
 
@@ -877,18 +862,15 @@ class ProcessAPI:
     def _read_step_params(self, project_id: str, step: int, *, migrate: bool = True) -> dict[str, Any]:
         """Get saved parameters for a step from unified config"""
         project_path = self._get_project_path(project_id)
-        config_path = self._get_steps_config_path(project_id)
-
-        config = {}
-        if config_path.exists():
-            try:
-                with open(config_path, encoding="utf-8") as f:
-                    config = json.load(f)
-                step_key = f"step{step}"
-                if step_key in config or (step in (2, 3) and ("step2" in config or "step3" in config)):
-                    return self._merge_step_params(step, config)
-            except Exception as e:
-                print(f"Error reading steps config: {e}")
+        try:
+            config = read_step_config(project_path)
+        except (OSError, ValueError):
+            # Editor reads must never migrate defaults over a damaged configuration.
+            if not migrate:
+                raise
+            return self._merge_step_params(step, {})
+        if f"step{step}" in config or (step in (2, 3) and ("step2" in config or "step3" in config)):
+            return self._merge_step_params(step, config)
 
         # Visibility may have been saved before the first parameter migration.
         config = {**self._migrate_legacy_params(project_path), **config}
@@ -918,9 +900,8 @@ class ProcessAPI:
         config = {}
         if config_path.exists():
             try:
-                with open(config_path, encoding="utf-8") as f:
-                    config = json.load(f)
-            except Exception as e:
+                config = read_step_config(self._get_project_path(project_id))
+            except (OSError, ValueError) as e:
                 print(f"Error reading existing config: {e}")
                 return False
         elif fps_only:

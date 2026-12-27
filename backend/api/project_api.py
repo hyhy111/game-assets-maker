@@ -5,6 +5,7 @@ import re
 import shutil
 import tempfile
 import threading
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ from backend.api.project_paths import (
     split_project_id,
 )
 from backend.api.project_preview_cache import preview_cache_cleanup, visible_preview_frames
-from backend.core.step_sources import step2_source, step3_source_matches
+from backend.core.step_sources import read_step_config, step2_source, step3_source_matches
 from src.utils.app_config import default_projects_root
 from src.utils.file_operations import move_to_trash, rename_path
 
@@ -45,11 +46,18 @@ class ProjectAPI:
         meta_path = project_path / "cache" / "global_params.json"
         if meta_path.exists():
             with open(meta_path, encoding="utf-8") as f:
-                return json.load(f)
+                meta = json.load(f)
+            if not isinstance(meta, dict) or not isinstance(meta.get("video_path") or "", str):
+                raise ValueError("Invalid global_params.json")
+            return meta
         return None
 
     def _project_to_dict(self, project_path: Path, role: str, action: str, legacy: bool) -> dict[str, Any]:
-        meta = self._load_project_meta(project_path)
+        # Keep the directory visible for recovery without rewriting damaged metadata.
+        try:
+            meta = self._load_project_meta(project_path)
+        except (OSError, ValueError):
+            meta = None
         modified_at = datetime.fromtimestamp(project_path.stat().st_mtime).isoformat()
         project_id = action if legacy else make_project_id(role, action)
 
@@ -64,33 +72,33 @@ class ProjectAPI:
             "frame_interval": meta.get("frame_interval", 1) if meta else 1,
             "created_at": meta.get("timestamp", "") if meta else "",
             "modified_at": modified_at,
-            "steps": self._get_step_status(project_path),
+            "steps": self._get_step_status(project_path, for_library=True),
         }
 
-    def get_projects(self) -> list[dict[str, Any]]:
-        """Get list of all action projects with metadata."""
-        projects = []
-
+    def _project_directories(self) -> Iterator[tuple[Path, str, bool]]:
         # Let missing or unreadable roots surface as errors instead of an empty library.
         for first_level in sorted(self._projects_root.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
             if not first_level.is_dir():
                 continue
 
             if is_project_dir(first_level):
-                projects.append(self._project_to_dict(first_level, LEGACY_ROLE, first_level.name, True))
+                yield first_level, LEGACY_ROLE, True
                 continue
 
             for action_dir in sorted(first_level.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
                 if action_dir.is_dir() and is_project_dir(action_dir):
-                    projects.append(self._project_to_dict(action_dir, first_level.name, action_dir.name, False))
+                    yield action_dir, first_level.name, False
 
-        return projects
+    def get_projects(self) -> list[dict[str, Any]]:
+        """Get list of all action projects with metadata."""
+        return [
+            self._project_to_dict(path, role, path.name, legacy) for path, role, legacy in self._project_directories()
+        ]
 
     def get_roles(self) -> list[dict[str, Any]]:
         """Get role list with project counts for selectors."""
         role_counts: dict[str, int] = {}
-        for project in self.get_projects():
-            role = project.get("role") or UNKNOWN_ROLE
+        for _, role, _ in self._project_directories():
             role_counts[role] = role_counts.get(role, 0) + 1
 
         return [
@@ -143,26 +151,23 @@ class ProjectAPI:
 
         return result
 
-    def _get_step_status(self, project_path: Path) -> dict[str, Any]:
+    def _get_step_status(self, project_path: Path, *, for_library: bool = False) -> dict[str, Any]:
         """Get completion status for each step based on unified config"""
         steps = {
             "1": {"completed": False, "data_ready": False, "count": 0, "processed": False},
-            "2": {"completed": False, "data_ready": False, "count": 0, "processed": False},
-            "3": {"completed": False, "data_ready": False, "count": 0, "processed": False},
+            "2": {"completed": False, "data_ready": False, "count": 0, "processed": False, "source_matches": False},
+            "3": {"completed": False, "data_ready": False, "count": 0, "processed": False, "source_matches": False},
         }
 
-        # Read from unified steps config
+        # A missing config is a legacy project. A damaged one cannot establish output provenance.
         config_path = project_path / "cache" / "steps_config.json"
-        config = {}
-
-        if config_path.exists():
-            try:
-                with open(config_path, encoding="utf-8") as f:
-                    config = json.load(f)
-            except Exception as e:
-                print(f"Error reading steps config: {e}")
-
         has_unified_config = config_path.exists()
+        try:
+            config = read_step_config(project_path)
+            source = step2_source(project_path, config, for_library=for_library)
+        except (OSError, ValueError) as error:
+            print(f"Cannot read step status for {project_path.name}: {error}")
+            return steps
 
         # Check processed flag for each step (primary switch for navigation)
         for step_num in ["1", "2", "3"]:
@@ -183,7 +188,6 @@ class ProjectAPI:
         steps["1"]["count"] = len(output_frames) if len(output_frames) > 0 else len(cache_frames)
 
         # Step 2: Read the selected local or AI published result.
-        source = step2_source(project_path, config)
         step2_output = source["path"]
         if step2_output.exists():
             frames = list(step2_output.glob("*.png"))
@@ -214,7 +218,7 @@ class ProjectAPI:
             steps["3"]["count"] = len(frames)
             if frames and steps["2"]["completed"] and config.get("step3_undo"):
                 steps["3"]["can_undo_processing"] = True
-        steps["3"]["source_matches"] = step3_source_matches(project_path, source)
+        steps["3"]["source_matches"] = step3_source_matches(project_path, source, config=config)
         if not steps["3"]["source_matches"]:
             steps["3"]["completed"] = False
             steps["3"]["processed"] = False
@@ -247,14 +251,8 @@ class ProjectAPI:
         project_id = make_project_id(safe_role, safe_action)
 
         # Check for duplicate action in the same role (case-insensitive)
-        existing_projects = self.get_projects()
-        for project in existing_projects:
-            if project.get("legacy"):
-                continue
-            if (
-                project.get("role", "").lower() == safe_role.lower()
-                and project.get("action", "").lower() == safe_action.lower()
-            ):
+        for path, existing_role, legacy in self._project_directories():
+            if not legacy and existing_role.lower() == safe_role.lower() and path.name.lower() == safe_action.lower():
                 raise ValueError(f"角色 '{safe_role}' 下的动作 '{action}' 已存在，请使用其他名称")
 
         # Create directory structure
@@ -793,11 +791,20 @@ class ProjectAPI:
                 conflicts.append({"projectId": project_id, "targetPath": str(target_path), "reason": "目标目录已存在"})
                 continue
 
+            try:
+                metadata = self._load_project_meta(source_path) or {}
+            except (OSError, ValueError):
+                conflicts.append(
+                    {"projectId": project_id, "targetPath": str(target_path), "reason": "INVALID_PROJECT_METADATA"}
+                )
+                continue
+
             seen_targets.add(target_id)
             normalized.append(
                 {
                     "projectId": project_id,
                     "sourcePath": source_path,
+                    "metadata": metadata,
                     "targetRole": safe_role,
                     "targetAction": safe_action,
                     "targetPath": target_path,
@@ -815,10 +822,7 @@ class ProjectAPI:
             shutil.move(str(item["sourcePath"]), str(target_path))
 
             meta_path = target_path / "cache" / "global_params.json"
-            meta = {}
-            if meta_path.exists():
-                with open(meta_path, encoding="utf-8") as f:
-                    meta = json.load(f)
+            meta = item["metadata"]
             meta["role"] = item["targetRole"]
             meta["action"] = item["targetAction"]
             meta["project_name"] = item["targetAction"]

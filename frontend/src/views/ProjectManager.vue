@@ -1719,6 +1719,12 @@ async function migrateLegacy() {
       targetAction: migrationDrafts.value[project.id].targetAction.trim(),
     }));
     const result = await projectStore.migrateLegacyProjects(migrations);
+    const unreadable = result.conflicts.filter(item => item.reason === 'INVALID_PROJECT_METADATA');
+    if (unreadable.length) {
+      const files = unreadable.map(item => `${item.projectId}/cache/global_params.json`);
+      migrationMessage.value = `${t('storage.migrationFailed')} · ${files.join(', ')}`;
+      return;
+    }
     migrationMessage.value = result.success
       ? `Migrated ${result.migrated.length} legacy project(s).`
       : `Migration aborted: ${result.conflicts.length} target directory(s) already exist. Please resolve conflicts first.`;

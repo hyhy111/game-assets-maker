@@ -87,7 +87,28 @@ test('public frame API persists and restores hidden preview frames through PyWeb
   ]);
 });
 
-test('project store exposes bridge-loaded projects, roles, and failures', async () => {
+test('project store counts sorted roles from one library snapshot without a second scan', async () => {
+  const bridge = createScriptedPyWebViewBridge({
+    get_projects: [{ resolve: [
+      { id: 'hero/idle', role: 'hero' },
+      { id: 'Mage/walk', role: 'Mage' },
+      { id: 'hero/walk', role: 'hero' },
+      { id: 'old', role: '未迁移', legacy: true },
+    ] }],
+  });
+  setActivePinia(createPinia());
+  const { useProjectStore } = await loadFrontendModule('/src/stores/project.ts');
+  const store = useProjectStore();
+  await store.loadProjects();
+  assert.deepEqual(store.roles, [
+    { name: 'hero', projectCount: 2 },
+    { name: 'Mage', projectCount: 1 },
+    { name: '未迁移', projectCount: 1 },
+  ]);
+  assert.deepEqual(bridge.calls.map(call => call.method), ['get_projects']);
+});
+
+test('project store supports older project records without a role and reports scan failures', async () => {
   createScriptedPyWebViewBridge({
     get_projects: [{ resolve: [
       { id: 'old', modified_at: '2026-01-01T00:00:00Z' },

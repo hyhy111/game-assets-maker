@@ -172,6 +172,21 @@ test('failed library read hides empty actions, preserves the last snapshot and s
   assert.deepEqual(store.roles, [{ name: projects[0].role, projectCount: 1 }]);
 });
 
+test('migration identifies unreadable legacy metadata without claiming a destination exists', async () => {
+  const legacy = { ...projects[0], id: 'Walk', legacy: true };
+  createScriptedPyWebViewBridge({
+    migrate_legacy_projects: [{ resolve: {
+      success: false, migrated: [], conflicts: [{ projectId: 'Walk', reason: 'INVALID_PROJECT_METADATA' }],
+    } }],
+    get_projects: [{ resolve: [legacy] }],
+  });
+  const { bindings } = await mountLibrary({ project: { projects: [legacy], roles: [], loading: false } });
+  bindings.migrationDrafts.value.Walk.targetRole = 'Hero';
+  await bindings.migrateLegacy();
+  assert.match(bindings.migrationMessage.value, /迁移失败.*Walk\/cache\/global_params\.json/);
+  assert.equal(bindings.migrating.value, false);
+});
+
 test('trash failures and thrown errors keep the dialog target and allow an explicit retry', async () => {
   const bridge = createScriptedPyWebViewBridge({
     trash_library_item: [{ resolve: { success: false, code: 'failed', deletedCount: 0 } }, { reject: Error('locked') }, { resolve: { success: true } }],

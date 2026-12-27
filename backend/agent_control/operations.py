@@ -277,9 +277,9 @@ class AgentOperations:
         if operation in {"roles.list", "animations.list"}:
             if self.api is None:
                 return error_response(operation, "UI_NOT_RUNNING", "No application API")
-            projects = self.api.get_projects()
             if operation == "roles.list":
                 return success_response(operation, {"roles": self.api.get_roles()})
+            projects = self.api.get_projects()
             return success_response(
                 operation,
                 {

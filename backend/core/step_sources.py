@@ -5,6 +5,7 @@ import json
 import re
 import tempfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -33,16 +34,23 @@ def write_config(path: Path, config: dict[str, Any]) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def _config(project: Path) -> dict[str, Any]:
+def read_step_config(project: Path) -> dict[str, Any]:
+    """Only a missing config permits migration from legacy parameters."""
     path = project / "cache" / "steps_config.json"
-    if not path.is_file():
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(config, dict) or any(
+        not isinstance(config.get(key, {}), dict) for key in ("step1", "step2", "step3")
+    ):
+        raise ValueError("Invalid steps_config.json")
+    return config
 
 
 def export_step_config(project: Path) -> dict[str, Any]:
     """Read pre-migration projects without changing their settings during export."""
-    config = _config(project)
+    config = read_step_config(project)
     if "step2" not in config and "step3" not in config:
         for key in ("step2", "step3"):
             legacy = project / "cache" / f"{key}_params.json"
@@ -76,7 +84,7 @@ def hidden_frame_names(config: dict) -> list[str]:
 
 
 def hidden_source_names(project: Path, config: dict | None = None) -> set[str]:
-    return set(hidden_frame_names(_config(project) if config is None else config))
+    return set(hidden_frame_names(read_step_config(project) if config is None else config))
 
 
 @dataclass(frozen=True)
@@ -104,13 +112,23 @@ def frame_fingerprint(frames: list[dict[str, str]]) -> str:
     return digest.hexdigest()
 
 
-def current_frame_fingerprint(project: Path) -> str | None:
-    paths = source_frames(project)
-    if not paths:
-        return None
-    return frame_fingerprint(
-        [{"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in paths]
-    )
+@lru_cache(maxsize=32768)
+def _library_frame_hash(path: Path, identity: tuple[int, ...]) -> str:
+    # Only library snapshots may reuse a digest. Processing and export always read the file.
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def current_frame_fingerprint(project: Path, *, for_library: bool = False) -> str | None:
+    frames = []
+    for path in source_frames(project):
+        if for_library:
+            stat = path.stat()
+            identity = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+            digest = _library_frame_hash(path.absolute(), identity)
+        else:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        frames.append({"name": path.name, "sha256": digest})
+    return frame_fingerprint(frames) if frames else None
 
 
 def _complete_sequence(directory: Path, expected: list[str]) -> bool:
@@ -123,7 +141,7 @@ def _complete_sequence(directory: Path, expected: list[str]) -> bool:
     )
 
 
-def layer_matches(directory: Path, metadata: dict, fingerprint: str | None) -> bool:
+def layer_matches(directory: Path, metadata: dict, fingerprint: str | None, *, config: dict | None = None) -> bool:
     names = metadata.get("frames")
     if not fingerprint or metadata.get("source_fingerprint") != fingerprint or not isinstance(names, list):
         return False
@@ -131,7 +149,7 @@ def layer_matches(directory: Path, metadata: dict, fingerprint: str | None) -> b
     skipped = metadata.get("skipped_frames", [])
     if not isinstance(skipped, list) or not all(isinstance(name, str) for name in skipped):
         return False
-    if skipped and not hidden_source_names(project).issuperset(skipped):
+    if skipped and not hidden_source_names(project, config).issuperset(skipped):
         return False
     expected = [p.name for p in source_frames(project) if p.name not in skipped]
     return (
@@ -151,7 +169,7 @@ def local_comparison_result(project: Path) -> dict[str, Any] | None:
     frames = sorted(p.name for p in directory.glob("frame_*.png") if p.is_file() and not p.is_symlink())
     if not frames:
         return None
-    step2 = _config(project).get("step2", {})
+    step2 = read_step_config(project).get("step2", {})
     model = step2.get("local_result_model", step2.get("result_model", "u2net"))
     fingerprint = step2.get("local_fingerprint")
     if step2.get("result_model") != AI_LAYER_MODEL:
@@ -166,11 +184,10 @@ def local_comparison_result(project: Path) -> dict[str, Any] | None:
     }
 
 
-def step2_source(project: Path, config: dict | None = None) -> dict[str, Any]:
+def step2_source(project: Path, config: dict | None = None, *, for_library: bool = False) -> dict[str, Any]:
     if config is None:
-        config = _config(project)
+        config = read_step_config(project)
     step2 = config.get("step2", {})
-    fingerprint = current_frame_fingerprint(project)
     if step2.get("model") == AI_LAYER_MODEL:
         result_id = step2.get("active_layer_result")
         if not result_id:
@@ -181,17 +198,22 @@ def step2_source(project: Path, config: dict | None = None) -> dict[str, Any]:
         result_dir = project / "output" / "02_layers" / str(result_id or "")
         metadata_path = result_dir / "result.json"
         metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.is_file() else {}
+        if not isinstance(metadata, dict):
+            raise ValueError("Invalid layer result metadata")
         saved_fingerprint = metadata.get("source_fingerprint")
+        fingerprint = current_frame_fingerprint(project, for_library=for_library) if saved_fingerprint else None
         return {
             "kind": "ai",
             "result_id": result_id,
             "path": result_dir,
             "source_fingerprint": saved_fingerprint,
-            "source_matches": bool(result_id and layer_matches(result_dir, metadata, fingerprint)),
+            "source_matches": bool(result_id and layer_matches(result_dir, metadata, fingerprint, config=config)),
         }
     output = project / "output" / "02_no_bg"
     saved_fingerprint = step2.get("local_fingerprint", step2.get("source_fingerprint"))
-    matches = saved_fingerprint is None or saved_fingerprint == fingerprint
+    matches = saved_fingerprint is None or saved_fingerprint == current_frame_fingerprint(
+        project, for_library=for_library
+    )
     skipped = step2.get("local_skipped_frames", [])
     if skipped:
         # Further hiding is reversible. Restoring an unprocessed frame needs a new cutout.
@@ -211,9 +233,11 @@ def step2_source(project: Path, config: dict | None = None) -> dict[str, Any]:
     }
 
 
-def step3_source_matches(project: Path, current: dict | None = None) -> bool:
-    source = _config(project).get("step3", {}).get("source")
-    current = current or step2_source(project)
+def step3_source_matches(project: Path, current: dict | None = None, *, config: dict | None = None) -> bool:
+    if config is None:
+        config = read_step_config(project)
+    source = config.get("step3", {}).get("source")
+    current = current or step2_source(project, config)
     if not isinstance(source, dict):
         # Legacy Step 3 outputs predate AI results and can only belong to local matting.
         return current["kind"] == "local" and current["source_matches"]
@@ -244,7 +268,7 @@ def activate_layer_result(project: Path, result: dict[str, Any]) -> None:
     path = project / "cache" / "steps_config.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     with parameter_lock(path):
-        config = _config(project)
+        config = read_step_config(project)
         step2 = config.setdefault("step2", {})
         previous = step2.get("active_layer_result") if step2.get("model") == AI_LAYER_MODEL else None
         if step2.get("result_model") != AI_LAYER_MODEL:
