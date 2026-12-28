@@ -1,10 +1,10 @@
 # 开发与打包 / Development and packaging
 
-[返回 README / Back to README](README.md) · [贡献指南 / Contributing](CONTRIBUTING.md)
+[中文首页](README.zh-CN.md) · [English README](README.md) · [贡献指南 / Contributing](CONTRIBUTING.md)
 
 ## 中文
 
-开发环境、测试和发行构建参考。直接使用应用请先看 [README 使用说明](README.md#使用说明)。
+开发环境、测试和发行构建参考。直接使用应用请先看 [README 使用说明](README.zh-CN.md#使用说明)。
 
 ### 技术栈
 
@@ -128,7 +128,7 @@ GitHub Actions 工作流 [Build installers](.github/workflows/build-installers.y
 
 ### 维护 GAM Skills 子模块
 
-七个 GAM Skills 在独立仓库 [hyhy111/gam-skills](https://github.com/hyhy111/gam-skills) 维护，以 Git 子模块放在 `.agents/skills/`。这里的修改直接属于 Skills 仓库；客户端记录使用的 Skills 提交版本。
+九个 GAM Skills 在独立仓库 [hyhy111/gam-skills](https://github.com/hyhy111/gam-skills) 维护，以 Git 子模块放在 `.agents/skills/`。这里的修改直接属于 Skills 仓库；客户端记录使用的 Skills 提交版本。
 
 ```bash
 # 新克隆时一起获取 Skills
@@ -269,7 +269,7 @@ Video drafts accept the short keys `standard`, `fast`, and `mini` (for example, 
 
 ### Maintain the GAM Skills submodule
 
-The seven GAM Skills live in the independent [hyhy111/gam-skills](https://github.com/hyhy111/gam-skills) repository, checked out at `.agents/skills/` as a Git submodule. Changes there belong to the Skills repository; the client records the Skills commit it uses.
+The nine GAM Skills live in the independent [hyhy111/gam-skills](https://github.com/hyhy111/gam-skills) repository, checked out at `.agents/skills/` as a Git submodule. Changes there belong to the Skills repository; the client records the Skills commit it uses.
 
 ```bash
 # Clone the client with Skills

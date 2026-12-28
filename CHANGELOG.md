@@ -13,6 +13,8 @@
 
 ### 修复与改进
 
+- 修复跨账号查看已下载视频时卡片封面空白的问题。已下载视频和本地导入视频均支持悬停播放。
+- Agent 填写视频草稿时，ForFuner AI 和自定义 Key 均支持模型短名称和已知完整 ID。平台新增模型可直接使用完整 ID。
 - 删除角色或动作时，GAM 会将文件移入 Windows 回收站或 macOS 废纸篓。
 - 减少刷新动画库时重复读取源帧的次数。单个项目的步骤配置损坏时，其他项目仍可正常加载。
 - 国际区用户在应用内选择套餐后，Waffo 收银台会在系统默认浏览器中打开，改善 Windows 和 macOS 上的支付兼容性。
@@ -28,6 +30,8 @@
 
 ### Fixes and improvements
 
+- Fixed blank video posters after switching accounts. Hover over a downloaded or locally imported video to preview it.
+- Agent video drafts accept short model names and known full IDs with both ForFuner AI and custom API keys. Newly listed platform models work by full ID.
 - Deleting a character or action moves its files to the Windows Recycle Bin or macOS Trash.
 - Refreshing the animation library reads source frames less often. A damaged step configuration in one project no longer prevents other projects from loading.
 - After you select a plan in the app, Waffo checkout for the International region opens in your default browser for better compatibility on Windows and macOS.
