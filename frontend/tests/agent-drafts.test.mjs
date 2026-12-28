@@ -5,7 +5,10 @@ import { closeFrontendHarness, createScriptedPyWebViewBridge, loadFrontendModule
 after(closeFrontendHarness);
 
 const platformCapabilities = {
-  video: { models: [], ratios: ['adaptive', '16:9', '1:1', '4:3'] },
+  video: { models: [
+    { model: 'dreamina-seedance-2-0-mini-260615', resolutions: ['720p'], durationsByResolution: { '720p': [4, 5, 6] } },
+    { model: 'new-video', resolutions: ['480p', '720p'], durationsByResolution: { '480p': [4, 5], '720p': [4] } },
+  ], ratios: ['adaptive', '16:9', '1:1', '4:3'] },
   image: { models: [
     { model: 'server-default', sizes: ['2K'] },
     { model: 'new-platform-model', sizes: ['1K', '2K'] },
@@ -27,6 +30,95 @@ test('draft patch preserves fields, previews local images and survives first ini
   assert.equal(store.videoDraft.generate_audio, true);
   assert.equal(store.videoPreviewUrls.first_frame, 'data:image/png;base64,preview');
   assert.equal(bridge.calls.length, 2);
+});
+
+test('a prompt-only video patch validates the selected platform model with the active source', async () => {
+  const model = 'dreamina-seedance-2-0-mini-260615';
+  const bridge = createScriptedPyWebViewBridge({
+    agent_validate_draft: [{ resolve: (_kind, values) => (
+      values.source === 'forfuner-ai' || values.model === 'mini'
+        ? { success: true, draft: values }
+        : { success: false, error: 'Unsupported Seedance model' }
+    ) }],
+  });
+  setActivePinia(createPinia());
+  const { useAICreationStore } = await loadFrontendModule('/src/stores/aiCreation.ts');
+  const store = useAICreationStore();
+  store.setGenerationSource('forfuner-ai');
+  store.capabilities = platformCapabilities;
+  store.videoDraft.model = model;
+  const result = await store.patchAgentDraft('video', { prompt: 'walk' });
+  assert.equal(result.draft.model, model);
+  assert.equal(result.draft.prompt, 'walk');
+  assert.equal(bridge.calls[0].args[1].source, 'forfuner-ai');
+  assert.equal('source' in store.videoDraft, false);
+});
+
+test('video patches use the active source and apply the normalized local model without persisting source', async () => {
+  const bridge = createScriptedPyWebViewBridge({
+    agent_validate_draft: [{ resolve: { success: true, draft: { model: 'fast' } } }],
+  });
+  setActivePinia(createPinia());
+  const { useAICreationStore } = await loadFrontendModule('/src/stores/aiCreation.ts');
+  const store = useAICreationStore();
+  const result = await store.patchAgentDraft('video', { model: 'dreamina-seedance-2-0-fast-260128', source: 'forfuner-ai' });
+  assert.equal(bridge.calls[0].args[1].source, 'api-key');
+  assert.equal(result.draft.model, 'fast');
+  assert.equal('source' in result.draft, false);
+});
+
+test('video patch refreshes a stale list and corrects only incompatible implicit parameters', async () => {
+  const bridge = createScriptedPyWebViewBridge({
+    get_platform_capabilities: [{ resolve: { success: true, data: platformCapabilities } }],
+    agent_validate_draft: [{ resolve: { success: true } }],
+  });
+  setActivePinia(createPinia());
+  const { useAICreationStore } = await loadFrontendModule('/src/stores/aiCreation.ts');
+  const store = useAICreationStore();
+  store.setGenerationSource('forfuner-ai');
+  store.capabilities = { ...platformCapabilities, video: { models: [] } };
+  Object.assign(store.videoDraft, { model: 'old-video', resolution: '1080p', duration: 6, first_frame: '/keep.png' });
+  const { draft } = await store.patchAgentDraft('video', { model: 'new-video', prompt: 'walk' });
+  assert.deepEqual(bridge.calls.map(call => call.method), ['get_platform_capabilities', 'agent_validate_draft']);
+  assert.deepEqual([draft.model, draft.resolution, draft.duration, draft.first_frame], ['new-video', '480p', 4, '/keep.png']);
+});
+
+test('invalid platform video combinations leave all draft fields and previews untouched', async () => {
+  for (const [patch, error] of [
+    [{ model: 'delisted' }, /UNSUPPORTED_MODEL/],
+    [{ resolution: '1080p' }, /UNSUPPORTED_RESOLUTION/],
+    [{ duration: 5 }, /INVALID_DURATION/],
+  ]) {
+    const bridge = createScriptedPyWebViewBridge({
+      get_platform_capabilities: [{ resolve: { success: true, data: platformCapabilities } }],
+    });
+    setActivePinia(createPinia());
+    const { useAICreationStore } = await loadFrontendModule('/src/stores/aiCreation.ts');
+    const store = useAICreationStore();
+    store.setGenerationSource('forfuner-ai');
+    store.videoDraft.model = 'new-video';
+    store.videoPreviewUrls.first_frame = 'old-preview';
+    const original = { ...store.videoDraft };
+    await assert.rejects(store.patchAgentDraft('video', { ...patch, first_frame: '', prompt: 'changed' }), error);
+    assert.deepEqual({ ...store.videoDraft }, original);
+    assert.equal(store.videoPreviewUrls.first_frame, 'old-preview');
+    assert.deepEqual(bridge.calls.map(call => call.method), ['get_platform_capabilities']);
+  }
+});
+
+test('a region change during video draft validation cancels the stale patch', async () => {
+  setActivePinia(createPinia());
+  const { useAICreationStore } = await loadFrontendModule('/src/stores/aiCreation.ts');
+  const { session } = await loadFrontendModule('/src/region.ts');
+  createScriptedPyWebViewBridge({
+    agent_validate_draft: [{ resolve: () => { session.value++; return { success: true }; } }],
+  });
+  const store = useAICreationStore();
+  store.setGenerationSource('forfuner-ai');
+  store.capabilities = platformCapabilities;
+  store.videoDraft.model = 'new-video';
+  await assert.rejects(store.patchAgentDraft('video', { prompt: 'stale' }), /DRAFT_CHANGED/);
+  assert.equal(store.videoDraft.prompt, '');
 });
 
 test('invalid image leaves every draft field and preview unchanged', async () => {

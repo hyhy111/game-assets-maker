@@ -3,11 +3,14 @@
 from dataclasses import fields
 from typing import Any
 
+from backend.seedance.models import MODEL_CAPABILITIES as VIDEO_MODELS
 from backend.seedance.models import SeedanceRequest
 from backend.seedance.validation import ValidationError
 from backend.seedance.validation import validate_request as validate_video
-from backend.seedream.models import MODEL_CAPABILITIES, SeedreamRequest
+from backend.seedream.models import MODEL_CAPABILITIES as IMAGE_MODELS
+from backend.seedream.models import SeedreamRequest
 from backend.seedream.validation import validate_request as validate_image
+from src.utils.ark_provider import byteplus_model_id
 
 CLI_VIDEO_DURATIONS = (4, 5, 6)
 
@@ -41,10 +44,14 @@ def validate_draft(kind: str, values: dict[str, Any]) -> dict[str, Any]:
         if not valid:
             raise ValueError(f"Invalid field type: {key}")
     normalized = dict(values)
-    if kind == "image" and normalized.get("source", "api-key") == "api-key":
+    if normalized.get("source", "api-key") == "api-key" and "model" in normalized:
         # Preserve the selected model when a draft contains its equivalent provider ID.
-        for key, capability in MODEL_CAPABILITIES.items():
-            if normalized.get("model") == capability["id"]:
+        models = VIDEO_MODELS if kind == "video" else IMAGE_MODELS
+        for key, capability in models.items():
+            model_id = capability["id"]
+            if normalized["model"] == model_id or (
+                kind == "video" and normalized["model"] == byteplus_model_id(model_id)
+            ):
                 normalized["model"] = key
                 break
     request = model.from_dict(normalized)
@@ -86,7 +93,11 @@ def restore_draft(api, kind: str, local_id: str) -> dict[str, Any]:
     else:
         if original.get("input_paths", {}).get("last_frame") and not request.get("last_frame"):
             raise ValueError("ASSET_MISSING")
-        request = {key: value for key, value in request.items() if key not in {"priority", "execution_expires_after"}}
+        request = {
+            key: value
+            for key, value in request.items()
+            if key not in {"priority", "execution_expires_after", "model_id"}
+        }
     for field in ("reference_image", "first_frame", "last_frame"):
         if request.get(field) and not Path(request[field]).is_file():
             raise ValueError("ASSET_MISSING")

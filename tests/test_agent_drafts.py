@@ -49,6 +49,44 @@ def test_image_draft_preserves_platform_model_ids():
     assert result["draft"] == values
 
 
+@pytest.mark.parametrize("prefix", ["doubao", "dreamina"])
+@pytest.mark.parametrize(("suffix", "key"), [("260128", "standard"), ("fast-260128", "fast"), ("mini-260615", "mini")])
+def test_video_draft_normalizes_only_known_api_key_ids(prefix, suffix, key):
+    values = {"first_frame": "", "model": f"{prefix}-seedance-2-0-{suffix}", "resolution": "720p"}
+    api = API()
+    assert api.agent_validate_draft("video", values) == {"success": True, "draft": {**values, "model": key}}
+    platform = {**values, "source": "forfuner-ai"}
+    assert api.agent_validate_draft("video", platform) == {"success": True, "draft": platform}
+
+
+def test_video_draft_keeps_api_key_validation_and_platform_id_passthrough():
+    api = API()
+    values = {"first_frame": "", "model": "new-platform-video"}
+    assert not api.agent_validate_draft("video", values)["success"]
+    platform = {**values, "source": "forfuner-ai"}
+    assert api.agent_validate_draft("video", platform) == {"success": True, "draft": platform}
+    invalid = {**values, "model": "dreamina-seedance-2-0-mini-260615", "resolution": "1080p"}
+    assert api.agent_validate_draft("video", invalid) == {
+        "success": False,
+        "error": "Resolution is unsupported for this model",
+    }
+
+
+def test_video_draft_restore_omits_byteplus_history_only_model_id(api, tmp_path):
+    from backend.agent_control.drafts import restore_draft
+    from backend.seedance.models import SeedanceRequest
+    from backend.seedance.repository import TaskRepository
+
+    image = tmp_path / "frame.png"
+    Image.new("RGB", (300, 300), "green").save(image)
+    repository = TaskRepository(api.storage_locations.ai_video_cache_root)
+    task = repository.create_draft(SeedanceRequest(first_frame=image, model="fast"), provider="byteplus")
+    patch = restore_draft(api, "video", task.local_id)["patch"]
+    assert patch["model"] == "fast"
+    assert "model_id" not in patch
+    assert repository.get(task.local_id).request["model_id"] == "dreamina-seedance-2-0-fast-260128"
+
+
 def test_image_draft_validation_does_not_insert_a_default_model():
     values = {"prompt": "updated"}
     result = API().agent_validate_draft("image", values)
