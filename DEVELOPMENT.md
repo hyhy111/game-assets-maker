@@ -124,6 +124,8 @@ GitHub Actions 工作流 [Build installers](.github/workflows/build-installers.y
 
 草稿填写支持按需传入独立参数，例如 `draft patch --kind video --prompt "原地行走" --first-frame "角色.png" --duration 5`；省略的参数保留界面原值。图片参考图使用 `--reference-image`，长提示词可用 `--prompt-file` 读取 UTF-8 纯文本。保留 `--patch-json` 兼容已有调用，与独立参数二选一。
 
+视频草稿在两种生成来源下均支持短名称（如 `draft patch --kind video --model mini`，也可用 `standard` 或 `fast`）和已知的火山方舟、BytePlus 完整模型 ID。客户端按界面当前选择的来源匹配模型。ForFuner AI 优先精确匹配平台清单中的 ID，平台新增模型可直接使用完整 ID。指定的模型不可用时会报错并保留原草稿。
+
 ### 维护 GAM Skills 子模块
 
 七个 GAM Skills 在独立仓库 [hyhy111/gam-skills](https://github.com/hyhy111/gam-skills) 维护，以 Git 子模块放在 `.agents/skills/`。这里的修改直接属于 Skills 仓库；客户端记录使用的 Skills 提交版本。
@@ -262,6 +264,8 @@ Starting the packaged app or bundled CLI registers a stable entry in the user-da
 Plugins and agents should try this absolute path before searching the installation directory. Navigation and draft operations require the desktop application to be running. Writable data defaults to `~/.gam`; model weights and local configuration are excluded from the release.
 
 Draft updates accept individual options, for example `draft patch --kind video --prompt "Walk in place" --first-frame "character.png" --duration 5`; omitted options preserve the current form values. Use `--reference-image` for image references or `--prompt-file` for long UTF-8 text. Existing `--patch-json` calls remain supported; choose JSON or individual options for each update.
+
+Video drafts accept the short keys `standard`, `fast`, and `mini` (for example, `draft patch --kind video --model mini`) or known full Volcengine Ark and BytePlus model IDs with either generation source. The client resolves the model for the source selected in the app. ForFuner AI prefers an exact match in its current catalog, so new models work by full ID. If the requested model is unavailable, the update fails and preserves the draft.
 
 ### Maintain the GAM Skills submodule
 

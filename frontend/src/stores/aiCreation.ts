@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { session } from '@/region';
 import { nextTick, reactive, ref, watch } from 'vue';
 import { api } from '@/api';
+import { VIDEO_MODEL_ALIASES } from '@/custom-key-models';
 import type { PyWebViewWindow } from '@/types/api';
 import { readImageFile } from '@/seedream-image-drag';
 import { correctPlatformImageParameters, correctResolution as correctImageResolution, defaultForm, type CreateForm as SeedreamCreateForm } from '@/seedream-ui';
@@ -135,6 +136,17 @@ export const useAICreationStore = defineStore('ai-creation', () => {
     }
   }
 
+  function findPlatformDraftModel(kind: CreationMode, model: string) {
+    const models = capabilities.value?.[kind].models ?? [];
+    const exact = models.find(entry => entry.model === model);
+    if (exact || kind !== 'video') return exact;
+
+    const aliases = VIDEO_MODEL_ALIASES.find(group => group.includes(model));
+    if (!aliases) return undefined;
+    const matches = models.filter(entry => aliases.includes(entry.model));
+    return matches.find(entry => entry.model === videoDraft.model) ?? matches[0];
+  }
+
   async function patchAgentDraft(kind: CreationMode, patch: Record<string, unknown>) {
     const source = generationSource.value;
     const draft = kind === 'image' ? imageDraft : videoDraft;
@@ -145,7 +157,7 @@ export const useAICreationStore = defineStore('ai-creation', () => {
       // Let the mounted form apply newly loaded options before reading its selection.
       await nextTick();
       const desired = { ...draft, ...patch };
-      const entry = capabilities.value?.[kind].models.find(model => model.model === desired.model);
+      const entry = findPlatformDraftModel(kind, desired.model);
       const supported = kind === 'image'
         ? entry?.sizes?.includes(desired.resolution)
         : entry?.resolutions?.includes(desired.resolution) && 'duration' in desired
@@ -169,7 +181,7 @@ export const useAICreationStore = defineStore('ai-creation', () => {
     if (source === 'forfuner-ai') {
       const models = capabilities.value?.[kind].models ?? [];
       if (!models.length) throw new Error('NO_AVAILABLE_MODELS');
-      const entry = models.find(model => model.model === candidate.model);
+      const entry = findPlatformDraftModel(kind, candidate.model);
       if (!entry && Object.prototype.hasOwnProperty.call(patch, 'model')) throw new Error('UNSUPPORTED_MODEL');
       const selected = entry ?? models.find(model => model.model === defaultModelIds[kind]) ?? models[0];
       const resolutions = kind === 'image' ? selected.sizes : selected.resolutions;

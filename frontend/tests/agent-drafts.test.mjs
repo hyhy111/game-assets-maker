@@ -67,6 +67,68 @@ test('video patches use the active source and apply the normalized local model w
   assert.equal('source' in result.draft, false);
 });
 
+test('platform video drafts resolve short keys and equivalent provider IDs from cached offers', async () => {
+  const { useAICreationStore } = await loadFrontendModule('/src/stores/aiCreation.ts');
+  for (const [key, suffix] of [['standard', '260128'], ['fast', 'fast-260128'], ['mini', 'mini-260615']]) {
+    const domestic = `doubao-seedance-2-0-${suffix}`;
+    const international = `dreamina-seedance-2-0-${suffix}`;
+    for (const [offered, other] of [[domestic, international], [international, domestic]]) {
+      const bridge = createScriptedPyWebViewBridge({
+        agent_validate_draft: [0, 1].map(() => ({ resolve: (_kind, values) => ({ success: true, draft: values }) })),
+      });
+      setActivePinia(createPinia());
+      const store = useAICreationStore();
+      store.setGenerationSource('forfuner-ai');
+      const offer = { ...platformCapabilities.video.models[0], model: offered };
+      store.capabilities = { ...platformCapabilities, video: { models: [platformCapabilities.video.models[1], offer] } };
+      for (const model of [key, other]) {
+        store.videoDraft.model = 'new-video';
+        const { draft } = await store.patchAgentDraft('video', { model, source: 'api-key' });
+        assert.equal(draft.model, offered);
+        assert.equal('source' in draft, false);
+        const { method, args } = bridge.calls.at(-1);
+        assert.equal(method, 'agent_validate_draft');
+        assert.equal(args[1].model, offered);
+        assert.equal(args[1].source, 'forfuner-ai');
+      }
+      assert.equal(bridge.calls.length, 2);
+    }
+  }
+});
+
+test('an exact video ID wins over an equivalent offer and a short key preserves that selection', async () => {
+  createScriptedPyWebViewBridge({
+    agent_validate_draft: [{ resolve: { success: true } }, { resolve: { success: true } }],
+  });
+  setActivePinia(createPinia());
+  const { useAICreationStore } = await loadFrontendModule('/src/stores/aiCreation.ts');
+  const store = useAICreationStore();
+  store.setGenerationSource('forfuner-ai');
+  const first = platformCapabilities.video.models[0];
+  const second = { ...first, model: 'doubao-seedance-2-0-mini-260615' };
+  store.capabilities = { ...platformCapabilities, video: { models: [first, second] } };
+  store.videoDraft.model = first.model;
+  for (const model of [second.model, 'mini']) {
+    const { draft } = await store.patchAgentDraft('video', { model });
+    assert.equal(draft.model, second.model);
+  }
+});
+
+test('video aliases are resolved again after a capability refresh', async () => {
+  const bridge = createScriptedPyWebViewBridge({
+    get_platform_capabilities: [{ resolve: { success: true, data: platformCapabilities } }],
+    agent_validate_draft: [{ resolve: { success: true } }],
+  });
+  setActivePinia(createPinia());
+  const { useAICreationStore } = await loadFrontendModule('/src/stores/aiCreation.ts');
+  const store = useAICreationStore();
+  store.setGenerationSource('forfuner-ai');
+  store.capabilities = { ...platformCapabilities, video: { models: [platformCapabilities.video.models[1]] } };
+  const { draft } = await store.patchAgentDraft('video', { model: 'mini' });
+  assert.equal(draft.model, 'dreamina-seedance-2-0-mini-260615');
+  assert.deepEqual(bridge.calls.map(call => call.method), ['get_platform_capabilities', 'agent_validate_draft']);
+});
+
 test('video patch refreshes a stale list and corrects only incompatible implicit parameters', async () => {
   const bridge = createScriptedPyWebViewBridge({
     get_platform_capabilities: [{ resolve: { success: true, data: platformCapabilities } }],
@@ -86,6 +148,9 @@ test('video patch refreshes a stale list and corrects only incompatible implicit
 test('invalid platform video combinations leave all draft fields and previews untouched', async () => {
   for (const [patch, error] of [
     [{ model: 'delisted' }, /UNSUPPORTED_MODEL/],
+    [{ model: 'fast' }, /UNSUPPORTED_MODEL/],
+    [{ model: 'doubao-seedance-2-0-mini-999999' }, /UNSUPPORTED_MODEL/],
+    [{ model: 'mini', resolution: '480p' }, /UNSUPPORTED_RESOLUTION/],
     [{ resolution: '1080p' }, /UNSUPPORTED_RESOLUTION/],
     [{ duration: 5 }, /INVALID_DURATION/],
   ]) {

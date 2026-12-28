@@ -2,7 +2,7 @@ import { onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAICreationStore } from '@/stores/aiCreation';
 import { useAuthStore } from '@/stores/auth';
-import { BYTEPLUS_MODELS } from '@/custom-key-models';
+import { BYTEPLUS_MODELS, VOLCENGINE_VIDEO_IDS } from '@/custom-key-models';
 import type { PlatformCapabilities, SeedanceTaskRequest, SeedreamAttemptRequest } from '@/types';
 
 type MediaKind = 'video' | 'image';
@@ -13,9 +13,9 @@ const LOCAL_LABEL_KEYS: Record<MediaKind, Record<string, string>> = {
     standard: 'seedance.models.standard',
     fast: 'seedance.models.fast',
     mini: 'seedance.models.mini',
-    'doubao-seedance-2-0-260128': 'seedance.models.standard',
-    'doubao-seedance-2-0-fast-260128': 'seedance.models.fast',
-    'doubao-seedance-2-0-mini-260615': 'seedance.models.mini',
+    [VOLCENGINE_VIDEO_IDS.standard]: 'seedance.models.standard',
+    [VOLCENGINE_VIDEO_IDS.fast]: 'seedance.models.fast',
+    [VOLCENGINE_VIDEO_IDS.mini]: 'seedance.models.mini',
   },
   image: {
     'seedream-5.5': 'seedream.models.seedream55',
