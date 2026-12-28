@@ -1,8 +1,8 @@
 # 使用参考 / Usage reference
 
-[返回 README / Back to README](README.md)
+[中文首页](README.zh-CN.md) · [English README](README.md)
 
-首次安装与完整处理流程见 [README](README.md)。本页保留重命名、默认模型与版本更新的详细行为。
+首次安装与完整处理流程见[中文 README](README.zh-CN.md)。本页保留重命名、默认模型与版本更新的详细行为。
 
 For installation and the first processing workflow, see the [README](README.md). This page documents renaming, default models, and update behavior.
 
