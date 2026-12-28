@@ -215,7 +215,6 @@ export default {
     "region": "Khu vực dịch vụ",
     "CN": "Trung Quốc đại lục",
     "US": "Quốc tế",
-    "recommended": " (đề xuất)",
     "regionNotice": "Tài khoản, gói thành viên và điểm được quản lý riêng theo từng khu vực. Nếu đã có tài khoản, hãy chọn khu vực bạn đã đăng ký.",
     "selectRegion": "Chọn khu vực",
     "purchaseUnavailable": "Khu vực này chưa hỗ trợ mua hàng."

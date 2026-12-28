@@ -160,7 +160,6 @@ export default {
     region: 'Service region',
     CN: 'Mainland China',
     US: 'International',
-    recommended: ' (recommended)',
     regionNotice: 'Accounts, memberships and credits are separate by region. Choose the region where you signed up.',
     selectRegion: 'Select a region',
     purchaseUnavailable: 'Purchases are not available in this region yet.',

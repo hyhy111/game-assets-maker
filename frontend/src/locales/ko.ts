@@ -215,7 +215,6 @@ export default {
     "region": "서비스 지역",
     "CN": "중국 본토",
     "US": "글로벌",
-    "recommended": " (추천)",
     "regionNotice": "계정, 멤버십, 크레딧은 지역 간에 공유되지 않습니다. 이미 계정이 있다면 가입한 지역을 선택하세요.",
     "selectRegion": "지역 선택",
     "purchaseUnavailable": "이 지역에서는 아직 구매할 수 없습니다."

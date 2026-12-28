@@ -215,7 +215,6 @@ export default {
     "region": "Dienstregion",
     "CN": "Festlandchina",
     "US": "International",
-    "recommended": " (empfohlen)",
     "regionNotice": "Konten, Mitgliedschaften und Credits gelten nur in der jeweiligen Region. Wählen Sie bei einem bestehenden Konto die Region, in der Sie sich registriert haben.",
     "selectRegion": "Region auswählen",
     "purchaseUnavailable": "Käufe sind in dieser Region noch nicht möglich."

@@ -141,7 +141,6 @@
   "auth.region": "服务区域",
   "auth.CN": "中国大陆",
   "auth.US": "国际区",
-  "auth.recommended": "（推荐）",
   "auth.regionNotice": "各区账号、会员和积分不互通。已有账号请选注册时的区域。",
   "auth.selectRegion": "请选择服务区域",
   "auth.purchaseUnavailable": "当前区域暂未开放购买。",

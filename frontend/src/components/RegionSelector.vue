@@ -35,14 +35,14 @@ import { Info } from 'lucide-vue-next';
 import Select from '@/components/common/Select.vue';
 import { useI18n } from 'vue-i18n';
 import { useAuthStore } from '@/stores/auth';
-import { conflict, currentRegion, recommended, rememberRegion } from '@/region';
+import { conflict, currentRegion, rememberRegion } from '@/region';
 
 const { t } = useI18n();
 const auth = useAuthStore();
 const regions = ['CN', 'US'] as const;
 const options = computed(() => regions.map(value => ({
   value,
-  label: t('auth.' + value) + (recommended.value === value ? t('auth.recommended') : ''),
+  label: t('auth.' + value),
 })));
 
 function choose(value: string | number) {

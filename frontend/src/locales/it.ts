@@ -215,7 +215,6 @@ export default {
     "region": "Area di servizio",
     "CN": "Cina continentale",
     "US": "Internazionale",
-    "recommended": " (consigliata)",
     "regionNotice": "Ogni area ha account, abbonamenti e crediti separati. Se hai già un account, scegli l’area in cui lo hai creato.",
     "selectRegion": "Seleziona area",
     "purchaseUnavailable": "Gli acquisti non sono ancora disponibili in questa area."

@@ -215,7 +215,6 @@ export default {
     "region": "サービス地域",
     "CN": "中国本土",
     "US": "国際版",
-    "recommended": "（推奨）",
     "regionNotice": "アカウント、会員資格、クレジットは地域ごとに管理されます。登録済みの方は、登録時の地域を選んでください。",
     "selectRegion": "地域を選択",
     "purchaseUnavailable": "この地域ではまだ購入できません。"

@@ -215,7 +215,6 @@ export default {
     "region": "Región del servicio",
     "CN": "China continental",
     "US": "Internacional",
-    "recommended": " (recomendada)",
     "regionNotice": "Cada región tiene cuentas, membresías y créditos independientes. Si ya tienes una cuenta, elige la región donde te registraste.",
     "selectRegion": "Elige una región",
     "purchaseUnavailable": "Las compras aún no están disponibles en esta región."

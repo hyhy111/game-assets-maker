@@ -105,8 +105,12 @@ test('guest discovery is anonymous and late results cannot override selection', 
   assert.equal(region.currentRegion.value, 'CN');
 });
 
-test('invalid recommendation, network failure, then US suggestion', async () => {
+test('invalid recommendation, network failure, then US suggestion without a label suffix', async t => {
   const { region } = await setup();
+  globalThis.window.performance = globalThis.performance;
+  const mount = await createViewMount((await loadFrontendModule('/src/locales/en.ts')).default);
+  const selector = await mount('components/RegionSelector');
+  t.after(() => selector.unmount());
   for (const data of [null, { region: 'https://invalid.example' }, { region: 'CNX' }]) {
     globalThis.fetch = async () => ok(data);
     await region.discoverRegion();
@@ -117,6 +121,10 @@ test('invalid recommendation, network failure, then US suggestion', async () => 
   globalThis.fetch = async () => ok({ region: 'US' });
   await region.discoverRegion();
   assert.equal(region.currentRegion.value, 'US');
+  assert.deepEqual(selector._instance.setupState.options, [
+    { value: 'CN', label: 'Mainland China' },
+    { value: 'US', label: 'International' },
+  ]);
 });
 
 test('US session keeps its own keys and blocks checkout when the flag is missing', async () => {

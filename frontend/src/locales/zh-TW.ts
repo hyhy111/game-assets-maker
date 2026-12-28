@@ -215,7 +215,6 @@ export default {
     "region": "服務區域",
     "CN": "中國大陸",
     "US": "國際區",
-    "recommended": "（推薦）",
     "regionNotice": "各區域的帳號、會員資格與積分無法共用。已有帳號請選擇註冊時的區域。",
     "selectRegion": "請選擇服務區域",
     "purchaseUnavailable": "此區域暫未開放購買。"
