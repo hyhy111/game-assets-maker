@@ -1,0 +1,44 @@
+name: Update README star history
+
+on:
+  schedule:
+    - cron: '23 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: readme-star-history
+
+jobs:
+  update:
+    if: github.repository == 'hyhy111/game-assets-maker' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Render both charts from UTC dates
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dates="$RUNNER_TEMP/star-dates.txt"
+          gh api --paginate -H 'Accept: application/vnd.github.star+json' \
+            "repos/$GITHUB_REPOSITORY/stargazers?per_page=100" --jq '.[].starred_at[:10]' > "$dates"
+          expected=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.stargazers_count')
+          if [[ $(wc -l < "$dates") -ne $expected ]]; then
+            echo "Star count changed or the response was incomplete. Keeping the existing charts."
+            exit 1
+          fi
+          python3 scripts/update_star_history.py < "$dates"
+
+      - name: Commit only the two README charts
+        run: |
+          git add -- .github/media/star-history.svg .github/media/star-history-dark.svg
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "docs: refresh star history"
+          git push origin HEAD:main
