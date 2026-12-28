@@ -30,6 +30,7 @@ VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm"}
 MEDIA_EXTENSIONS = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
 FILE_TYPES = ("Media files (" + ";".join(f"*{ext}" for ext in sorted(MEDIA_EXTENSIONS)) + ")",)
 _ID = re.compile(r"[0-9a-f]{32}")
+_THUMBNAIL_SIZE = (480, 360)
 
 
 class SourceMediaLibrary:
@@ -104,7 +105,7 @@ class SourceMediaLibrary:
             shutil.copyfile(source, original)
             thumbnail, duration = self._preview(original, kind)
             width, height = thumbnail.size
-            thumbnail.thumbnail((480, 360))
+            thumbnail.thumbnail(_THUMBNAIL_SIZE)
             thumbnail.save(directory / "thumbnail.png")
             record = {
                 "id": media_id,
@@ -293,8 +294,27 @@ class SourceMediaLibrary:
         records.extend(record for record, _ in self._outputs.values())
         return sorted(records, key=lambda record: record.get("imported_at", ""), reverse=True)
 
+    def _video_thumbnail(self, video: Path) -> Path:
+        """Derive the poster on demand from the local video, never from a private task input."""
+        poster = video.with_name("thumbnail.png")
+        if poster.resolve() != poster:
+            raise FileNotFoundError("Invalid video thumbnail path")
+        if poster.is_file() and poster.stat().st_mtime_ns >= video.stat().st_mtime_ns:
+            return poster
+
+        frame, _ = self._preview(video, "video")
+        frame.thumbnail(_THUMBNAIL_SIZE)
+        with TemporaryDirectory(dir=video.parent, prefix=".preview-") as staging:
+            temporary = Path(staging) / poster.name
+            frame.save(temporary)
+            rename_path(temporary, poster, replace=True)
+        return self._checked_file(poster)
+
     def resolve(self, media_id: str, asset: str) -> Path:
         record, output = self._lookup(media_id)
+        if asset == "thumbnail" and record["kind"] == "video":
+            video = output or self._checked_file(self.roots["video"] / media_id / f"original{record['extension']}")
+            return self._video_thumbnail(video)
         if output is not None:
             if asset == "original" or (record["kind"] == "image" and asset in {"image", "thumbnail"}):
                 return output
@@ -354,7 +374,7 @@ class SourceMediaLibrary:
             edit_source.save(edit_source_path(output))
             if layout is not None:
                 layout = write_generation_layout(output, layout, width=size[0], height=size[1])
-            edited.thumbnail((480, 360))
+            edited.thumbnail(_THUMBNAIL_SIZE)
             edited.save(staged / "thumbnail.png")
             rename_path(staged, directory / revision)
         record.update(edit_revision=revision, generation_layout=layout)

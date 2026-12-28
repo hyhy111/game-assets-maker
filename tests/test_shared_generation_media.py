@@ -98,6 +98,27 @@ def test_local_results_cross_regions_but_generation_history_stays_private(tmp_pa
     assert {item["generated_id"]: item["id"] for item in restarted.source_media_list()} == ids
 
 
+@pytest.mark.parametrize(("origin", "destination"), [(CN, US), (US, CN)])
+def test_shared_video_card_has_a_thumbnail_after_switching_regions(api, inputs, origin, destination):
+    _, task_id = _download_pair(api, origin + ":7", inputs)
+    assert api.set_platform_config(destination, "fixture", "7")["success"]
+    video = next(item for item in api.source_media_list() if item.get("generated_id") == task_id)
+    original = api._source_media.resolve(video["id"], "original")
+    assert original.is_file() and not original.with_name("thumbnail.png").exists()
+    assert video["thumbnail_url"].endswith(f"/source-media/{video['id']}/thumbnail")
+    poster = api._source_media.resolve(video["id"], "thumbnail")
+    with Image.open(poster) as thumbnail:
+        assert thumbnail.width <= 480 and thumbnail.height <= 360
+        assert thumbnail.size != (32, 32)  # The private input is a 32x32 image.
+    modified = poster.stat().st_mtime_ns
+    assert api._source_media.resolve(video["id"], "thumbnail").stat().st_mtime_ns == modified
+    poster.unlink()
+    assert api._source_media.resolve(video["id"], "thumbnail").is_file()
+    original.unlink()
+    with pytest.raises(FileNotFoundError):
+        api._source_media.resolve(video["id"], "thumbnail")
+
+
 def test_each_candidate_and_video_is_read_only_and_coexists_with_imports(api, inputs):
     first, clip = inputs
     batch_id, task_id = _download_pair(api, US + ":7", inputs, count=2)

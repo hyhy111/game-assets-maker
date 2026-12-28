@@ -412,6 +412,22 @@ const download = kind => ({
   imported_at: '2026-11-16T10:00:00Z', size_bytes: 1024, duration: null, width: null, height: null,
 });
 
+test('imported and shared videos show a poster at rest and preview the local clip on hover', async () => {
+  for (const generated_id of [undefined, 'b'.repeat(32)]) {
+    const item = { ...download('video'), generated_id, thumbnail_url: '/poster.png' };
+    const render = configureSetup => renderSfc('components/ai-creation/SourceMediaCard.vue', { props: { item }, configureSetup });
+    const idle = await render();
+    assert.match(idle, /<img[^>]*src="\/poster.png"[^>]*loading="lazy"/);
+    assert.doesNotMatch(idle, /<video/);
+    const preview = await render(({ previewing }) => { previewing.value = true; });
+    assert.match(preview, /<video[^>]*src="\/download.mp4"[^>]*autoplay/);
+    assert.match(preview, /<video[^>]*muted/);
+    const fallback = await render(({ posterFailed }) => { posterFailed.value = true; });
+    assert.match(fallback, /<video[^>]*src="\/download.mp4"/);
+    assert.doesNotMatch(fallback, /autoplay|poster.png/);
+  }
+});
+
 test('downloaded video previews use the media URL without a thumbnail or dimensions', async () => {
   const item = download('video');
   const html = await renderSfc('components/ai-creation/SourceMediaCard.vue', { props: { item } });

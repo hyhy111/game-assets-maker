@@ -8,16 +8,24 @@
       :draggable="item.kind === 'image'"
       :aria-description="item.kind === 'image' ? t('aiCreation.recent.dragImageToVideoFrame') : undefined"
       @click="openDetail"
+      @mouseenter="previewing = item.kind === 'video'"
+      @mouseleave="previewing = false"
       @dragstart="dragImage"
     >
       <video
-        v-if="item.kind === 'video' && !item.thumbnail_url"
+        v-if="item.kind === 'video' && (previewing || !poster)"
+        :key="previewing ? 'preview' : 'fallback'"
         :src="item.url"
+        :poster="poster || undefined"
+        :autoplay="previewing"
+        loop
         preload="metadata"
         muted
         playsinline
         aria-hidden="true"
         class="pointer-events-none h-full w-full object-contain"
+        @loadedmetadata="showFallbackFrame"
+        @error="previewing = false"
       />
       <img
         v-else
@@ -26,6 +34,7 @@
         loading="lazy"
         draggable="false"
         class="h-full w-full object-contain"
+        @error="posterFailed = true"
       >
       <MediaPreviewDragHint v-if="item.kind === 'image'" />
       <span class="media-overlay-badge absolute left-2 top-2">
@@ -73,7 +82,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import MediaPreviewDragHint from './MediaPreviewDragHint.vue';
@@ -87,6 +96,14 @@ const { t, d } = useI18n();
 const router = useRouter();
 const { sourceMediaKey, isFavorite, toggleFavorite } = useRecentMediaFavorites();
 const detailRoute = computed(() => `/ai-creation/source-media/${props.item.id}`);
+const previewing = ref(false);
+const posterFailed = ref(false);
+const poster = computed(() => posterFailed.value ? '' : props.item.thumbnail_url);
+
+function showFallbackFrame(event: Event) {
+  // WebKit can leave a metadata-only video blank until the first seek.
+  if (!previewing.value) (event.currentTarget as HTMLVideoElement).currentTime = 0.001;
+}
 
 function openDetail() {
   router.push(detailRoute.value);

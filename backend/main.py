@@ -1080,7 +1080,7 @@ class API:
         result = {
             **record,
             "url": f"{base}/{asset}{query}",
-            "thumbnail_url": "" if record.get("generated_id") and asset == "original" else f"{base}/thumbnail{query}",
+            "thumbnail_url": f"{base}/thumbnail{query}",
             "edit_source_url": f"{base}/edit-source{query}" if revision else "",
         }
         if record["kind"] == "image" and not record.get("generated_id"):

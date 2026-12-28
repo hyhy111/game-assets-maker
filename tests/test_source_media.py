@@ -84,6 +84,10 @@ def test_mixed_native_import_copies_originals_and_persists_metadata(library, tmp
     assert [item["id"] for item in restarted.source_media_list()] == [clip["id"], picture["id"]]
     imported_video = restarted.source_media_get(clip["id"])
     assert imported_video["url"] == f"http://127.0.0.1:42110/source-media/{clip['id']}/original"
+    preview = restarted._source_media.resolve(clip["id"], "thumbnail")
+    preview.unlink()
+    with Image.open(restarted._source_media.resolve(clip["id"], "thumbnail")) as restored:
+        assert restored.size == (64, 48)
     assert restarted.source_media_get("../private") is None
     project = restarted.source_media_create_project(clip["id"], "角色", "步行")
     assert project["steps"]["1"]["data_ready"]
